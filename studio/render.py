@@ -1,4 +1,6 @@
 """Turns a time range into a vertical clip: 9:16 layout, bouncy word captions, hook title, cover."""
+import json
+import math
 import re
 import shutil
 import subprocess
@@ -224,7 +226,7 @@ def hook_scale(font) -> float:
     return (base.cap / (base.asc + base.desc)) / (f.cap / (f.asc + f.desc))
 
 
-def _hook_events(hook, dur, y, info=None, look=None):
+def _hook_events(hook, dur, y, info=None, look=None, frame_w=W):
     """The heading: dark text in a white rounded box that fits it, on one or two balanced lines (never more: a longer
     heading is made smaller instead), with its emoji
     after the last word. `info` (when given) receives where each emoji goes and where the box ends.
@@ -245,6 +247,7 @@ def _hook_events(hook, dur, y, info=None, look=None):
     gap = lambda sz: sz * 0.16                                                       # noqa: E731
     e_w = lambda sz: f.em(sz) * 1.02                                                 # noqa: E731
     extra = lambda sz: len(emoji) * (e_w(sz) + gap(sz))                              # noqa: E731
+    max_w = max(700, frame_w - 180)
 
     def widths(lines, sz):
         ws = [f.width(l, sz) for l in lines]
@@ -255,15 +258,15 @@ def _hook_events(hook, dur, y, info=None, look=None):
         if n > max(1, len(words)):
             break
         lines = _split_lines(words, n, lambda ls: max(widths(ls, size))) if words else [""]
-        if max(widths(lines, size)) <= HOOK["max_w"]:
+        if max(widths(lines, size)) <= max_w:
             break
     widest = max(widths(lines, size))
-    if widest > HOOK["max_w"]:
-        size = max(40, int(size * HOOK["max_w"] / widest))
+    if widest > max_w:
+        size = max(40, int(size * max_w / widest))
         widest = max(widths(lines, size))
     line_h = f.em(size) * 1.16
     bw, bh = widest + 2 * HOOK["pad_x"], line_h * len(lines) + 2 * HOOK["pad_y"]
-    x0, y0, r = (W - bw) / 2, y - bh / 2, min(HOOK["radius"], bh / 2)
+    x0, y0, r = (frame_w - bw) / 2, y - bh / 2, min(HOOK["radius"], bh / 2)
     x1, y1 = x0 + bw, y0 + bh
     n = lambda v: f"{v:.0f}"                                                         # noqa: E731
     box = (f"m {n(x0 + r)} {n(y0)} l {n(x1 - r)} {n(y0)} b {n(x1)} {n(y0)} {n(x1)} {n(y0)} {n(x1)} {n(y0 + r)} "
@@ -276,11 +279,11 @@ def _hook_events(hook, dur, y, info=None, look=None):
     txt = (f"\\fn{font}\\c&H{ink}&" + (f"\\bord{edge}\\3c&H000000&" if edge else "")) if look else ""
     for i, line in enumerate(lines):
         mid = y - line_h * (len(lines) - 1) / 2 + i * line_h
-        cx = W / 2
+        cx = frame_w / 2
         if emoji and i == len(lines) - 1:           # the last line is its words and the emoji together, centred as one
             tw = f.width(line, size)
-            cx = W / 2 - extra(size) / 2
-            x = W / 2 - (tw + extra(size)) / 2 + tw + gap(size)
+            cx = frame_w / 2 - extra(size) / 2
+            x = frame_w / 2 - (tw + extra(size)) / 2 + tw + gap(size)
             for ch in emoji:
                 info["emoji"].append({"ch": ch, "x": int(round(x)), "y": int(round(mid - e_w(size) / 2)), "size": int(round(e_w(size)))})
                 x += e_w(size) + gap(size)
@@ -350,10 +353,11 @@ def _placed(groups, places, start):
 
 
 def build_ass(words, start, end, hook, style_name, highlight, hook_y, cap_y, note="", info=None, show_hook=True, hook_look=None,
-              script="", places=None) -> str:
+              script="", places=None, frame_w=W, frame_h=H) -> str:
     """style_name: a template's caption settings (dict), or one of the old style names. script: "ur" or "hi" when the
     captions are in Urdu or Hindi script. places: where the captions go over time, when the layout changes."""
     st = _cap_style(style_name)
+    cap_max_w = max(CAP_MAX_W, frame_w - 140)
     if script in SCRIPT_FONTS:
         name, _f, grow = SCRIPT_FONTS[script]
         st.update(font=name, size=int(st["size"] * grow), upper=False)
@@ -364,8 +368,8 @@ def build_ass(words, start, end, hook, style_name, highlight, hook_y, cap_y, not
     strong = {_key(h) for h in highlight if _key(h)}
     head = f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: {W}
-PlayResY: {H}
+PlayResX: {frame_w}
+PlayResY: {frame_h}
 WrapStyle: 2
 ScaledBorderAndShadow: yes
 
@@ -379,14 +383,14 @@ Style: Note,{HOOK['font']},46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     dur = end - start
-    ev = _hook_events(_clean(hook), dur, hook_y, info, hook_look) if show_hook else []
+    ev = _hook_events(_clean(hook), dur, hook_y, info, hook_look, frame_w=frame_w) if show_hook else []
     note = _clean(note)[:60]
     if note:                            # the campaign's fixed line (a tag, a link), small, just under the heading
         nf, ns = _Font.get(HOOK["font"]), 46
-        if nf.width(note, ns) > 940:
-            ns = max(26, int(ns * 940 / nf.width(note, ns)))
+        if nf.width(note, ns) > cap_max_w:
+            ns = max(26, int(ns * cap_max_w / nf.width(note, ns)))
         ny = ((info or {}).get("bottom") or hook_y) + 50
-        ev.append(f"Dialogue: 4,{_ts(0)},{_ts(dur)},Note,,0,0,0,,{{\\an5\\pos({W // 2},{ny:.0f})\\fs{ns}}}{note}")
+        ev.append(f"Dialogue: 4,{_ts(0)},{_ts(dur)},Note,,0,0,0,,{{\\an5\\pos({frame_w // 2},{ny:.0f})\\fs{ns}}}{note}")
     f = _Font.get(st["font"])
     inside = [dict(w, w=_clean(w["w"])) for w in words if w["s"] >= start - 0.05 and w["s"] < end]
     inside = sorted((w for w in inside if w["w"]), key=lambda w: w["s"])
@@ -408,9 +412,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             texts = [re.sub(r"[.,;:]+$", "", x["w"]) for x in g]
             size = st["size"]
             wide = f.width(" ".join(texts), size)
-            if wide > CAP_MAX_W:
-                size = max(36, int(size * CAP_MAX_W / wide))
-            pos = f"\\an5\\pos({W // 2},{cap_y - f.cap_shift(size):.0f})\\fs{size}"
+            if wide > cap_max_w:
+                size = max(36, int(size * cap_max_w / wide))
+            pos = f"\\an5\\pos({frame_w // 2},{cap_y - f.cap_shift(size):.0f})\\fs{size}"
             base = [st["strong"] if _key(x["w"]) in strong else st["base"] for x in g]
 
             def line(on):
@@ -447,17 +451,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # they are not placed one by one. The line is drawn whole and centred, in a font the system has for it.
             line = " ".join(texts)
             fs = max(44, min(int(st["size"] * 0.7), int(1500 / max(1, len(line)) * 1.6)))
-            ev.append(f"Dialogue: 1,{_ts(g_start)},{_ts(g_end)},Cap,,60,60,0,,{{\\an5\\pos({W // 2},{cap_y:.0f})\\q0\\fs{fs}}}{line}")
+            ev.append(f"Dialogue: 1,{_ts(g_start)},{_ts(g_end)},Cap,,60,60,0,,{{\\an5\\pos({frame_w // 2},{cap_y:.0f})\\q0\\fs{fs}}}{line}")
             continue
         size = st["size"]
         gap = f.width("n n", size) - 2 * f.width("n", size) + (2 * st["outline"] + 6) * size / st["size"] + (size * 0.2 if st["anim"] == "box" else 0)   # a space, plus room for both outlines
         total = sum(f.width(t, size) for t in texts) + gap * (len(texts) - 1)
-        if total > CAP_MAX_W:                                  # a long phrase: shrink it to fit, never run off the frame
-            size = max(36, int(size * CAP_MAX_W / total))
+        if total > cap_max_w:                                  # a long phrase: shrink it to fit, never run off the frame
+            size = max(36, int(size * cap_max_w / total))
             gap = f.width("n n", size) - 2 * f.width("n", size) + (2 * st["outline"] + 6) * size / st["size"] + (size * 0.2 if st["anim"] == "box" else 0)   # a space, plus room for both outlines
             total = sum(f.width(t, size) for t in texts) + gap * (len(texts) - 1)
         cy = cap_y - f.cap_shift(size)
-        x = (W - total) / 2
+        x = (frame_w - total) / 2
         if st["bg"]:                                       # a rounded box behind the whole line
             ch = f.cap * size / (f.asc + f.desc)
             px, py = size * 0.28, ch * 0.55
@@ -794,3 +798,108 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
     for ext in ("mp4", "jpg", "ass"):
         shutil.move(str(work / f"{name}.{ext}"), str(out_dir / f"{name}.{ext}"))
     return {"file": f"{name}.mp4", "cover": f"{name}.jpg"}
+
+
+def assemble_short(assets, voiceovers, words, out_path: Path, style="bounce", hook="", duration=None,
+                   aspect="9:16", captions=True) -> dict:
+    """Assemble generated assets (video clips or images), voiceover MP3s and word-by-word
+    captions into one finished MP4 (9:16 short, 16:9 long video, or 1:1 square).
+
+    Returns {"file": <mp4 name>, "cover": <jpg name>}.
+    """
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sizes = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080)}
+    fw, fh = sizes.get(aspect, (1080, 1920))
+    work = Path(tempfile.mkdtemp(prefix="pc-assemble"))
+    try:
+        segments = []
+        total_dur = 0.0
+        for i, asset in enumerate(assets):
+            v = voiceovers[i] if i < len(voiceovers) else {"path": "", "duration": asset.get("duration", 5)}
+            seg_dur = max(1.5, float(v.get("duration") or asset.get("duration") or 5))
+            total_dur += seg_dur
+            seg = _assemble_scene(work, asset, seg_dur, i, fw, fh)
+            segments.append(seg)
+
+        concat_file = work / "concat.txt"
+        concat_file.write_text("\n".join(f"file '{Path(s).name}'" for s in segments), encoding="utf-8")
+
+        audio_file = work / "voiceover.m4a"
+        _assemble_join_audio([v.get("path", "") for v in voiceovers if v.get("path")], audio_file)
+
+        total = max(total_dur, float(duration or 0))
+        use_captions = bool(captions and (words or (hook and aspect != "16:9")))
+        raw = work / "raw.mp4"
+        if use_captions:
+            hook_y = int(fh * 0.16)
+            cap_y = int(fh * (0.85 if aspect == "16:9" else 0.78 if aspect == "1:1" else 0.62))
+            ass = build_ass(words or [], 0.0, total, hook or "", style, [], hook_y, cap_y,
+                            show_hook=bool(hook and aspect != "16:9"), frame_w=fw, frame_h=fh)
+            (work / "captions.ass").write_text(ass, encoding="utf-8")
+            fdir = work / "f"
+            fdir.mkdir()
+            for f in config.FONTS_DIR.glob("*.ttf"):
+                shutil.copyfile(f, fdir / f.name)
+            run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt",
+                 "-i", "voiceover.m4a", "-filter_complex", "[0:v]ass=captions.ass:fontsdir=f[v]",
+                 "-map", "[v]", "-map", "1:a:0", "-c:v", "libx264", "-crf", "21", "-preset", "veryfast",
+                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+                 "-shortest", "raw.mp4"], cwd=work)
+        else:
+            run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt",
+                 "-i", "voiceover.m4a", "-map", "0:v:0", "-map", "1:a:0",
+                 "-c:v", "libx264", "-crf", "21", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                 "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-shortest", "raw.mp4"], cwd=work)
+
+        cover = work / "cover.jpg"
+        cover_t = min(0.5, max(0.0, total_dur / 4))
+        run(["ffmpeg", "-y", "-v", "error", "-ss", f"{cover_t:.2f}", "-i", "raw.mp4", "-frames:v", "1",
+             "-q:v", "3", "cover.jpg"], cwd=work)
+
+        shutil.move(str(raw), str(out_path))
+        shutil.move(str(cover), str(out_path.with_suffix(".jpg")))
+        return {"file": out_path.name, "cover": out_path.with_suffix(".jpg").name}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _assemble_scene(work: Path, asset: dict, dur: float, idx: int, fw: int = 1080, fh: int = 1920) -> str:
+    """One scene scaled/animated to (fw, fh) for `dur` seconds, as a silent MP4."""
+    src = asset.get("path", "")
+    kind = asset.get("kind", "image")
+    out = work / f"seg-{idx:02d}.mp4"
+
+    if kind == "video" and src and Path(src).is_file():
+        vf = (f"scale={fw}:{fh}:force_original_aspect_ratio=increase,crop={fw}:{fh},"
+              f"fps=30,format=yuv420p,trim=duration={dur:.2f},setpts=PTS-STARTPTS")
+        cmd = ["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1", "-i", str(src), "-an",
+               "-vf", vf, "-c:v", "libx264", "-crf", "21", "-preset", "veryfast",
+               "-t", f"{dur:.2f}", str(out)]
+    elif src and Path(src).is_file():
+        frames = max(30, int(dur * 30))
+        vf = (f"scale={fw}:{fh}:force_original_aspect_ratio=increase,crop={fw}:{fh},"
+              f"zoompan=z='min(zoom+0.0012,1.22)':d={frames}:s={fw}x{fh}:fps=30:"
+              f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)',"
+              f"format=yuv420p,trim=duration={dur:.2f},setpts=PTS-STARTPTS")
+        cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(src),
+               "-vf", vf, "-c:v", "libx264", "-crf", "21", "-preset", "veryfast",
+               "-t", f"{dur:.2f}", str(out)]
+    else:
+        cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=#1E1612:s={fw}x{fh}:r=30",
+               "-vf", "format=yuv420p", "-c:v", "libx264", "-crf", "21", "-preset", "veryfast",
+               "-t", f"{dur:.2f}", str(out)]
+    run(cmd)
+    return str(out)
+
+
+def _assemble_join_audio(paths, out: Path):
+    """Concatenate several MP3/M4A audio files into one AAC stream."""
+    valid = [p for p in paths if p and Path(p).is_file()]
+    if not valid:
+        run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+             "-t", "1", "-c:a", "aac", "-b:a", "160k", str(out)])
+        return
+    cf = out.parent / "audioconcat.txt"
+    cf.write_text("\n".join(f"file '{p}'" for p in valid), encoding="utf-8")
+    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(cf),
+         "-ar", "44100", "-ac", "2", "-c:a", "aac", "-b:a", "160k", str(out)])

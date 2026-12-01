@@ -1211,3 +1211,129 @@ def _fix_caption_words(words: list, title: str = "", lang: str = "") -> list:
         if new:
             fixed.append(dict(w, w=new))
     return fixed or words
+
+
+# ---------------------------------------------------------------- AI-generated short videos: prompts
+# These replace the "find clips" prompts when the person starts from a topic instead of a video link.
+
+SCRIPT_PROMPT = """You write short-form video scripts (YouTube Shorts, Reels, TikTok), 9:16 vertical, about
+{duration} seconds long across {n} scenes.
+
+Topic: {topic}
+
+Return ONE JSON object:
+- title: a short, scroll-stopping title (at most 70 characters).
+- description: one or two sentences for the post.
+- hashtags: 5 tags without the # sign.
+- scenes: an array of {n} scenes. Each scene:
+  - prompt: a detailed image or video generation prompt (what to show, style, lighting, camera move).
+  - image_prompt: a still-image version of the same scene, for a slideshow fallback.
+  - voiceover: the exact words spoken over this scene, short and punchy, word-by-word captions will be burned in.
+  - duration: seconds this scene runs (a number, e.g. 7). All durations add up to about {duration}.
+
+Keep scenes visually simple: one clear subject, one action, easy to generate. No text in the images.
+"""
+
+
+SCRIPT_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "title": {"type": "STRING"},
+        "description": {"type": "STRING"},
+        "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "scenes": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "prompt": {"type": "STRING"},
+                    "image_prompt": {"type": "STRING"},
+                    "voiceover": {"type": "STRING"},
+                    "duration": {"type": "NUMBER"},
+                },
+                "required": ["prompt", "voiceover", "duration"],
+            },
+        },
+    },
+    "required": ["title", "scenes"],
+}
+
+
+IMAGE_TO_VIDEO_PROMPT = """You turn one scene of a short video into an image-to-video generation prompt.
+
+Scene: {scene}
+Voiceover: {voiceover}
+
+Write a single image-to-video prompt (one sentence to a short paragraph) that a video model can turn into a
+{seconds}-second vertical clip. Describe the subject, the movement, the camera, the lighting and the mood. No text
+in the frames. Keep it simple enough that a model can actually generate it.
+
+Return only the prompt, nothing else."""
+
+
+VOICEOVER_PROMPT = """You write the voiceover for one scene of a short vertical video.
+
+Scene: {scene}
+Topic: {topic}
+
+Write the exact words to be spoken over this scene, {seconds} seconds long. Short, punchy, one clear idea.
+Word-by-word captions will be burned in, so keep sentences short and natural.
+
+Return only the words to speak, nothing else."""
+
+
+CAPTION_TEXT_PROMPT = """You write the on-screen caption text for one scene of a short vertical video.
+
+Scene: {scene}
+Voiceover: {voiceover}
+
+Write the big caption that appears on screen while this scene plays: one short sentence, at most 40 characters,
+that makes a stranger stop scrolling. Tease it, don't give the ending away. No ALL CAPS, no hashtags, no links.
+
+Return only the caption, nothing else."""
+
+
+def script_prompt(topic, duration, n):
+    """The prompt that asks the AI for a full script + scene breakdown from a topic."""
+    return SCRIPT_PROMPT.format(topic=topic, duration=duration, n=n)
+
+
+def image_to_video_prompt(scene, voiceover, seconds):
+    """The prompt that turns a scene into an image-to-video generation prompt."""
+    return IMAGE_TO_VIDEO_PROMPT.format(scene=scene, voiceover=voiceover, seconds=seconds)
+
+
+def voiceover_prompt(scene, topic, seconds):
+    """The prompt that writes the voiceover words for one scene."""
+    return VOICEOVER_PROMPT.format(scene=scene, topic=topic, seconds=seconds)
+
+
+def caption_text_prompt(scene, voiceover):
+    """The prompt that writes the big on-screen caption for one scene."""
+    return CAPTION_TEXT_PROMPT.format(scene=scene, voiceover=voiceover)
+
+
+def tidy_script(out):
+    """Whatever the AI answered for a script, only this shape ever leaves here."""
+    scenes = out.get("scenes") if isinstance(out.get("scenes"), list) else []
+    tidy = []
+    for s in scenes:
+        tidy.append({
+            "prompt": _text(s.get("prompt"), 500),
+            "image_prompt": _text(s.get("image_prompt"), 500),
+            "voiceover": _text(s.get("voiceover"), 200),
+            "duration": max(2, min(30, float(s.get("duration") or 5))),
+        })
+    if not tidy:
+        tidy = [{"prompt": "", "image_prompt": "", "voiceover": "", "duration": 5}]
+    total = sum(s["duration"] for s in tidy)
+    if total:
+        target = config.VIDEO_DEFAULT_DURATION
+        for s in tidy:
+            s["duration"] = round(s["duration"] / total * target, 1)
+    return {
+        "title": _text(out.get("title", ""), 100),
+        "description": _text(out.get("description", ""), 300),
+        "hashtags": [_text(h, 30) for h in (out.get("hashtags") or []) if h][:8],
+        "scenes": tidy,
+    }

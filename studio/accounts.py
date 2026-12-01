@@ -367,7 +367,7 @@ def _yt_token(acc) -> str:
     return acc["access_token"]
 
 
-def youtube_upload(acc, path: Path, title: str, description: str, tags: list, privacy: str):
+def youtube_upload(acc, path: Path, title: str, description: str, tags: list, privacy: str, is_short: bool = True):
     token = _yt_token(acc)
     meta = {"snippet": {"title": re.sub(r"[<>]", "", title)[:100] or "Clip", "description": re.sub(r"[<>]", "", description)[:4900],
                         "tags": tags[:15], "categoryId": "20"},
@@ -382,7 +382,30 @@ def youtube_upload(acc, path: Path, title: str, description: str, tags: list, pr
         done = _check(httpx.put(start.headers["Location"], content=f.read(),
                                 headers={"Authorization": f"Bearer {token}", "Content-Type": "video/mp4"}, timeout=900),
                       "Uploading to YouTube").json()
-    return done["id"], f"https://www.youtube.com/shorts/{done['id']}"
+    vid = done["id"]
+    return vid, (f"https://www.youtube.com/shorts/{vid}" if is_short else f"https://www.youtube.com/watch?v={vid}")
+
+
+def youtube_set_thumbnail(acc, video_id: str, thumb_path: Path) -> tuple[bool, str]:
+    """Attach a custom High-CTR thumbnail to an uploaded YouTube video (non-fatal if channel lacks permission)."""
+    p = Path(thumb_path)
+    if not video_id or not p.is_file():
+        return False, "Missing thumbnail file"
+    try:
+        token = _yt_token(acc)
+        mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
+        r = httpx.post(
+            "https://www.googleapis.com/upload/youtube/v3/thumbnails/set",
+            params={"videoId": video_id, "uploadType": "media"},
+            content=p.read_bytes(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": mime},
+            timeout=60,
+        )
+        if r.status_code == 200:
+            return True, ""
+        return False, f"HTTP {r.status_code}"
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)[:120]
 
 
 def youtube_states(acc, ids: list) -> dict:

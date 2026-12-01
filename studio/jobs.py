@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 from . import ai, brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, media, quality, render, roman, safe, templates, transcribe, usage
+from . import assemble, scriptgen, videogen, voiceover
 
 class _FairQueue:
     """Whose video is next. Each person has their own line and the lines take turns, so someone who adds ten
@@ -112,6 +113,10 @@ DEFAULTS = {"max_clips": 6, "min_len": 15, "max_len": 60, "style": "bounce", "la
             "range_start": None, "range_end": None, "captions": True, "hook_text": "", "description_text": "",
             "lang": "en",        # lang: the language spoken
             "template": "", "cap_lang": ""}   # cap_lang: the captions' language ("" is the language spoken)
+
+VIDEO_DEFAULTS = {"topic": "", "duration": config.VIDEO_DEFAULT_DURATION, "scenes": config.VIDEO_SCENE_MAX,
+                  "aspect": "9:16", "style": "bounce", "captions": True, "lang": "en", "voiceover": True,
+                  "voice": "", "post_accounts": [], "post_now": True}
 
 
 LIMITS = {"max_clips": (1, 20), "min_len": (5, 120), "max_len": (10, 180), "quality": (360, 2160)}
@@ -332,11 +337,12 @@ def get(jid):
 
 def busy_count() -> int:
     u = ctx.uid()
-    return sum(1 for j in list(_by_user.get(u, {}).values()) if j["kind"] == "video" and j["status"] in ("queued", "running"))
+    return sum(1 for j in list(_by_user.get(u, {}).values())
+               if j["kind"] in ("video", "video-gen") and j["status"] in ("queued", "running"))
 
 
 def waiting_total() -> int:
-    return sum(1 for j in list(_jobs.values()) if j["kind"] == "video" and j["status"] == "queued")
+    return sum(1 for j in list(_jobs.values()) if j["kind"] in ("video", "video-gen") and j["status"] == "queued")
 
 
 def queue_epoch() -> int:
@@ -391,6 +397,51 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     save(job)
     if enqueue:
         _q.put(("job", jid, None), user=job["user"])
+    return job
+
+
+def create_video(options: dict, creator=None) -> dict:
+    """Create a video-generation job: topic -> script -> scenes -> video -> voiceover -> final video.
+
+    The job is queued on the fair queue like any other video. `options` holds the topic,
+    aspect ("9:16"|"16:9"|"1:1"), duration, scene count, style, voiceover, and optional
+    `post_accounts` for direct auto-upload when finished.
+    """
+    jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:10]
+    topic = str(options.get("topic") or "").strip()[:500]
+    aspect = str(options.get("aspect") or "9:16").strip()
+    if aspect not in ("9:16", "16:9", "1:1"):
+        aspect = "9:16"
+    duration = max(10, min(1800, int(options.get("duration") or config.VIDEO_DEFAULT_DURATION)))
+    scenes = max(1, min(40, int(options.get("scenes") or config.VIDEO_SCENE_MAX)))
+    voiceover_on = bool(options.get("voiceover", True))
+    lang = str(options.get("lang") or "en")
+    voice = str(options.get("voice") or "").strip()[:120]
+    style = str(options.get("style") or "bounce")
+    captions = bool(options.get("captions", True))
+    hook_text = str(options.get("hook_text") or "").strip()[:80]
+    post_accounts = [str(a) for a in (options.get("post_accounts") or []) if a][:20]
+    post_now = bool(options.get("post_now", True))
+    script = options.get("script")  # pre-edited script from the review dialog, if any
+    c = clean_options({"style": style, "captions": captions, "lang": lang})
+    opts = {**VIDEO_DEFAULTS, "topic": topic, "aspect": aspect, "duration": duration, "scenes": scenes,
+            "voiceover": voiceover_on, "lang": lang, "voice": voice, "style": style, "captions": captions,
+            "hook_text": hook_text, "post_accounts": post_accounts, "post_now": post_now, **c}
+    if script:
+        opts["script"] = script
+    d = config.user_dir(ctx.uid()) / "jobs" / jid
+    (d / "clips").mkdir(parents=True)
+    job = {"id": jid, "user": ctx.uid(), "kind": "video-gen", "creator": creator, "dir": str(d), "created": time.time(),
+           "source": {"type": "topic", "name": topic},
+           "options": opts, "status": "queued", "stage": "Waiting", "progress": 0.0,
+           "title": (script.get("title") if isinstance(script, dict) else "") or topic or "AI video",
+           "uploader": "", "duration": 0, "clips": [], "error": None,
+           "ai": {}, "campaign": ""}
+    with _lock:
+        _jobs[jid] = job
+        _by_user.setdefault(job["user"], {})[jid] = job
+    save(job)
+    _q.put(("video-gen", jid, None), user=job["user"])
     return job
 
 
@@ -1521,6 +1572,8 @@ def _worker(quick_only=False):
         try:
             if kind == "job":
                 _run_job(job)
+            elif kind == "video-gen":
+                _run_video_job(job)
             else:
                 clip = next(c for c in job["clips"] if c["id"] == cid)
                 try:
@@ -1553,8 +1606,129 @@ def _worker(quick_only=False):
                 creators.log(job["creator"], f"Video failed: {safe.friendly(e)[:200]}")
         finally:
             ctx._uid.reset(token)
-            if kind == "job":
+            if kind in ("job", "video-gen"):
                 _q.done(a)
+
+
+def _run_video_job(job):
+    """Run a video-generation job end to end: script -> scenes -> voiceover -> render -> optional direct upload."""
+    d = Path(job["dir"])
+    (d / "clips").mkdir(parents=True, exist_ok=True)
+    o = job["options"]
+    topic = str(o.get("topic") or "").strip()
+    aspect = str(o.get("aspect") or "9:16").strip()
+    if aspect not in ("9:16", "16:9", "1:1"):
+        aspect = "9:16"
+    dur = int(o.get("duration") or config.VIDEO_DEFAULT_DURATION)
+    scenes_n = int(o.get("scenes") or config.VIDEO_SCENE_MAX)
+    lang = str(o.get("lang") or "en")
+    voice = str(o.get("voice") or "")
+    use_vo = bool(o.get("voiceover", True))
+
+    def _stage(name, pct):
+        _set(job, stage=name, progress=pct)
+
+    _stage("Writing the script", 0.05)
+    script = o.get("script")
+    if script:
+        script = {**script, "lang": lang, "aspect": aspect}
+        model, tokens = None, 0
+    else:
+        script, model, tokens = scriptgen.generate_script(topic, dur, scenes_n, lang, aspect=aspect)
+    _set(job, ai={"model": model, "tokens": tokens, "note": ""}, script=script,
+         title=script.get("title") or topic, description=script.get("description", ""))
+    _stage("Writing the script", 0.12)
+
+    try:
+        _stage("Generating visuals", 0.20)
+        script_scenes = script.get("scenes") or []
+
+        def vg_progress(f):
+            _stage("Generating visuals", 0.20 + 0.30 * f)
+
+        assets = videogen.generate_all(script_scenes, d, vg_progress, aspect=aspect)
+        _stage("Generating visuals", 0.50)
+
+        voice_lines = [s.get("voiceover", "") if use_vo else "" for s in script_scenes]
+        if use_vo:
+            def vo_progress(f):
+                _stage("Recording voiceover", 0.50 + 0.20 * f)
+
+            voiceovers = voiceover.generate_all(voice_lines, d, vo_progress, lang=lang, voice=voice)
+        else:
+            voiceovers = []
+            for i, s in enumerate(script_scenes):
+                sdur = max(1.5, float(s.get("duration") or 5))
+                p = d / "assets" / f"voice-{i:02d}.mp3"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                voiceover._silent(p, sdur)
+                voiceovers.append({"path": str(p), "duration": sdur, "words": []})
+        _stage("Recording voiceover", 0.70)
+
+        # Build word-by-word captions across the video, preferring exact TTS word timestamps when available.
+        words = []
+        t = 0.0
+        for i, s in enumerate(script_scenes):
+            v = voiceovers[i] if i < len(voiceovers) else {"duration": float(s.get("duration", 5)), "words": []}
+            vdur = max(1.5, float(v.get("duration") or float(s.get("duration", 5))))
+            vwords = v.get("words") or []
+            if vwords:
+                for w in vwords:
+                    ws = min(vdur - 0.05, max(0.0, float(w["s"])))
+                    we = min(vdur, max(ws + 0.04, float(w["e"])))
+                    words.append({"w": w["w"], "s": round(t + ws, 2), "e": round(t + we, 2)})
+            else:
+                text = str(s.get("voiceover") or "").strip()
+                parts = [w for w in re.split(r"\s+", text) if w]
+                if parts:
+                    step = vdur / len(parts)
+                    for k, w in enumerate(parts):
+                        words.append({"w": w, "s": round(t + k * step, 2),
+                                      "e": round(t + (k + 1) * step, 2)})
+            t += vdur
+        (d / "words.json").write_text(json.dumps(words), encoding="utf-8")
+
+        _stage("Assembling the video", 0.85)
+        out = d / "clips" / "final.mp4"
+        hook_txt = str(o.get("hook_text") or "").strip() or (script.get("title") or topic)
+        assemble.assemble(assets, voiceovers, words, out, style=str(o.get("style", "bounce")),
+                          hook=hook_txt, duration=t, aspect=aspect, captions=bool(o.get("captions", True)))
+
+        clip = {"id": "clip-01", "start": 0.0, "end": round(t, 2), "style": o.get("style", "bounce"),
+                "layout": "landscape" if aspect == "16:9" else "square" if aspect == "1:1" else "blur",
+                "aspect": aspect, "captions": bool(o.get("captions", True)), "status": "done", "version": 1,
+                "file": "final.mp4", "cover": "final.jpg", "title": script.get("title") or topic,
+                "description": script.get("description", ""), "hashtags": script.get("hashtags", []),
+                "hook": hook_txt, "score": 100}
+        job["clips"] = [clip]
+        _set(job, status="done", stage="Done", progress=1.0, duration=round(t, 1), clips=job["clips"], error=None,
+             took=round(time.time() - float(job.get("started_at") or job.get("created") or time.time())))
+
+        # Direct auto-upload when requested, or run creator/campaign auto-post callbacks
+        post_accs = [str(a) for a in (o.get("post_accounts") or []) if a]
+        if post_accs:
+            try:
+                from . import posting
+                posting.enqueue(job, clip, post_accs, now=bool(o.get("post_now", True)))
+            except Exception as pe:  # noqa: BLE001
+                creators.log(job.get("creator"), f"Auto-upload could not queue: {pe}")
+        else:
+            for cb in on_clip_ready:
+                try:
+                    cb(job, clip)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        try:
+            from . import notices
+            notices.add(job.get("user"), "clips", "Your AI video is ready",
+                        script.get("title") or topic, "/app/videos")
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception as e:  # noqa: BLE001
+        (Path(job["dir"]) / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
+        _set(job, status="error", error=safe.friendly(e), stage="Stopped")
+        creators.log(job["creator"], f"AI video failed: {safe.friendly(e)[:200]}")
 
 
 def _pick_up_after_restart():

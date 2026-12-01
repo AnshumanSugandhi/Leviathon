@@ -35,18 +35,22 @@ are there, and only then offer to delete the old folder. Never delete anything w
 | `studio/server.py` | Every web route, and the gate that runs before each request (who is asking, limits, headers) |
 | `studio/config.py` | Every setting, read from environment variables |
 | `studio/ai.py` | The only code that talks to an AI service, and the AI settings saved from the dashboard (`ai.json` in the data folder) |
-| `studio/brain.py` | The prompts: finding clips, live judging, hooks and titles, caption fixes |
+| `studio/brain.py` | The prompts: finding clips, live judging, hooks and titles, caption fixes, and now script + scene generation for AI-made shorts |
+| `studio/scriptgen.py` | AI generates a script + scene breakdown from a topic (title, description, scenes with prompts + voiceover lines) |
+| `studio/videogen.py` | Generates video/image assets per scene using a video generation provider (Runway, Luma, Pika, Kling, HeyGen, Sora, SVD) |
+| `studio/voiceover.py` | Text-to-speech per scene line (ElevenLabs, OpenAI TTS, Azure) |
+| `studio/assemble.py` | Assembles generated assets + voiceover + captions into a final 9:16 short (calls render.assemble_short) |
+| `studio/render.py` | Cutting, layouts and captions (ffmpeg, Pillow); also assemble_short() for AI-generated shorts |
 | `studio/usage.py` | The record of AI calls and tokens shown on the AI usage page |
-| `studio/jobs.py` | The video pipeline and the fair queue |
+| `studio/jobs.py` | The video pipeline and the fair queue; now also runs video-generation jobs (kind "video-gen") with per-stage progress |
 | `studio/live.py` | Live recording and clipping |
 | `studio/transcribe.py`, `studio/asr_worker.py` | Speech to text, here or on a second machine, one model per spoken language |
 | `studio/fetch_model.py` | The speech models (`MODELS`: one row per spoken language) and downloading them |
 | `tools/export_arabic_model.py` | How the Arabic model was converted for sherpa-onnx (run once, on Google Colab) |
-| `studio/render.py` | Cutting, layouts and captions (ffmpeg and Pillow) |
 | `studio/media.py` | Downloading (yt-dlp), probing, audio |
 | `studio/auth.py`, `studio/account.py`, `studio/admin.py` | Sign-in, deleting things, the admin dashboard |
 | `studio/db.py` | Database tables (SQLAlchemy core; SQLite or PostgreSQL) |
-| `web/index.html` | The whole signed-in app, one file, no build step |
+| `web/index.html` | The whole signed-in app, one file, no build step; now starts from a topic/idea instead of a video link |
 
 ## Rules worth knowing
 
@@ -69,3 +73,8 @@ are there, and only then offer to delete the old folder. Never delete anything w
 - **Pages** are plain HTML, CSS and JavaScript. Keep the existing palette, no shadows, and hover states that
   change colour only.
 - Comments and messages are written in plain language for people who do not program. Keep that tone.
+- **AI-generated shorts** start from a topic (not a video link): `scriptgen.generate_script` writes the script,
+  `videogen.generate_all` makes scene assets, `voiceover.generate_all` makes the voiceover, `render.assemble_short`
+  builds the 9:16 MP4. The whole pipeline runs as one `video-gen` job in the fair queue with per-stage progress.
+- **Video and TTS providers** are configured in `.env` (PEAKCUT_VIDEO_PROVIDER, PEAKCUT_TTS_PROVIDER) and their keys
+  are secrets, never in tracked files. Without a video provider, scenes fall back to AI-generated images.

@@ -26,7 +26,7 @@ from . import admin as admins
 from . import campaigns, discover
 from . import account, load, shortcut, updates
 from . import (accounts, ai, alerts, auth, brain, config, creators, ctx, db, jobs, live, media, posting,
-               profiles, render, safe, templates, transcribe, usage)
+               profiles, render, safe, scriptgen, templates, transcribe, usage)
 
 from . import tools as _tools  # noqa: E402
 
@@ -957,7 +957,22 @@ def create_from_link(body: dict = Body(...)):
     _quota()
     _need_ai()                                   # no working AI key, no clipping
     _throttle("newjob:" + ctx.uid(), 30, 600)
+    topic = str(body.get("topic", "")).strip()[:500]
     url = str(body.get("url", "")).strip()[:500]
+    if topic:
+        # AI-generated short from a topic: script already reviewed, now build it.
+        creator = str(body.get("creator") or "") or None
+        if creator and not creators.get(creator):
+            raise HTTPException(404, "No such streamer")
+        try:
+            with _create_lock:
+                _job_slots()
+                job = jobs.create_video(body.get("options") or {}, creator=creator)
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e) if isinstance(e, ValueError) else "Those options aren't valid.")
+        return jobs.public(job)
+    if not url:
+        raise HTTPException(400, "Paste a YouTube, Twitch or Kick video link, or enter a topic.")
     if not media.site_allowed(url):
         raise HTTPException(400, "Paste a full link to a YouTube, Twitch or Kick video.")
     # even while YouTube is refusing us the video is queued: if it can't be fetched, its row offers the one-click
@@ -985,6 +1000,32 @@ def create_from_link(body: dict = Body(...)):
                     jobs.save(j)
         threading.Thread(target=thumb, daemon=True).start()
     return jobs.public(job)
+
+
+@app.post("/api/video-gen/script")
+def video_gen_script(body: dict = Body(...)):
+    """Generate a script + scene breakdown from a topic, for the person to review before anything is made."""
+    _need_verified()
+    _need_ai()
+    _throttle("vscript:" + ctx.uid(), 30, 600)
+    topic = str(body.get("topic", "")).strip()[:500]
+    if not topic:
+        raise HTTPException(400, "Enter a topic or idea first.")
+    duration = int(body.get("duration") or config.VIDEO_DEFAULT_DURATION)
+    scenes = int(body["scenes"]) if body.get("scenes") else None
+    lang = str(body.get("lang") or "en")
+    aspect = str(body.get("aspect") or "9:16").strip()
+    try:
+        script, model, tokens = scriptgen.generate_script(topic, duration, scenes, lang, aspect=aspect)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(409, str(e))
+    return {"script": script, "ai": {"model": model, "tokens": tokens}}
+
+
+@app.get("/api/video-gen/voices")
+def video_gen_voices():
+    from . import voiceover
+    return {"voices": voiceover.VOICE_PRESETS, "media": ai.media_public()}
 
 
 def _upload_name(raw) -> tuple:
@@ -2212,6 +2253,25 @@ def ai_remove_key(request: Request):
     usage.forget_all()
     ctx.bump()
     return out
+
+
+@app.get("/api/media-gen")
+def media_gen_get(request: Request):
+    _admin(request)
+    from . import voiceover
+    return {**ai.media_public(), "voices": voiceover.VOICE_PRESETS}
+
+
+@app.put("/api/media-gen")
+def media_gen_put(request: Request, body: dict = Body(...)):
+    _admin(request)
+    from . import voiceover
+    try:
+        out = ai.media_save(body)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return {**out, "voices": voiceover.VOICE_PRESETS}
 
 
 @app.post("/api/ai/models")

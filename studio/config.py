@@ -279,6 +279,33 @@ def _read_google_client() -> tuple:
 MAX_SOURCE_HEIGHT = 1080
 OUT_W, OUT_H, OUT_FPS = 1080, 1920, 30
 
+# ---------------------------------------------------------------- AI-generated short videos (topic -> script -> video)
+# Aspect ratio of the finished short (9:16 vertical). Kept short on Windows so ffmpeg caption paths stay
+# under 260 characters; everything is rendered inside a short temp folder.
+VIDEO_ASPECT = env("PEAKCUT_VIDEO_ASPECT", "9:16").strip()      # "9:16" or "1:1" or "16:9"
+VIDEO_DEFAULT_DURATION = int(env("PEAKCUT_VIDEO_DEFAULT_DURATION", "60"))  # seconds, target short length
+VIDEO_SCENE_MAX = int(env("PEAKCUT_VIDEO_SCENE_MAX", "8"))      # most scenes in one short
+VIDEO_ASSETS_DIR = DATA_DIR / "video-assets"                    # generated images, video clips, voiceovers
+VIDEO_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+
+# Video generation provider (text-to-video / image-to-video). Set in .env or saved on the AI page.
+# Examples: none, pollinations, huggingface, openhiggsfield, comfyui, runway, luma, pika, kling, heygen, sora, custom.
+VIDEO_PROVIDER = env("PEAKCUT_VIDEO_PROVIDER", "none").strip().lower()
+VIDEO_PROVIDER_KEY = _secret("PEAKCUT_VIDEO_PROVIDER_KEY", "PEAKCUT_VIDEO_PROVIDER_KEY_FILE", r"\S{8,}")
+VIDEO_PROVIDER_BASE_URL = env("PEAKCUT_VIDEO_PROVIDER_BASE_URL", "").rstrip("/")
+# Image generation (used when no video provider is set, or as a fallback):
+# Examples: pollinations, gemini, huggingface, comfyui, motion, custom.
+VIDEO_IMAGE_PROVIDER = env("PEAKCUT_VIDEO_IMAGE_PROVIDER", "pollinations").strip().lower()
+VIDEO_IMAGE_PROVIDER_KEY = _secret("PEAKCUT_VIDEO_IMAGE_PROVIDER_KEY", "PEAKCUT_VIDEO_IMAGE_PROVIDER_KEY_FILE", r"\S{8,}")
+VIDEO_IMAGE_PROVIDER_BASE_URL = env("PEAKCUT_VIDEO_IMAGE_PROVIDER_BASE_URL", "").rstrip("/")
+
+# Text-to-speech provider for the voiceover. "edge" is free and works without any key.
+TTS_PROVIDER = env("PEAKCUT_TTS_PROVIDER", "edge").strip().lower()    # edge, voicestudio, elevenlabs, openai, azure, custom
+TTS_PROVIDER_KEY = _secret("PEAKCUT_TTS_PROVIDER_KEY", "PEAKCUT_TTS_PROVIDER_KEY_FILE", r"\S{8,}")
+TTS_PROVIDER_BASE_URL = env("PEAKCUT_TTS_PROVIDER_BASE_URL", "").rstrip("/")
+TTS_VOICE = env("PEAKCUT_TTS_VOICE", "").strip()                  # voice id the provider understands
+TTS_MODEL = env("PEAKCUT_TTS_MODEL", "").strip()                  # tts model id, when the provider has several
+
 
 # The release people are told about: the What's new pop-up (web/index.html WN_VER is the same string), the bell
 # notice every account gets once, and the "new version" note an open page shows when it is older than this.

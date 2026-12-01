@@ -186,7 +186,14 @@ def _post(p):
         creator = creators.get(job["creator"]) or dict(creators.DEFAULTS, name="clips")
         title, cap = clip.get("title") or clip.get("hook") or "Clip", _caption(clip, creator)
         if acc["platform"] == "youtube":
-            rid, url = accounts.youtube_upload(acc, path, title, cap + "\n\n#Shorts", clip.get("hashtags", []), creator["privacy"])
+            is_short = clip.get("aspect", "9:16") != "16:9" and (float(clip.get("end") or 0) - float(clip.get("start") or 0)) <= 65
+            yt_cap = (cap + "\n\n#Shorts") if is_short else cap
+            rid, url = accounts.youtube_upload(acc, path, title, yt_cap, clip.get("hashtags", []), creator["privacy"], is_short=is_short)
+            thumb = Path(job["dir"]) / "clips" / str(clip.get("cover") or "")
+            if thumb.is_file():
+                ok_th, th_why = accounts.youtube_set_thumbnail(acc, rid, thumb)
+                if not ok_th and th_why:
+                    print(f"[posting] YouTube custom thumbnail skipped for {rid}: {th_why}", flush=True)
         elif acc["platform"] == "instagram":
             rid, url = accounts.instagram_upload(acc, path, f"{title}\n\n{cap}", job["id"])
         elif acc["platform"] == "tiktok":

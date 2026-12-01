@@ -1,0 +1,1571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leviathon — 5-Layer AI Video Studio</title>
+<link rel="icon" type="image/svg+xml" href="/brand/favicon.svg">
+<style>
+:root{
+  --brand:#FF8B33;--brand-press:#E97318;--brand-ink:#26160D;--brand-soft:#FFF3E8;--brand-line:#FFD8B8;--brand-deep:#A64408;
+  --side:#191412;--side-2:#271F1B;--side-text:#F4EEE9;--side-dim:#A99A90;
+  --bg:#FFFFFF;--muted:#F7F4F1;--line:#EDE6E0;--line-2:#DFD5CD;
+  --text:#1F1712;--dim:#6A5E56;--faint:#9D9088;
+  --good:#0F8A57;--good-soft:#E6F6EE;--bad:#D3343F;--bad-soft:#FDECEE;--warn:#B4600B;--warn-soft:#FFF4E5;
+  --r:12px;--r-sm:8px;--r-lg:16px;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--side);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;overflow:hidden}
+h1,h2,h3,h4,p{margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+
+.app{display:grid;grid-template-columns:244px 1fr;height:100vh}
+.sidebar{display:flex;flex-direction:column;padding:16px 12px;background:var(--side);color:var(--side-text);border-right:1px solid rgba(255,255,255,.07);overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 10px 14px;font-weight:700;font-size:17px;letter-spacing:-.02em;text-decoration:none;color:inherit}
+.brand img{width:26px;height:26px;border-radius:7px}
+.brand span{color:var(--brand)}
+.nav{display:flex;flex-direction:column;gap:3px;flex:1}
+.nav-sec{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--side-dim);padding:12px 12px 4px;font-weight:700}
+.nav-item{display:flex;align-items:center;gap:9px;width:100%;padding:8px 12px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--side-text);cursor:pointer;text-align:left;text-decoration:none;font-weight:500;font-size:13px;transition:background-color .15s,color .15s}
+.nav-item:hover{background:var(--side-2)}
+.nav-item.on{background:var(--brand);color:var(--brand-ink);font-weight:600}
+.nav-item .cnt{margin-left:auto;font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.1)}
+.nav-item.on .cnt{background:rgba(38,22,13,.15)}
+.nav-badge{font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,.12);color:var(--side-text);flex:none}
+.nav-item.on .nav-badge{background:rgba(38,22,13,.18);color:var(--brand-ink)}
+.side-foot{margin-top:auto;padding-top:12px;border-top:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:8px}
+.status-chip{padding:10px 12px;border-radius:var(--r-sm);background:var(--side-2);font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;border:0;color:var(--side-text);width:100%;text-align:left}
+.status-chip:hover{background:#322823}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good);flex:none}
+.dot.off{background:var(--bad)}
+
+.main{background:var(--bg);margin:10px 10px 10px 0;border-radius:var(--r-lg);overflow-y:auto;display:flex;flex-direction:column}
+.topbar{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:14px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.topbar h1{font-size:18px;font-weight:700;letter-spacing:-.02em}
+.topbar .sub{font-size:12px;color:var(--dim)}
+.page{padding:24px;max-width:1200px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+
+.card{background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:20px}
+.hero{background:linear-gradient(135deg,#FFF7F0 0%,#FFFFFF 65%);border:1px solid var(--brand-line);border-radius:var(--r-lg);padding:24px}
+.hero h2{font-size:22px;font-weight:700;letter-spacing:-.02em;margin-bottom:4px}
+.hero p{color:var(--dim);font-size:13px;margin-bottom:16px}
+
+.prompt-box{display:flex;flex-direction:column;gap:12px;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r);padding:14px}
+.prompt-box textarea{width:100%;border:0;outline:none;resize:vertical;min-height:66px;font-size:15px;background:transparent}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
+.split2{display:grid;grid-template-columns:1.1fr .9fr;gap:18px;align-items:start}
+.f{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600;color:var(--dim)}
+.f .flbl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.f input:not([type="checkbox"]),.f select,.f textarea{width:100%;padding:8px 10px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--bg);color:var(--text);font-weight:400;font-size:13px}
+.f input[type="checkbox"]{width:auto;padding:0;accent-color:var(--brand);vertical-align:middle}
+.f input:focus,.f select:focus,.f textarea:focus{outline:none;border-color:var(--brand)}
+
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.grow{flex:1}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 14px;border-radius:var(--r-sm);border:1px solid var(--line-2);background:var(--bg);color:var(--text);font-weight:600;font-size:13px;cursor:pointer;text-decoration:none;transition:background-color .15s,border-color .15s}
+.btn:hover{background:var(--muted)}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
+.btn.primary:hover{background:var(--brand-press);border-color:var(--brand-press)}
+.btn.danger{background:var(--bad-soft);border-color:#F6C2C7;color:var(--bad)}
+.btn.sm{padding:5px 10px;font-size:12px}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+
+.pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;background:var(--muted);color:var(--dim)}
+.pill.ok{background:var(--good-soft);color:var(--good)}
+.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+
+.acct-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--line-2);border-radius:999px;background:var(--bg);font-size:12px;cursor:pointer}
+.acct-pill input{accent-color:var(--brand)}
+
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.tile{background:var(--muted);border-radius:var(--r);padding:14px 16px}
+.tile b{display:block;font-size:22px;font-weight:700;letter-spacing:-.02em}
+.tile span{font-size:12px;color:var(--dim)}
+
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+.vcard{border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
+.vthumb{position:relative;background:#161210;aspect-ratio:16/9;overflow:hidden;cursor:pointer;border:0;padding:0;width:100%}
+.vthumb.tall{aspect-ratio:9/16;max-height:340px}
+.vthumb.sq{aspect-ratio:1/1}
+.vthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.vthumb .play{position:absolute;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.25);color:#fff;font-size:28px}
+.vthumb .badge{position:absolute;top:8px;left:8px;padding:2px 8px;border-radius:6px;background:rgba(20,16,14,.8);color:#fff;font-size:11px;font-weight:600}
+.vthumb .dur{position:absolute;bottom:8px;right:8px;padding:2px 7px;border-radius:6px;background:rgba(20,16,14,.8);color:#fff;font-size:11px;font-weight:600}
+.vbody{padding:12px 14px;display:flex;flex-direction:column;gap:8px;flex:1}
+.vtitle{font-weight:600;font-size:14px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.bar{height:7px;border-radius:999px;background:var(--muted);overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--brand);transition:width .25s ease}
+
+dialog{border:0;border-radius:var(--r-lg);padding:0;max-width:860px;width:94vw;max-height:90vh;box-shadow:0 24px 60px rgba(0,0,0,.28)}
+dialog::backdrop{background:rgba(20,15,12,.55)}
+.dlg{padding:22px;display:flex;flex-direction:column;gap:14px;max-height:90vh;overflow-y:auto}
+.scene-card{border:1px solid var(--line);border-radius:var(--r-sm);padding:12px;background:var(--muted);display:flex;flex-direction:column;gap:8px}
+.dlg-split{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:860px){.app{grid-template-columns:1fr}.sidebar{display:none}.dlg-split,.split2{grid-template-columns:1fr}}
+
+.table{width:100%;border-collapse:collapse;font-size:13px}
+.table th,.table td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}
+.table th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--dim)}
+
+.toasts{position:fixed;right:20px;bottom:20px;z-index:99;display:flex;flex-direction:column;gap:8px}
+.toast{padding:10px 14px;border-radius:var(--r-sm);background:var(--side);color:#fff;font-size:13px;font-weight:500}
+.toast.ok{background:var(--good)}.toast.bad{background:var(--bad)}
+.note{padding:12px 14px;border-radius:var(--r-sm);background:var(--muted);color:var(--dim);font-size:13px}
+
+.layers-strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}
+@media(max-width:960px){.layers-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.lcard{border:1.5px solid var(--line-2);border-radius:10px;padding:10px 12px;background:var(--bg);display:flex;flex-direction:column;gap:4px;cursor:pointer;text-decoration:none;color:inherit;transition:border-color .15s,background-color .15s}
+.lcard:hover{background:var(--muted)}
+.lcard[data-l="layer-1"]{border-color:#7DD3FC}.lcard[data-l="layer-2"]{border-color:#C4B5FD}
+.lcard[data-l="layer-3"]{border-color:#6EE7B7}.lcard[data-l="layer-4"]{border-color:#FCD34D}
+.lcard[data-l="layer-5"]{border-color:#FCA5A5}
+.lnum{display:inline-flex;align-items:center;justify-content:center;width:28px;height:20px;border-radius:999px;font-size:11px;font-weight:700}
+.lcard[data-l="layer-1"] .lnum{background:#E0F2FE;color:#0369A1}
+.lcard[data-l="layer-2"] .lnum{background:#EDE9FE;color:#6D28D9}
+.lcard[data-l="layer-3"] .lnum{background:#D1FAE5;color:#047857}
+.lcard[data-l="layer-4"] .lnum{background:#FEF3C7;color:#B45309}
+.lcard[data-l="layer-5"] .lnum{background:#FEE2E2;color:#B91C1C}
+.lcard b{font-size:13px;line-height:1.25}
+.lcard small{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.lrow{display:grid;grid-template-columns:220px 1fr auto;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--muted)}
+@media(max-width:820px){.lrow{grid-template-columns:1fr}}
+.hook-item{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1.5px solid var(--line-2);border-radius:10px;background:var(--bg);cursor:pointer;transition:border-color .15s,background-color .15s}
+.hook-item:hover{background:var(--muted)}
+.hook-item.sel{border-color:var(--brand);background:var(--brand-soft)}
+.word-chip{display:inline-flex;gap:4px;padding:3px 7px;border-radius:6px;background:var(--muted);border:1px solid var(--line);font-size:11px}
+.canvas-box{background:#161210;border-radius:10px;padding:12px;display:flex;align-items:center;justify-content:center;min-height:240px;overflow:hidden}
+.canvas-box img,.canvas-box video{max-width:100%;max-height:420px;border-radius:8px;display:block}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="/app/studio" data-go="studio"><img src="/brand/favicon.svg" alt=""><div><span>Leviathon</span> Studio</div></a>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot">
+      <button class="status-chip" id="aiChip" data-go="providers">
+        <span><b id="aiChipLbl">AI Key</b><br><small id="aiChipSub" style="color:var(--side-dim)">Checking…</small></span>
+        <span class="dot off" id="aiDot"></span>
+      </button>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div><h1 id="pageTitle">Create Video</h1><div class="sub" id="pageSub">5-Layer AI Short &amp; Long Video Studio</div></div>
+      <div class="row" id="topActions"></div>
+    </header>
+    <div class="page" id="page"></div>
+  </main>
+</div>
+
+<dialog id="dlg"></dialog>
+<div class="toasts" id="toasts"></div>
+
+<script>
+const $ = (s, p = document) => p.querySelector(s);
+const $$ = (s, p = document) => [...p.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = s => { s = Math.max(0, Math.round(Number(s) || 0)); const m = Math.floor(s / 60), r = s % 60; return `${m}:${String(r).padStart(2, "0")}`; };
+const when = t => t ? new Date(t * 1000).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "–";
+const fmtK = n => { n = Number(n) || 0; return n >= 1000000 ? (n/1000000).toFixed(1) + "M" : n >= 1000 ? (n/1000).toFixed(1) + "k" : String(Math.round(n)); };
+
+const VALID_VIEWS = new Set(["studio", "layer-1", "layer-2", "layer-3", "layer-4", "layer-5", "videos", "schedule", "usage", "providers"]);
+const ROUTE_ALIAS = {story: "layer-1", voice: "layer-2", visuals: "layer-3", thumbnail: "layer-4", seo: "layer-5", publish: "layer-5"};
+
+function resolveRoute(pathname) {
+  const m = String(pathname || "").match(/^\/app\/([^\/?#]+)/);
+  if (!m) return "studio";
+  const raw = m[1].toLowerCase();
+  if (VALID_VIEWS.has(raw)) return raw;
+  return ROUTE_ALIAS[raw] || "studio";
+}
+
+const S = {
+  view: resolveRoute(location.pathname),
+  v: "",
+  ai: null,
+  ai_pool: [],
+  layers: [],
+  media: null,
+  voices: [],
+  accounts: [],
+  apps: {},
+  settings: {paused: false},
+  styles: [],
+  jobs: [],
+  overview: {posts: [], clips_today: 0, posted_today: 0},
+  usageDetail: null,
+  draft: {topic: "", aspect: "9:16", duration: 60, scenes: "", visual_engine: "auto", visual_style: "3d_animation", chosen_hook: "", voiceover: true, voice: "", style: "bounce", captions: true, thumbnail_overlay: true, lang: "en", post_accounts: []},
+  l1: {hooks: [], model: "", chosen_hook: "", script: null, busy: false, status: ""},
+  l2: {text: "Wait until you see what happens in the next 10 seconds.", tts_provider: "", voice: "", lang: "en", autoPlaySample: true, preview: null, selectedJobId: "", busy: false},
+  l3: {prompt: "A futuristic glowing robot standing on a neon cliff at sunset", aspect: "9:16", visual_style: "3d_animation", engine: "auto", preview: null, selectedJobId: "", scenes: [], busy: false},
+  l4: {mode: "job", selectedJobId: "", topic: "", prompt: "Dramatic 3D glowing cube opening in dark space studio", headline: "NO WAY OUT", aspect: "16:9", engine: "auto", overlay_text: true, accent_color: "amber", text_pos: "bottom", font_scale: "large", previewUrl: "", busy: false},
+  l5: {selectedJobId: "", accs: [], busy: false},
+  aiDraft: null,
+  mgDraft: null,
+  routerFilter: "",
+  busy: false,
+  busyLabel: "",
+  modelList: null,
+};
+
+function toast(msg, kind = "") {
+  const el = document.createElement("div");
+  el.className = "toast " + kind;
+  el.textContent = msg;
+  $("#toasts").append(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+async function api(url, opt = {}) {
+  const r = await fetch(url, {headers: {"Content-Type": "application/json", ...(opt.headers || {})}, ...opt});
+  const txt = await r.text();
+  let data = {};
+  try { data = txt ? JSON.parse(txt) : {}; } catch { data = {detail: txt}; }
+  if (!r.ok) throw new Error(data.detail || data.message || `HTTP ${r.status}`);
+  return data;
+}
+
+function doneJobs() { return S.jobs.filter(j => j.clips?.[0]?.status === "done"); }
+function layerInfo(id) { return (S.layers || []).find(x => x.id === id) || {}; }
+
+function applyState(d, resetDrafts = false) {
+  S.v = String(d.v ?? ""); S.ai = d.ai; S.ai_pool = d.ai_pool || []; S.layers = d.layers || []; S.media = d.media; S.voices = d.voices || [];
+  S.accounts = d.accounts || []; S.apps = d.apps || {}; S.settings = d.settings || {};
+  S.styles = d.styles || []; S.jobs = d.jobs || []; S.overview = d.overview || {};
+  const firstDone = doneJobs()[0]?.id || "";
+  if (firstDone && !S.jobs.some(j => j.id === S.l2.selectedJobId)) S.l2.selectedJobId = firstDone;
+  if (firstDone && !S.jobs.some(j => j.id === S.l3.selectedJobId)) S.l3.selectedJobId = firstDone;
+  if (firstDone && !S.jobs.some(j => j.id === S.l4.selectedJobId)) S.l4.selectedJobId = firstDone;
+  if (firstDone && !S.jobs.some(j => j.id === S.l5.selectedJobId)) S.l5.selectedJobId = firstDone;
+  if (resetDrafts || !S.aiDraft) {
+    const p = d.ai?.provider || "gemini";
+    const pv = (d.ai?.providers || []).find(x => x.id === p);
+    S.aiDraft = {provider: p, key: "", model: (d.ai?.models || [])[0] || (p === "gemini" ? "gemini-4-hydrogen" : pv?.example || ""), base_url: d.ai?.base_url || ""};
+  }
+  if (resetDrafts || !S.mgDraft) {
+    const m = d.media || {};
+    S.mgDraft = {
+      video_provider: m.video_provider || "none", video_base_url: m.video_base_url || "", video_key: "", video_model: m.video_model || "",
+      image_provider: m.image_provider || "pollinations", image_base_url: m.image_base_url || "", image_key: "", image_model: m.image_model || "",
+      tts_provider: m.tts_provider || "edge", tts_base_url: m.tts_base_url || "", tts_voice: m.tts_voice || "", tts_key: "",
+    };
+  }
+}
+
+async function sync(force = false, resetDrafts = false) {
+  try {
+    const d = await api(force ? "/api/state" : "/api/sync?v=" + encodeURIComponent(S.v));
+    if (d.v !== undefined) S.v = String(d.v);
+    if (!d.jobs) return;
+    applyState(d, resetDrafts);
+    if (force) return render();
+    renderNav();
+    if (S.view === "studio") updateStudioJobs();
+    else {
+      const focused = $("#page")?.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+      if (!focused && !$("#dlg")?.open && !["providers","layer-1","layer-2","layer-3","layer-4","layer-5"].includes(S.view)) render();
+    }
+  } catch {}
+}
+
+function updateStudioJobs() {
+  const act = S.jobs.filter(j => ["queued", "running"].includes(j.status));
+  const aEl = $("#studioActive"), rEl = $("#studioRecent");
+  if (aEl) {
+    aEl.hidden = !act.length;
+    aEl.innerHTML = act.length ? `<h3>Currently Generating</h3><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">${act.map(jobRow).join("")}</div>` : "";
+  }
+  if (rEl) {
+    rEl.hidden = !S.jobs.length;
+    rEl.innerHTML = S.jobs.length ? `<div class="row" style="margin-bottom:12px"><h3>Recent Videos</h3><span class="grow"></span><a class="btn sm" href="/app/videos" data-go="videos">View all</a></div><div class="vgrid">${S.jobs.slice(0, 4).map(videoCard).join("")}</div>` : "";
+    wireNavLinks(rEl);
+    wireVideoButtons();
+  }
+}
+
+function go(v, push = true) {
+  const target = VALID_VIEWS.has(v) ? v : (ROUTE_ALIAS[v] || "studio");
+  S.view = target;
+  localStorage.setItem("lev_view", target);
+  if (push && location.pathname !== "/app/" + target) {
+    history.pushState({view: target}, "", "/app/" + target);
+  }
+  if (target === "usage") api("/api/usage").then(u => { S.usageDetail = u; if (S.view === "usage") render(); }).catch(() => {});
+  render();
+}
+
+window.addEventListener("popstate", () => {
+  go(resolveRoute(location.pathname), false);
+});
+
+function wireNavLinks(root = document) {
+  $$("[data-go]", root).forEach(el => {
+    el.onclick = e => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      go(el.dataset.go);
+    };
+  });
+}
+
+function renderNav() {
+  const activeCount = S.jobs.filter(j => ["queued", "running"].includes(j.status)).length;
+  const queuedPosts = (S.overview.posts || []).filter(p => ["scheduled", "posting"].includes(p.status)).length;
+  const mainNav = [
+    ["studio", "Studio Overview", "", ""],
+    ["videos", "Videos", "", activeCount ? `${activeCount} active` : S.jobs.length ? String(S.jobs.length) : ""],
+    ["schedule", "Upload Queue", "", queuedPosts ? String(queuedPosts) : ""],
+  ];
+  const layerNav = [
+    ["layer-1", "Story & Hooks", "01", S.l1.script ? "1" : ""],
+    ["layer-2", "Voiceover", "02", ""],
+    ["layer-3", "3D & Visuals", "03", ""],
+    ["layer-4", "Thumbnail Studio", "04", ""],
+    ["layer-5", "YT Upload & SEO", "05", ""],
+  ];
+  const sysNav = [
+    ["usage", "AI Usage", "", ((S.ai && S.ai.today_calls) || 0) ? String(S.ai.today_calls) : ""],
+    ["providers", "AI & Connections", "", ""],
+  ];
+  const linkHtml = ([id, label, num, cnt]) =>
+    `<a class="nav-item ${S.view === id ? "on" : ""}" href="/app/${id}" data-go="${id}">${num ? `<span class="nav-badge">${num}</span>` : ""}<span>${label}</span>${cnt ? `<span class="cnt">${esc(cnt)}</span>` : ""}</a>`;
+
+  $("#nav").innerHTML = [
+    mainNav.map(linkHtml).join(""),
+    `<div class="nav-sec">5 Workflow Layers</div>`,
+    layerNav.map(linkHtml).join(""),
+    `<div class="nav-sec">Settings &amp; Usage</div>`,
+    sysNav.map(linkHtml).join(""),
+  ].join("");
+  wireNavLinks($("#nav"));
+
+  const ready = !!S.ai?.ready;
+  $("#aiDot").className = "dot" + (ready ? "" : " off");
+  $("#aiChipLbl").textContent = ready ? (S.ai.label || S.ai.provider) : "Set up AI Key";
+  $("#aiChipSub").textContent = ready ? (S.ai.models?.[0] || "Ready") : "Add AI key";
+  const titles = {
+    studio: ["Studio Overview", "Run all 5 layers at once or jump into any dedicated layer workspace"],
+    "layer-1": ["Layer 01 · Story Idea & 10 Viral Hooks", "Generate 10 ranked viral hooks and build an editable scene-by-scene storyboard"],
+    "layer-2": ["Layer 02 · Expressive Voiceover Studio", "Audition neural & AI voices with exact word timing or upgrade an existing video's voice"],
+    "layer-3": ["Layer 03 · 3D Animation, Visuals & Captions", "Test 3D/cinematic scenes, regenerate individual scenes, or re-style captions"],
+    "layer-4": ["Layer 04 · High-CTR Thumbnail Studio", "Design clickable thumbnails with custom headline placement, colors, and AI key art"],
+    "layer-5": ["Layer 05 · YT & Social Upload + SEO", "Optimize titles, 00:00 chapters & tags, then publish directly or schedule"],
+    videos: ["Videos", "Preview rendered videos, jump to any layer tool, download, or upload"],
+    schedule: ["Upload Queue & Schedule", "Track direct uploads to YouTube, Instagram, and TikTok"],
+    usage: ["AI Usage", "Live breakdown of tokens & calls across every Leviathon layer"],
+    providers: ["AI & Connections", "Provider key pool, 5-Layer Smart Model Router, generators, and Social OAuth"],
+  };
+  const [t, s] = titles[S.view] || titles.studio;
+  $("#pageTitle").textContent = t;
+  $("#pageSub").textContent = s;
+  $("#topActions").innerHTML = S.view === "studio" ? "" : `<a class="btn primary" href="/app/studio" data-go="studio">Quick Studio</a>`;
+  wireNavLinks($("#topActions"));
+}
+
+function render() {
+  renderNav();
+  const page = $("#page");
+  if (S.view === "studio") page.innerHTML = viewStudio();
+  else if (S.view === "layer-1") page.innerHTML = viewLayer1();
+  else if (S.view === "layer-2") page.innerHTML = viewLayer2();
+  else if (S.view === "layer-3") page.innerHTML = viewLayer3();
+  else if (S.view === "layer-4") page.innerHTML = viewLayer4();
+  else if (S.view === "layer-5") page.innerHTML = viewLayer5();
+  else if (S.view === "videos") page.innerHTML = viewVideos();
+  else if (S.view === "schedule") page.innerHTML = viewSchedule();
+  else if (S.view === "providers") page.innerHTML = viewProviders();
+  else if (S.view === "usage") page.innerHTML = viewUsage();
+  wirePage();
+}
+
+function layerBanner(id, badge, title, desc, modelTxt, rightHtml = "") {
+  return `<div class="card" style="padding:14px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:linear-gradient(135deg,#FFF9F4 0%,#FFFFFF 70%)">
+    <span class="pill ok" style="font-size:12px">${esc(badge)}</span>
+    <div><b>${esc(title)}</b><div style="font-size:12px;color:var(--dim)">${esc(desc)} · Active Model: <b>${esc(modelTxt || "Auto")}</b></div></div>
+    <span class="grow"></span>
+    ${rightHtml}
+    <a class="btn sm" href="/app/providers" data-go="providers">Router Settings</a>
+  </div>`;
+}
+
+// ========================================================================= Overview (studio)
+function viewStudio() {
+  const d = S.draft, m = S.media || {}, layers = S.layers || [];
+  const accs = S.accounts || [];
+  const active = S.jobs.filter(j => ["queued", "running"].includes(j.status));
+  const layerMeta = [
+    ["layer-1", "story", "01", "Story & Hooks", "10 Viral Hooks"],
+    ["layer-2", "voice", "02", "Voiceover", "Expressive AI"],
+    ["layer-3", "visuals", "03", "3D & Visuals", "Auto-Rendered"],
+    ["layer-4", "thumbnail", "04", "Thumbnail", "High CTR"],
+    ["layer-5", "seo", "05", "YT Upload", "Ready to Post"],
+  ];
+  const engineOpts = [
+    ["auto", `Auto (Router: ${layers.find(x => x.id === "visuals")?.selected?.model || m.video_provider || m.image_provider || "pollinations"})`],
+    ["gemini_omni", "Gemini Omni 1.2 Flash (AI Video + Audio)"],
+    ["gemini_banana", "Gemini Nano Banana 2.1 (AI 3D Art)"],
+    ["pollinations", "Pollinations.ai (Free Flux Images)"],
+    ["openhiggsfield", "OpenHiggsfield / Fal.ai"],
+    ["motion", "Motion Graphics (24fps Animated MP4)"],
+  ];
+  const styleOpts = [
+    ["3d_animation", "3D Animation (Pixar / Blender CGI)"],
+    ["cinematic", "Cinematic Film (Photorealistic)"],
+    ["anime", "Anime Studio"],
+    ["motion_graphics", "Minimal Dark Motion Graphics"],
+    ["none", "Raw Prompt Only"],
+  ];
+  return `
+    ${!S.ai?.ready ? `<div class="note" style="background:var(--warn-soft);color:var(--warn);display:flex;justify-content:space-between;align-items:center">
+      <span><b>AI Key needed:</b> Add your Gemini / OpenRouter / OpenAI key in <b>AI &amp; Connections</b> to power Layers 01 &amp; 05.</span>
+      <a class="btn sm primary" href="/app/providers" data-go="providers">Add AI Key</a></div>` : ""}
+    <section class="hero">
+      <h2>5-Layer End-to-End Video Pipeline</h2>
+      <p>Click any Layer card to open its dedicated workspace, or run the full pipeline from an idea below.</p>
+      <div class="layers-strip">
+        ${layerMeta.map(([route, lid, num, title, sub]) => {
+          const lr = layers.find(x => x.id === lid);
+          const pick = lr?.selected?.model || lr?.selected?.engine || sub;
+          return `<a class="lcard" data-l="${route}" href="/app/${route}" data-go="${route}" title="Open ${title}: ${esc(lr?.selected?.reason || sub)}">
+            <span class="lnum">${num}</span>
+            <b>${title}</b>
+            <small>${esc(lr?.mode === "manual" ? "Pinned: " : "Auto: ")}${esc(pick)}</small>
+          </a>`;
+        }).join("")}
+      </div>
+      <div class="prompt-box">
+        <textarea id="st_topic" placeholder="e.g. 5 mind-blowing space facts that sound fake, or a 3D animated story about an AI robot waking up in 2099...">${esc(d.topic)}</textarea>
+        <div class="grid">
+          <label class="f">Format
+            <select id="st_aspect">
+              <option value="9:16"${d.aspect === "9:16" ? " selected" : ""}>Short (9:16 vertical)</option>
+              <option value="16:9"${d.aspect === "16:9" ? " selected" : ""}>Long Video (16:9 widescreen)</option>
+              <option value="1:1"${d.aspect === "1:1" ? " selected" : ""}>Square (1:1)</option>
+            </select>
+          </label>
+          <label class="f">Target Length
+            <select id="st_dur">
+              ${[[30,"30 seconds (Short)"],[60,"60 seconds (Short)"],[90,"90 seconds"],[120,"2 minutes (Long)"],[300,"5 minutes (Long)"],[600,"10 minutes (Long)"],[900,"15 minutes (Long)"]].map(([v,l]) => `<option value="${v}"${Number(d.duration)===v?" selected":""}>${l}</option>`).join("")}
+            </select>
+          </label>
+          <label class="f">Visual Style (Layer 3)
+            <select id="st_vstyle">${styleOpts.map(([v,l]) => `<option value="${v}"${d.visual_style===v?" selected":""}>${esc(l)}</option>`).join("")}</select>
+          </label>
+          <label class="f">Visual Engine (Layer 3)
+            <select id="st_engine">${engineOpts.map(([v,l]) => `<option value="${v}"${d.visual_engine===v?" selected":""}>${esc(l)}</option>`).join("")}</select>
+          </label>
+          <label class="f"><span class="flbl"><span>Voiceover</span><label style="font-weight:400;display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="st_vo" ${d.voiceover?"checked":""}> on</label></span>
+            <div class="row" style="gap:6px;flex-wrap:nowrap">
+              <select id="st_voice" style="flex:1;min-width:0">
+                <option value="">Auto (${esc(layers.find(x=>x.id==="voice")?.selected?.engine || m.tts_provider || "edge")})</option>
+                ${S.voices.map(v => `<option value="${esc(v.id)}"${d.voice===v.id?" selected":""}>${esc(v.label)}</option>`).join("")}
+              </select>
+              <button type="button" class="btn sm" id="st_playSample" title="Hear pre-downloaded voice sample" style="flex:none">▶ Hear</button>
+            </div>
+          </label>
+          <label class="f"><span class="flbl"><span>Caption Style</span><label style="font-weight:400;display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="st_cap" ${d.captions?"checked":""}> on</label></span>
+            <select id="st_style">
+              ${(S.styles.length ? S.styles : [{id:"bounce",label:"Bounce"},{id:"hype",label:"Hype"},{id:"clean",label:"Clean"}]).map(s => `<option value="${esc(s.id)}"${d.style===s.id?" selected":""}>${esc(s.label)}</option>`).join("")}
+            </select>
+          </label>
+          <label class="f">Scenes (optional)
+            <input id="st_scenes" type="number" min="1" max="40" value="${esc(d.scenes)}" placeholder="Auto">
+          </label>
+          <label class="f" style="justify-content:center;padding-top:16px">
+            <span class="flbl"><input type="checkbox" id="st_thov" ${d.thumbnail_overlay?"checked":""}> High-CTR Thumbnail Headline</span>
+          </label>
+        </div>
+        <div class="row" style="padding-top:8px;border-top:1px solid var(--line)">
+          <span style="font-size:12px;font-weight:600;color:var(--dim)">Direct upload when finished:</span>
+          ${accs.length ? accs.map(a => `<label class="acct-pill"><input type="checkbox" class="st_acc" value="${esc(a.id)}"${d.post_accounts.includes(a.id)?" checked":""}><span>${esc(a.platform)} · ${esc(a.name)}</span></label>`).join("")
+            : `<a class="btn sm" href="/app/providers" data-go="providers">Connect Social Account</a>`}
+          <span class="grow"></span>
+          <button class="btn" id="btnQuick" ${S.busy ? "disabled" : ""}>Quick Generate (All 5 Layers)</button>
+          <button class="btn primary" id="btnGoL1" ${S.busy ? "disabled" : ""}>Open in Layer 01 (10 Viral Hooks) →</button>
+        </div>
+      </div>
+    </section>
+    <section class="card" id="studioActive" ${active.length ? "" : "hidden"}>${active.length ? `<h3>Currently Generating</h3><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">${active.map(jobRow).join("")}</div>` : ""}</section>
+    <section class="card" id="studioRecent" ${S.jobs.length ? "" : "hidden"}>${S.jobs.length ? `<div class="row" style="margin-bottom:12px"><h3>Recent Videos</h3><span class="grow"></span><a class="btn sm" href="/app/videos" data-go="videos">View all</a></div><div class="vgrid">${S.jobs.slice(0, 4).map(videoCard).join("")}</div>` : ""}</section>
+  `;
+}
+
+// ========================================================================= Layer 1: Story & 10 Viral Hooks
+function viewLayer1() {
+  const hr = layerInfo("hooks"), lr = layerInfo("story"), d = S.draft, l1 = S.l1, sc = l1.script;
+  const modSummary = `Hooks: ${hr.selected?.model || "Auto"} · Storyboard: ${lr.selected?.model || "Auto"}`;
+  return `
+    ${layerBanner("story", "Layer 01", "Story Idea & 10 Viral Hooks Lab", "Brainstorm 10 scored hooks and edit every scene before rendering", modSummary,
+      `<a class="btn sm primary" href="/app/layer-2" data-go="layer-2">Next: Layer 02 Voiceover →</a>`)}
+    <div class="card">
+      <div class="prompt-box">
+        <textarea id="l1_topic" placeholder="Describe your story idea, niche, or educational deep-dive...">${esc(d.topic)}</textarea>
+        <div class="grid">
+          <label class="f">Format<select id="l1_aspect">
+            <option value="9:16"${d.aspect==="9:16"?" selected":""}>Short (9:16)</option>
+            <option value="16:9"${d.aspect==="16:9"?" selected":""}>Long Video (16:9)</option>
+            <option value="1:1"${d.aspect==="1:1"?" selected":""}>Square (1:1)</option>
+          </select></label>
+          <label class="f">Target Length<select id="l1_dur">
+            ${[[30,"30s Short"],[60,"60s Short"],[90,"90s"],[120,"2m Long"],[300,"5m Long"],[600,"10m Long"]].map(([v,l]) => `<option value="${v}"${Number(d.duration)===v?" selected":""}>${l}</option>`).join("")}
+          </select></label>
+          <label class="f">Visual Aesthetic<select id="l1_vstyle">
+            ${[["3d_animation","3D Animation (Pixar/Blender)"],["cinematic","Cinematic Film"],["anime","Anime Studio"],["motion_graphics","Motion Graphics"],["none","Raw Prompt"]].map(([v,l]) => `<option value="${v}"${d.visual_style===v?" selected":""}>${l}</option>`).join("")}
+          </select></label>
+          <label class="f">Language<select id="l1_lang">
+            ${[["en","English"],["ar","Arabic"],["hi","Hindi"],["ur","Urdu"],["es","Spanish"],["fr","French"]].map(([v,l]) => `<option value="${v}"${d.lang===v?" selected":""}>${l}</option>`).join("")}
+          </select></label>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="l1_genHooks" ${l1.busy?"disabled":""}>${l1.busy && l1.status==="hooks" ? "Brainstorming 10 Hooks…" : "1. Generate 10 Viral Hooks"}</button>
+          <button class="btn" id="l1_genScript" ${l1.busy?"disabled":""}>${l1.busy && l1.status==="script" ? "Writing Storyboard…" : "2. Build Full Storyboard"}</button>
+        </div>
+      </div>
+    </div>
+
+    ${l1.hooks.length ? `<div class="card">
+      <div class="row" style="margin-bottom:10px"><h3>10 Viral Hooks Ranked by Retention Score</h3><span class="grow"></span><span class="pill ok">${esc(l1.model || "AI")}</span></div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));margin-bottom:12px">
+        ${l1.hooks.map((h, i) => `<div class="hook-item ${l1.chosen_hook===h.hook?"sel":""}" data-l1-hk="${i}">
+          <span class="pill ok" style="flex:none">${esc(h.score)}</span>
+          <div><b style="font-size:13px">${esc(h.hook)}</b><div style="font-size:11px;color:var(--dim);margin-top:2px">${esc(h.angle)} · ${esc(h.why_it_works)}</div></div>
+        </div>`).join("")}
+      </div>
+      <label class="f">Chosen Hook (editable before generating scenes)<input id="l1_chosen" value="${esc(l1.chosen_hook)}"></label>
+    </div>` : ""}
+
+    ${sc ? `<div class="card">
+      <div class="row" style="margin-bottom:12px"><h3>Editable Storyboard &amp; Scenes</h3><span class="grow"></span><span class="pill">${esc(sc.aspect)} · ${sc.scenes?.length || 0} scenes</span></div>
+      <div class="grid" style="margin-bottom:10px">
+        <label class="f">Video Title<input id="l1_title" value="${esc(sc.title)}"></label>
+        <label class="f">Layer 4 Thumbnail Headline<input id="l1_thtxt" value="${esc(sc.thumbnail_text || "")}"></label>
+      </div>
+      <label class="f" style="margin-bottom:10px">Description<textarea id="l1_desc" rows="2">${esc(sc.description)}</textarea></label>
+      <div class="grid" style="margin-bottom:12px">
+        <label class="f">Hashtags<input id="l1_tags" value="${esc((sc.hashtags||[]).join(", "))}"></label>
+        <label class="f">Thumbnail Visual Prompt<input id="l1_thpr" value="${esc(sc.thumbnail_prompt || "")}"></label>
+      </div>
+      <div id="l1_scenes" style="display:flex;flex-direction:column;gap:10px;margin-bottom:12px">
+        ${(sc.scenes||[]).map((s,i) => `<div class="scene-card" data-sc-i="${i}">
+          <div class="row"><b>Scene ${i+1}${s.chapter ? ` · ${esc(s.chapter)}` : ""}</b><span class="grow"></span>
+            <input class="l1-dur" type="number" min="2" max="60" value="${esc(s.duration)}" style="width:64px;padding:4px 6px"> s
+            <button type="button" class="btn sm danger" data-l1-del="${i}">Remove</button></div>
+          <label class="f">Visual Prompt<textarea class="l1-pr" rows="2">${esc(s.prompt)}</textarea></label>
+          <label class="f">Voiceover Narration<textarea class="l1-vo" rows="2">${esc(s.voiceover)}</textarea></label>
+        </div>`).join("")}
+      </div>
+      <div class="row">
+        <button type="button" class="btn sm" id="l1_addScene">+ Add Scene</button>
+        <span class="grow"></span>
+        <button type="button" class="btn" id="l1_toL2">Audition in Layer 02 →</button>
+        <button type="button" class="btn primary" id="l1_render">Render Full 5-Layer Video</button>
+      </div>
+    </div>` : `<div class="note">Start above by generating <b>10 Viral Hooks</b> or building a full storyboard. Your script stays editable here across tabs.</div>`}
+  `;
+}
+
+// ========================================================================= Layer 2: Voiceover Studio
+function voiceSampleUrl(voiceId, lang = "en") {
+  const v = voiceId || "auto";
+  return `/api/voices/sample/${encodeURIComponent(v)}?lang=${encodeURIComponent(lang || "en")}`;
+}
+
+function voicePresetInfo(voiceId, lang = "en") {
+  if (voiceId) return S.voices.find(x => x.id === voiceId) || S.voices[0] || {};
+  const map = {ar:"ar-SA-HamedNeural", hi:"hi-IN-MadhurNeural", ur:"ur-PK-AsadNeural", es:"es-ES-AlvaroNeural"};
+  const target = map[lang] || "en-US-AndrewNeural";
+  return S.voices.find(x => x.id === target) || S.voices[0] || {};
+}
+
+let _quickSampleAudio = null;
+function playQuickSample(voiceId, lang = "en") {
+  try {
+    if (_quickSampleAudio) _quickSampleAudio.pause();
+    _quickSampleAudio = new Audio(voiceSampleUrl(voiceId, lang));
+    _quickSampleAudio.play().catch(() => {});
+  } catch {}
+}
+
+function viewLayer2() {
+  const lr = layerInfo("voice"), l2 = S.l2, m = S.media || {};
+  const finished = doneJobs();
+  const engines = (m.tts_providers || []).map(x => `<option value="${esc(x.id)}"${(l2.tts_provider||m.tts_provider)===x.id?" selected":""}>${esc(x.label)}</option>`).join("");
+  const curSample = voicePresetInfo(l2.voice, l2.lang);
+  const sampUrl = voiceSampleUrl(curSample.id || l2.voice, l2.lang);
+  return `
+    ${layerBanner("voice", "Layer 02", "Expressive Voiceover & Caption Word Sync", "Instant pre-downloaded voice samples + live script audition", lr.selected?.model || lr.selected?.engine,
+      `<a class="btn sm primary" href="/app/layer-3" data-go="layer-3">Next: Layer 03 3D &amp; Visuals →</a>`)}
+    <div class="split2">
+      <div class="card">
+        <h3 style="margin-bottom:10px">Voiceover Audition Lab</h3>
+        <div class="grid" style="margin-bottom:12px">
+          <label class="f">TTS Engine<select id="l2_eng"><option value="">Auto (${esc(lr.selected?.engine || "edge")})</option>${engines}</select></label>
+          <label class="f">Voice Actor<select id="l2_voice"><option value="">Auto (match language)</option>${S.voices.map(v => `<option value="${esc(v.id)}"${l2.voice===v.id?" selected":""}>${esc(v.label)}</option>`).join("")}</select></label>
+          <label class="f">Language<select id="l2_lang">${[["en","English"],["ar","Arabic"],["hi","Hindi"],["ur","Urdu"],["es","Spanish"]].map(([v,l]) => `<option value="${v}"${l2.lang===v?" selected":""}>${l}</option>`).join("")}</select></label>
+        </div>
+
+        <div style="margin-bottom:14px;padding:12px;border:1px solid var(--brand-line);border-radius:10px;background:var(--brand-soft)">
+          <div class="row" style="margin-bottom:6px">
+            <b>Instant Pre-Downloaded Sample · ${esc(curSample.label || "Andrew")}</b>
+            <span class="grow"></span>
+            <label style="font-size:11px;font-weight:600;color:var(--dim)"><input type="checkbox" id="l2_autoSample" ${l2.autoPlaySample?"checked":""}> Auto-play on switch</label>
+          </div>
+          <div id="l2_sampleQuote" style="font-size:12px;color:var(--dim);font-style:italic;margin-bottom:8px">“${esc(curSample.sample || "Ready to narrate your story.")}”</div>
+          <div class="row" style="margin-bottom:8px">
+            <button type="button" class="btn sm primary" id="l2_playSample">▶ Play Sample Sentence</button>
+            <audio id="l2_sampleAudio" controls src="${esc(sampUrl)}" style="height:32px;flex:1;min-width:180px"></audio>
+          </div>
+          <div class="row" style="gap:5px">
+            <span style="font-size:11px;color:var(--dim);font-weight:600">Quick compare:</span>
+            ${S.voices.slice(0, 6).map(v => `<button type="button" class="btn sm ${curSample.id===v.id?"primary":""}" data-l2-pickv="${esc(v.id)}">▶ ${esc(v.label.split(" ")[0])}</button>`).join("")}
+          </div>
+        </div>
+
+        <label class="f" style="margin-bottom:10px">Custom Test Narration Line<textarea id="l2_text" rows="2">${esc(l2.text)}</textarea></label>
+        <div class="row">
+          <button type="button" class="btn" id="l2_audition" ${l2.busy?"disabled":""}>${l2.busy ? "Synthesizing Custom Line…" : "Synthesize Custom Line"}</button>
+          ${S.l1.script?.scenes?.[0]?.voiceover ? `<button type="button" class="btn sm" id="l2_fromL1">Load Scene 1 from Layer 01</button>` : ""}
+        </div>
+        ${l2.preview ? `<div style="margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--muted)">
+          <div class="row" style="margin-bottom:8px"><b>Custom Line Preview (${esc(l2.preview.engine)} · ${l2.preview.duration}s)</b></div>
+          <audio controls src="${esc(l2.preview.audio_url)}" style="width:100%"></audio>
+          ${l2.preview.words?.length ? `<div class="row" style="margin-top:8px;gap:5px">${l2.preview.words.slice(0, 24).map(w => `<span class="word-chip"><b>${esc(w.w)}</b><span style="color:var(--dim)">${w.s}s</span></span>`).join("")}</div>` : `<div style="font-size:11px;color:var(--dim);margin-top:6px">Word timings will auto-align via sherpa-onnx during full video render.</div>`}
+        </div>` : ""}
+      </div>
+
+      <div class="card">
+        <h3 style="margin-bottom:10px">Upgrade Existing Video's Voiceover</h3>
+        ${finished.length ? `
+          <label class="f" style="margin-bottom:10px">Select Video<select id="l2_job">${finished.map(j => `<option value="${esc(j.id)}"${l2.selectedJobId===j.id?" selected":""}>${esc(j.title)}</option>`).join("")}</select></label>
+          <p style="font-size:12px;color:var(--dim);margin-bottom:12px">Re-synthesizes every scene line using the engine and voice selected on the left, updates caption timestamps, and re-assembles the MP4 automatically.</p>
+          <button type="button" class="btn primary" id="l2_applyJob">Re-Synthesize Selected Video</button>
+        ` : `<div class="note">Once you render a video, you can swap its narrator voice cleanly here without regenerating its visuals.</div>`}
+      </div>
+    </div>
+  `;
+}
+
+// ========================================================================= Layer 3: 3D & Visuals Studio
+function viewLayer3() {
+  const lr = layerInfo("visuals"), l3 = S.l3, m = S.media || {};
+  const finished = doneJobs();
+  const stylesList = [["3d_animation","3D Animation (Pixar / Blender)"],["cinematic","Cinematic Film"],["anime","Anime Studio"],["motion_graphics","Minimal Motion Graphics"],["none","Raw Prompt"]];
+  const engList = [["auto",`Auto (${lr.selected?.engine || m.video_provider || "pollinations"})`],["gemini_omni","Gemini Omni 1.2 Flash"],["gemini_banana","Gemini Nano Banana 2.1"],["pollinations","Pollinations Flux (Free)"],["openhiggsfield","OpenHiggsfield / Fal"],["motion","Motion Graphics (24fps Animated MP4)"]];
+  return `
+    ${layerBanner("visuals", "Layer 03", "3D Animation, Scene Visuals & Caption Assembly", "Test visual styles or regenerate single scenes on any existing video", lr.selected?.model || lr.selected?.engine,
+      `<a class="btn sm primary" href="/app/layer-4" data-go="layer-4">Next: Layer 04 Thumbnail Studio →</a>`)}
+    <div class="split2">
+      <div class="card">
+        <h3 style="margin-bottom:10px">Single-Scene Visual Sandbox</h3>
+        <div class="grid" style="margin-bottom:10px">
+          <label class="f">Style Preset<select id="l3_style">${stylesList.map(([v,l]) => `<option value="${v}"${l3.visual_style===v?" selected":""}>${l}</option>`).join("")}</select></label>
+          <label class="f">Engine<select id="l3_eng">${engList.map(([v,l]) => `<option value="${v}"${l3.engine===v?" selected":""}>${l}</option>`).join("")}</select></label>
+          <label class="f">Aspect<select id="l3_asp">${["9:16","16:9","1:1"].map(a => `<option value="${a}"${l3.aspect===a?" selected":""}>${a}</option>`).join("")}</select></label>
+        </div>
+        <label class="f" style="margin-bottom:10px">Scene Visual Prompt<textarea id="l3_prompt" rows="2">${esc(l3.prompt)}</textarea></label>
+        <div class="row" style="margin-bottom:12px">
+          <button type="button" class="btn primary" id="l3_previewBtn" ${l3.busy?"disabled":""}>${l3.busy ? "Rendering Scene…" : "Generate Visual Preview"}</button>
+          ${S.l1.script?.scenes?.[0]?.prompt ? `<button type="button" class="btn sm" id="l3_fromL1">Load Scene 1 from Layer 01</button>` : ""}
+        </div>
+        ${l3.preview ? `<div class="canvas-box">
+          ${l3.preview.kind === "video" ? `<video controls autoplay loop muted playsinline src="${esc(l3.preview.media_url)}"></video>` : `<img src="${esc(l3.preview.media_url)}" alt="">`}
+        </div>` : `<div class="note">Click <b>Generate Visual Preview</b> to test how your 3D Animation or AI video prompt looks before building a whole video.</div>`}
+      </div>
+
+      <div class="card">
+        <div class="row" style="margin-bottom:10px"><h3>Edit Individual Video Scenes</h3><span class="grow"></span>
+          ${finished.length ? `<button type="button" class="btn sm" id="l3_loadScenes">Load Scenes</button>` : ""}
+        </div>
+        ${finished.length ? `
+          <label class="f" style="margin-bottom:12px">Pick Finished Video<select id="l3_job">${finished.map(j => `<option value="${esc(j.id)}"${l3.selectedJobId===j.id?" selected":""}>${esc(j.title)}</option>`).join("")}</select></label>
+          ${l3.scenes.length ? `<div style="display:flex;flex-direction:column;gap:10px;max-height:480px;overflow-y:auto">
+            ${l3.scenes.map(sc => `<div class="scene-card">
+              <div class="row"><b>Scene ${sc.index + 1} (${sc.duration}s)</b><span class="grow"></span><span class="pill">${esc(sc.asset_kind)}</span></div>
+              ${sc.asset_url ? (sc.asset_kind === "video" ? `<video controls muted src="${esc(sc.asset_url)}?t=${Date.now()}" style="max-height:130px;border-radius:6px;background:#000"></video>` : `<img src="${esc(sc.asset_url)}?t=${Date.now()}" style="max-height:130px;object-fit:cover;border-radius:6px" alt="">`) : ""}
+              <textarea class="l3-sc-pr" data-idx="${sc.index}" rows="2" style="width:100%;padding:6px;border:1px solid var(--line-2);border-radius:6px">${esc(sc.prompt)}</textarea>
+              <button type="button" class="btn sm primary" data-l3-regen="${sc.index}">Regenerate Scene ${sc.index + 1} &amp; Re-render</button>
+            </div>`).join("")}
+          </div>` : `<div class="note">Click <b>Load Scenes</b> to inspect and individually replace any scene in the selected video.</div>`}
+        ` : `<div class="note">Render a video first to inspect and swap individual scenes here.</div>`}
+      </div>
+    </div>
+  `;
+}
+
+// ========================================================================= Layer 4: Thumbnail Studio
+function viewLayer4() {
+  const lr = layerInfo("thumbnail"), l4 = S.l4, finished = doneJobs();
+  const selJob = finished.find(j => j.id === l4.selectedJobId);
+  const selClip = selJob?.clips?.[0];
+  const thMeta = selJob?.layers?.thumbnail || {};
+  const activeImg = l4.mode === "job" && selClip?.cover ? `/media/${esc(selJob.id)}/${esc(selClip.cover)}?v=${selClip.version}` : l4.previewUrl;
+  return `
+    ${layerBanner("thumbnail", "Layer 04", "High-CTR Thumbnail Studio", "Craft bold clickable YouTube/Shorts covers with custom typography and accent bars", lr.selected?.model || lr.selected?.engine,
+      `<a class="btn sm primary" href="/app/layer-5" data-go="layer-5">Next: Layer 05 YT Upload →</a>`)}
+    <div class="split2">
+      <div class="card">
+        <div class="row" style="margin-bottom:12px">
+          <button type="button" class="btn sm ${l4.mode==="job"?"primary":""}" id="l4_modeJob">Edit Video Thumbnail</button>
+          <button type="button" class="btn sm ${l4.mode==="custom"?"primary":""}" id="l4_modeCustom">Standalone Concept</button>
+        </div>
+        ${l4.mode === "job" ? (finished.length ? `
+          <label class="f" style="margin-bottom:10px">Video<select id="l4_job">${finished.map(j => `<option value="${esc(j.id)}"${l4.selectedJobId===j.id?" selected":""}>${esc(j.title)}</option>`).join("")}</select></label>
+        ` : `<div class="note" style="margin-bottom:10px">No finished video selected — switch to Standalone Concept or render a video first.</div>`) : `
+          <div class="grid" style="margin-bottom:10px">
+            <label class="f">Aspect<select id="l4_asp">${["16:9","9:16","1:1"].map(a => `<option value="${a}"${l4.aspect===a?" selected":""}>${a}</option>`).join("")}</select></label>
+          </div>
+        `}
+        <label class="f" style="margin-bottom:10px">Thumbnail Visual Prompt<textarea id="l4_prompt" rows="2">${esc(l4.mode==="job" && selJob ? (selJob.script?.thumbnail_prompt || selJob.title) : l4.prompt)}</textarea></label>
+        <div class="grid" style="margin-bottom:10px">
+          <label class="f">Headline Text (2–4 words)<input id="l4_head" value="${esc(l4.mode==="job" && thMeta.headline ? thMeta.headline : l4.headline)}"></label>
+          <label class="f">AI Engine<select id="l4_eng">
+            ${[["auto",`Auto (${lr.selected?.model || "flux"})`],["gemini_banana","Gemini Nano Banana / 3 Pro"],["pollinations","Pollinations Flux (Free)"],["motion","Offline Studio Card"]].map(([v,l]) => `<option value="${v}"${l4.engine===v?" selected":""}>${esc(l)}</option>`).join("")}
+          </select></label>
+        </div>
+        <div class="grid" style="margin-bottom:12px">
+          <label class="f">Accent Color<select id="l4_acc">
+            ${[["amber","Leviathon Amber"],["yellow","YouTube Yellow"],["cyan","Electric Cyan"],["red","Alert Red"],["white","Pure White"]].map(([v,l]) => `<option value="${v}"${l4.accent_color===v?" selected":""}>${l}</option>`).join("")}
+          </select></label>
+          <label class="f">Text Position<select id="l4_pos">
+            ${[["bottom","Bottom Third"],["center","Center Focus"],["top","Top Banner"]].map(([v,l]) => `<option value="${v}"${l4.text_pos===v?" selected":""}>${l}</option>`).join("")}
+          </select></label>
+          <label class="f">Font Size<select id="l4_scale">
+            ${[["small","Compact"],["medium","Standard"],["large","Giant High-CTR"]].map(([v,l]) => `<option value="${v}"${l4.font_scale===v?" selected":""}>${l}</option>`).join("")}
+          </select></label>
+          <label class="f" style="justify-content:center;padding-top:16px">
+            <span class="flbl"><input type="checkbox" id="l4_ov" ${(l4.mode==="job" ? (thMeta.overlay_text ?? true) : l4.overlay_text) ? "checked" : ""}> Overlay Headline</span>
+          </label>
+        </div>
+        <div class="row">
+          <button type="button" class="btn" id="l4_restyle" ${l4.busy?"disabled":""}>Restyle Headline (&lt;1s)</button>
+          <button type="button" class="btn primary" id="l4_regen" ${l4.busy?"disabled":""}>${l4.busy ? "Generating…" : "Generate New AI Key Art"}</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="margin-bottom:10px"><h3>Live High-CTR Preview</h3><span class="grow"></span>
+          ${activeImg ? `<a class="btn sm" href="${activeImg}" download="leviathon-thumbnail.jpg">Download JPG</a>` : ""}
+        </div>
+        <div class="canvas-box">
+          ${activeImg ? `<img id="l4_img" src="${activeImg}" alt="Thumbnail Preview">` : `<div style="color:#fff;font-size:13px">Click <b>Generate New AI Key Art</b> to create a thumbnail preview.</div>`}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ========================================================================= Layer 5: YT & Social Upload + SEO
+function viewLayer5() {
+  const lr = layerInfo("seo"), l5 = S.l5, finished = doneJobs(), accs = S.accounts || [];
+  const j = finished.find(x => x.id === l5.selectedJobId), c = j?.clips?.[0];
+  return `
+    ${layerBanner("seo", "Layer 05", "YouTube & Social Publish + SEO Optimizer", "Polish titles, automatic 00:00 chapters & tags, then upload with your Layer 4 thumbnail", lr.selected?.model,
+      `<a class="btn sm" href="/app/schedule" data-go="schedule">Open Upload Queue</a>`)}
+    <div class="split2">
+      <div class="card">
+        <h3 style="margin-bottom:10px">Metadata &amp; SEO Optimizer</h3>
+        ${finished.length && c ? `
+          <label class="f" style="margin-bottom:10px">Select Video to Publish<select id="l5_job">${finished.map(x => `<option value="${esc(x.id)}"${j.id===x.id?" selected":""}>${esc(x.title)}</option>`).join("")}</select></label>
+          <div class="row" style="margin-bottom:10px">
+            <button type="button" class="btn primary sm" id="l5_seo" ${l5.busy?"disabled":""}>${l5.busy ? "Optimizing SEO…" : "Run AI SEO Optimizer + Chapters"}</button>
+            <button type="button" class="btn sm" id="l5_save">Save Changes</button>
+          </div>
+          <label class="f" style="margin-bottom:10px">YouTube Title<input id="l5_title" value="${esc(c.title || "")}"></label>
+          <label class="f" style="margin-bottom:10px">Description &amp; Chapters<textarea id="l5_desc" rows="5">${esc(c.description || "")}</textarea></label>
+          <label class="f">Tags (comma separated)<input id="l5_tags" value="${esc((c.hashtags || []).join(", "))}"></label>
+        ` : `<div class="note">Render a video first, then return here to optimize SEO &amp; publish directly to YouTube, Instagram, or TikTok.</div>`}
+      </div>
+
+      <div class="card">
+        <h3 style="margin-bottom:10px">Direct Upload &amp; Custom Thumbnail</h3>
+        ${c?.cover ? `<img src="/media/${esc(j.id)}/${esc(c.cover)}?v=${c.version}" style="width:100%;max-height:175px;object-fit:cover;border-radius:8px;margin-bottom:10px;background:#161210" alt="">` : ""}
+        <p style="font-size:12px;color:var(--dim);margin-bottom:10px">Attached thumbnail uploads automatically to YouTube via <code>thumbnails/set</code>.</p>
+        ${accs.length && c ? `
+          <div class="row" style="margin-bottom:10px">${accs.map(a => `<label class="acct-pill"><input type="checkbox" class="l5_acc" value="${esc(a.id)}" checked><span>${esc(a.platform)} · ${esc(a.name)}</span></label>`).join("")}</div>
+          <div class="row">
+            <button type="button" class="btn primary" id="l5_postNow">Post Now</button>
+            <input type="datetime-local" id="l5_at" style="padding:6px 8px;border:1px solid var(--line-2);border-radius:8px;font-size:12px">
+            <button type="button" class="btn" id="l5_sched">Schedule</button>
+          </div>
+        ` : `<div class="note">No social accounts connected yet. <a class="btn sm" href="/app/providers" data-go="providers">Connect Channels in AI &amp; Connections</a></div>`}
+      </div>
+    </div>
+  `;
+}
+
+// ========================================================================= Library, Queue, Usage, Providers
+function jobRow(j) {
+  const pct = Math.round((j.progress || 0) * 100);
+  return `<div style="border:1px solid var(--line);border-radius:var(--r-sm);padding:12px">
+    <div class="row" style="margin-bottom:6px"><b>${esc(j.title)}</b><span class="pill warn">${esc(j.stage)} · ${pct}%</span></div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+  </div>`;
+}
+
+function videoCard(j) {
+  const c = (j.clips || [])[0];
+  const busy = ["queued", "running"].includes(j.status);
+  const asp = c?.aspect || j.options?.aspect || "9:16";
+  const cls = asp === "9:16" ? "tall" : asp === "1:1" ? "sq" : "";
+  const posts = Object.values(c?.posts || {}).filter(p => p.status !== "cancelled");
+  const coverName = c?.cover || (j.has_cover ? "final.jpg" : "");
+  const fileName = c?.file || (j.has_mp4 ? "final.mp4" : "");
+  const hasCover = (c?.status === "done" || j.has_cover) && !!coverName;
+  const hasFile = (c?.status === "done" || j.has_mp4) && !!fileName;
+  return `<article class="vcard">
+    <button class="vthumb ${cls}" ${c?.status === "done" && fileName ? `data-open="${esc(j.id)}"` : ""}>
+      ${hasCover ? `<img src="/media/${esc(j.id)}/${esc(coverName)}?v=${c?.version || 1}" alt=""><span class="play">▶</span>` : `<div style="height:100%;display:grid;place-items:center;color:#fff;padding:16px;text-align:center;font-size:13px">${busy ? esc(j.stage) : esc(j.error || j.status)}</div>`}
+      <span class="badge">${esc(asp === "16:9" ? "16:9 Long" : asp === "1:1" ? "1:1 Square" : "9:16 Short")}</span>
+      ${j.duration ? `<span class="dur">${fmt(j.duration)}</span>` : ""}
+    </button>
+    <div class="vbody">
+      <div class="vtitle">${esc(j.title)}</div>
+      ${busy ? `<div class="bar"><i style="width:${Math.round((j.progress||0)*100)}%"></i></div>` : ""}
+      ${j.error ? `<div class="pill bad">${esc(j.error)}</div>` : ""}
+      <div class="row" style="gap:6px">${posts.map(p => `<span class="pill ${p.status==="posted"?"ok":p.status==="failed"?"bad":"warn"}">${esc(p.platform)} · ${esc(p.status)}</span>`).join("")}</div>
+      <div class="row" style="margin-top:auto">
+        ${c?.status === "done" ? `<button class="btn sm primary" data-open="${esc(j.id)}">Open &amp; Upload</button>` : ""}
+        ${hasFile ? `<a class="btn sm" href="/media/${esc(j.id)}/${esc(fileName)}?download=1">Download MP4</a>` : ""}
+        <span class="grow"></span>
+        <button class="btn sm danger" data-del="${esc(j.id)}">Delete</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+function viewVideos() {
+  return `
+    <div class="tiles">
+      <div class="tile"><b>${S.jobs.length}</b><span>Total Videos</span></div>
+      <div class="tile"><b>${S.jobs.filter(j => j.status === "done").length}</b><span>Ready</span></div>
+      <div class="tile"><b>${S.jobs.filter(j => ["queued","running"].includes(j.status)).length}</b><span>Generating</span></div>
+      <div class="tile"><b>${(S.overview.posts || []).filter(p => p.status === "posted").length}</b><span>Uploaded</span></div>
+    </div>
+    ${S.jobs.length ? `<div class="vgrid">${S.jobs.map(videoCard).join("")}</div>` : `<div class="card note">No videos generated yet. Open <b>Studio Overview</b> or <b>Layer 01</b> to create one.</div>`}
+  `;
+}
+
+function viewSchedule() {
+  const posts = S.overview.posts || [], paused = !!S.settings.paused;
+  return `
+    <div class="card">
+      <div class="row" style="margin-bottom:14px">
+        <div><h3>Direct Upload Queue</h3><p style="font-size:12px;color:var(--dim)">${paused ? "Queue paused — only immediate 'Post Now' uploads run." : "Uploads run automatically at their scheduled time."}</p></div>
+        <span class="grow"></span>
+        <button class="btn ${paused ? "primary" : ""}" id="btnPause">${paused ? "Resume Queue" : "Pause Queue"}</button>
+      </div>
+      ${posts.length ? `<table class="table">
+        <thead><tr><th>Video</th><th>Channel</th><th>Status</th><th>When</th><th>Actions</th></tr></thead>
+        <tbody>${posts.map(p => `<tr>
+          <td>${/^https?:\/\//.test(p.url || "") ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)}${p.error ? `<div style="color:var(--bad);font-size:12px">${esc(p.error)}</div>` : ""}</td>
+          <td>${esc(p.platform)} · ${esc(p.account_name)}</td>
+          <td><span class="pill ${p.status==="posted"?"ok":p.status==="failed"?"bad":"warn"}">${esc(p.status)}</span></td>
+          <td>${when(p.posted_at || p.due_at)}</td>
+          <td class="row">
+            ${p.status === "scheduled" ? `<button class="btn sm" data-pact="now" data-pid="${esc(p.id)}">Post now</button><button class="btn sm" data-pact="cancel" data-pid="${esc(p.id)}">Cancel</button>` : ""}
+            ${p.status === "failed" ? `<button class="btn sm" data-pact="retry" data-pid="${esc(p.id)}">Retry</button>` : ""}
+          </td>
+        </tr>`).join("")}</tbody>
+      </table>` : `<div class="note">No uploads queued yet. Open <a href="/app/layer-5" data-go="layer-5">Layer 05 · YT Upload &amp; SEO</a> or any finished video to schedule a post.</div>`}
+    </div>
+  `;
+}
+
+function viewUsage() {
+  const k = S.ai || {}, u = S.usageDetail || {};
+  return `
+    <div class="card">
+      <div class="row" style="margin-bottom:14px">
+        <div><h3>AI Usage</h3><p style="font-size:12px;color:var(--dim)">Tokens recorded across Leviathon layers and provider calls.</p></div>
+        <span class="grow"></span>
+        <a class="btn" href="/app/providers" data-go="providers">AI &amp; Connections</a>
+      </div>
+      <div class="tiles" style="margin-bottom:16px">
+        <div class="tile"><b>${k.ready ? esc(k.provider || "Ready") : "Not set up"}</b><span>Primary AI provider</span></div>
+        <div class="tile"><b>${k.model || "–"}</b><span>Primary model</span></div>
+        <div class="tile"><b>${(k.today_calls || 0).toLocaleString()}</b><span>Calls today</span></div>
+        <div class="tile"><b>${fmtK(k.today_tokens)}</b><span>Tokens today</span></div>
+        <div class="tile"><b>${fmtK(k.tokens_total || 0)}</b><span>Tokens in total</span></div>
+      </div>
+      ${(u.by_purpose || []).length ? `<h4 style="margin-bottom:8px">By Layer / Purpose</h4>
+        <table class="table"><thead><tr><th>Purpose</th><th>Calls</th><th>Tokens</th></tr></thead>
+        <tbody>${u.by_purpose.map(([p,tok,cnt]) => `<tr><td>${esc(p)}</td><td>${cnt}</td><td>${fmtK(tok)}</td></tr>`).join("")}</tbody></table>`
+        : `<div class="note">Token history appears here once AI calls run across Layers 01–05.</div>`}
+    </div>
+  `;
+}
+
+function renderTaskSelectHtml(lr, filterTxt = "") {
+  const sel = lr.selected || {}, curVal = lr.mode === "manual" && sel.model ? `${sel.provider_id || sel.engine || ""}|${sel.model}` : "auto";
+  const q = String(filterTxt || "").trim().toLowerCase();
+  const cands = lr.candidates || [];
+  const filtered = q ? cands.filter(c => {
+    const v = `${c.provider_id || c.engine || ""}|${c.model || ""}`;
+    return v === curVal || `${c.label || ""} ${c.model || ""} ${c.provider || ""}`.toLowerCase().includes(q);
+  }) : cands;
+
+  const groups = new Map();
+  filtered.forEach(c => {
+    const grp = c.provider_label || c.provider || "Available";
+    if (!groups.has(grp)) groups.set(grp, []);
+    groups.get(grp).push(c);
+  });
+
+  const autoOpt = `<option value="auto"${lr.mode !== "manual" ? " selected" : ""}>Auto (Smart Best: ${esc(cands[0]?.model || sel.model || sel.engine || "None")})</option>`;
+  let body = "";
+  for (const [grp, items] of groups.entries()) {
+    body += `<optgroup label="${esc(grp)} (${items.length})">` + items.map(c => {
+      const v = `${c.provider_id || c.engine || ""}|${c.model || ""}`;
+      const isPinned = lr.mode === "manual" && curVal === v;
+      return `<option value="${esc(v)}"${isPinned ? " selected" : ""}>${esc(c.model || c.label)}</option>`;
+    }).join("") + `</optgroup>`;
+  }
+  return autoOpt + body;
+}
+
+function viewProviders() {
+  const k = S.ai || {}, m = S.media || {}, ad = S.aiDraft || {}, md = S.mgDraft || {};
+  const pvs = (k.providers || []).filter(x => x && x.id && x.label);
+  const curP = ad.provider || k.provider || "gemini";
+  const pvObj = pvs.find(x => x.id === curP) || pvs[0] || {id:"gemini",needs_key:true,example:"gemini-4-hydrogen"};
+  const selOpts = (arr, cur) => (arr || []).map(x => `<option value="${esc(x.id)}"${x.id===cur?" selected":""}>${esc(x.label)}</option>`).join("");
+  const apps = S.apps || {}, pool = S.ai_pool || [];
+  const needBase = ["ollama","lmstudio","custom"].includes(curP);
+  const vp = md.video_provider || "none", ip = md.image_provider || "pollinations", tp = md.tts_provider || "edge";
+  const vNeedUrl = ["openhiggsfield","comfyui","custom"].includes(vp), vNeedKey = !["none","comfyui"].includes(vp);
+  const iNeedUrl = ["comfyui","custom"].includes(ip), iNeedKey = !["motion","comfyui"].includes(ip);
+  const tNeedUrl = ["voicestudio","custom","azure"].includes(tp), tNeedKey = !["edge","voicestudio"].includes(tp);
+  const routeMap = {hooks:"layer-1", story:"layer-1", voice:"layer-2", visuals:"layer-3", thumbnail:"layer-4", seo:"layer-5"};
+  const textPoolCount = new Set((S.layers.find(x => x.id === "story")?.candidates || []).map(c => `${c.provider_id}|${c.model}`)).size;
+  const oauthBtn = (plat, lbl) => apps[plat]?.ready
+    ? `<a class="btn primary" href="/oauth/${plat}/start">Connect ${lbl}</a>`
+    : `<button type="button" class="btn" data-open-oauth="${plat}">Configure ${lbl} OAuth</button>`;
+
+  return `
+    <div class="card">
+      <div class="row" style="margin-bottom:12px">
+        <div><h3>1. Connected AI Provider Keys</h3><p style="font-size:12px;color:var(--dim)">Add API keys from any providers (Gemini, OpenRouter, Groq, OpenAI, etc.). Each key unlocks <b>all</b> of its models automatically — zero single-model lock-in.</p></div>
+        <span class="grow"></span>
+        ${pool.length ? `<button type="button" class="btn sm" id="btnSyncAll">Sync All Providers</button>` : ""}
+        <span class="pill ${k.ready ? "ok" : "warn"}">${k.ready ? `${pool.length} Connected` : "No Keys Yet"}</span>
+      </div>
+      ${pool.length ? `<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">${pool.map((r, i) => {
+        const cnt = (r.discovered?.length || r.models?.length || 0);
+        return `<div class="row" style="padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--muted)">
+          <span class="pill ${i===0?"ok":""}">${esc(r.role)}</span>
+          <b>${esc(r.label)}</b>
+          <span class="pill ${cnt > 1 ? "ok" : "warn"}">${cnt} model${cnt === 1 ? "" : "s"} synced</span>
+          <span style="font-size:12px;color:var(--dim)">${r.key_hint ? `••••${esc(r.key_hint)}` : ""}</span>
+          <span class="grow"></span>
+          ${i > 0 ? `<button type="button" class="btn sm" data-p-promote="${esc(r.id)}">Make Primary</button>` : ""}
+          <button type="button" class="btn sm" data-p-disc="${esc(r.id)}">Sync Models</button>
+          <button type="button" class="btn sm" data-p-test="${esc(r.id)}">Test Key</button>
+          <button type="button" class="btn sm danger" data-p-del="${esc(r.id)}">Remove</button>
+        </div>`;
+      }).join("")}</div>` : ""}
+      <div class="grid">
+        <label class="f">Provider<select id="ai_pv">${pvs.map(x => `<option value="${esc(x.id)}"${x.id===curP?" selected":""}>${esc(x.label)}</option>`).join("")}</select></label>
+        ${pvObj.needs_key ? `<label class="f">API Key
+          <input id="ai_key" type="password" value="${esc(ad.key || "")}" placeholder="Paste API key — auto-fetches all models">
+        </label>` : `<input id="ai_key" type="hidden" value="">`}
+        ${needBase ? `<label class="f">Server Address<input id="ai_base" value="${esc(ad.base_url || "")}" placeholder="${esc(pvObj.address || "")}"></label>` : `<input id="ai_base" type="hidden" value="">`}
+        <input id="ai_model" type="hidden" value="">
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button type="button" class="btn primary" id="btnAddProvider">Save Key &amp; Fetch All Models</button>
+        <span style="font-size:12px;color:var(--dim)">Supports adding multiple providers cleanly. Assign specific models to each task below.</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:12px">
+        <div><h3>2. Per-Task Model Assignment (Avoid Rate Limits &amp; Quota Burn)</h3><p style="font-size:12px;color:var(--dim)">Pick any model from <b>any connected provider</b> for each individual task — spread load across Gemini, OpenRouter, Groq, or stay on Auto-Best.</p></div>
+        <span class="grow"></span>
+        <span class="pill ok">${textPoolCount} Text Models Ready</span>
+      </div>
+      <div class="row" style="margin-bottom:12px">
+        <input id="router_search" value="${esc(S.routerFilter)}" placeholder="Filter all provider models (e.g. claude, deepseek, flash, gpt, 70b)…" style="flex:1;padding:8px 12px;border:1px solid var(--line-2);border-radius:8px;font-size:13px">
+        <button type="button" class="btn sm" id="router_reset_all">Reset All to Auto</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        ${(S.layers || []).map(lr => {
+          const sel = lr.selected || {};
+          return `<div class="lrow">
+            <div><a href="/app/${routeMap[lr.id] || "studio"}" data-go="${routeMap[lr.id] || "studio"}" style="color:inherit;text-decoration:none"><b>${esc(lr.title)} →</b></a><div style="font-size:12px;color:var(--dim)">${esc(lr.role)}</div></div>
+            <div>
+              <div style="font-size:12px;margin-bottom:4px">
+                <span class="pill ${sel.model ? "ok" : "warn"}">${lr.mode === "manual" ? "Selected" : "Auto"} · ${esc(sel.provider_label || sel.provider || sel.engine || "")}${sel.model ? ` · ${esc(sel.model)}` : ""}</span>
+                <span style="color:var(--dim);margin-left:6px">${esc(sel.reason || "")}</span>
+              </div>
+              <div class="row">
+                <select class="layer-sel" data-layer-sel="${esc(lr.id)}" style="padding:6px 8px;border:1px solid var(--line-2);border-radius:8px;font-size:12px;max-width:420px">${renderTaskSelectHtml(lr, S.routerFilter)}</select>
+                ${lr.kind === "text" ? `<label style="font-size:12px"><input type="checkbox" data-layer-fb="${esc(lr.id)}" ${(lr.fallback ?? true)?"checked":""}> Auto-fallback on 429</label>` : ""}
+                ${lr.id === "visuals" ? `<select data-layer-style="${esc(lr.id)}" style="padding:6px 8px;border:1px solid var(--line-2);border-radius:8px;font-size:12px">${[["3d_animation","3D Animation"],["cinematic","Cinematic Film"],["anime","Anime Studio"],["motion_graphics","Motion Graphics"],["none","Raw Prompt"]].map(([v,l]) => `<option value="${v}"${(lr.override?.style_preset||"3d_animation")===v?" selected":""}>Style: ${l}</option>`).join("")}</select>` : ""}
+                ${lr.id === "thumbnail" ? `<label style="font-size:12px"><input type="checkbox" data-layer-ov="${esc(lr.id)}" ${(lr.override?.overlay_text ?? true)?"checked":""}> Headline Overlay</label>` : ""}
+              </div>
+            </div>
+            <button type="button" class="btn sm" data-layer-test="${esc(lr.id)}">Test Task</button>
+          </div>`;
+        }).join("")}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="margin-bottom:10px"><h3>3. Video, Image &amp; Voice Generators</h3></div>
+      <div class="row" style="margin-bottom:14px;padding:10px 12px;background:var(--muted);border-radius:8px">
+        <span style="font-size:12px;font-weight:600;color:var(--dim)">Quick Presets:</span>
+        <button type="button" class="btn sm" data-preset="gemini">Gemini Pro (Omni + Nano Banana + Edge)</button>
+        <button type="button" class="btn sm" data-preset="free">100% Free (Pollinations Flux + Edge)</button>
+        <button type="button" class="btn sm" data-preset="local">OpenHiggsfield + VoiceStudio</button>
+      </div>
+      <div class="grid">
+        <label class="f">Video Generator<select id="mg_vp">${selOpts(m.video_providers, vp)}</select></label>
+        ${vNeedUrl ? `<label class="f">Video Server URL<input id="mg_vurl" value="${esc(md.video_base_url || "")}" placeholder="http://127.0.0.1:8000"></label>` : `<input id="mg_vurl" type="hidden" value="${esc(md.video_base_url || "")}">`}
+        ${vNeedKey ? `<label class="f">Video Key ${m.video_has_key?"(saved)":""}<input id="mg_vkey" type="password" value="${esc(md.video_key || "")}" placeholder="${m.video_has_key?"••••••••":"API key"}"></label>` : `<input id="mg_vkey" type="hidden" value="">`}
+        ${vp !== "none" ? `<label class="f">Video Model<input id="mg_vmod" value="${esc(md.video_model || "")}"></label>` : `<input id="mg_vmod" type="hidden" value="">`}
+      </div>
+      <div class="grid" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+        <label class="f">Image / Scene Fallback<select id="mg_ip">${selOpts(m.image_providers, ip)}</select></label>
+        ${iNeedUrl ? `<label class="f">Image Server URL<input id="mg_iurl" value="${esc(md.image_base_url || "")}"></label>` : `<input id="mg_iurl" type="hidden" value="${esc(md.image_base_url || "")}">`}
+        ${iNeedKey ? `<label class="f">Image Key ${m.image_has_key?"(saved)":""}<input id="mg_ikey" type="password" value="${esc(md.image_key || "")}"></label>` : `<input id="mg_ikey" type="hidden" value="">`}
+        ${ip !== "motion" ? `<label class="f">Image Model<input id="mg_imod" value="${esc(md.image_model || "")}"></label>` : `<input id="mg_imod" type="hidden" value="">`}
+      </div>
+      <div class="grid" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+        <label class="f">Voiceover (TTS)<select id="mg_tp">${selOpts(m.tts_providers, tp)}</select></label>
+        ${tNeedUrl ? `<label class="f">Voice Server URL<input id="mg_turl" value="${esc(md.tts_base_url || "")}"></label>` : `<input id="mg_turl" type="hidden" value="${esc(md.tts_base_url || "")}">`}
+        <label class="f">Default Voice${tp === "edge" ? `<div class="row" style="gap:6px;flex-wrap:nowrap"><select id="mg_tvoice" style="flex:1;min-width:0"><option value="">Auto</option>${S.voices.map(v => `<option value="${esc(v.id)}"${md.tts_voice===v.id?" selected":""}>${esc(v.label)}</option>`).join("")}</select><button type="button" class="btn sm" id="mg_playSample" style="flex:none">▶ Hear</button></div>` : `<input id="mg_tvoice" value="${esc(md.tts_voice || "")}">`}</label>
+        ${tNeedKey ? `<label class="f">TTS Key ${m.tts_has_key?"(saved)":""}<input id="mg_tkey" type="password" value="${esc(md.tts_key || "")}"></label>` : `<input id="mg_tkey" type="hidden" value="">`}
+      </div>
+      <div class="row" style="margin-top:14px"><button type="button" class="btn" id="btnTestMedia">Test Generators</button><span class="grow"></span><button type="button" class="btn primary" id="btnSaveMedia">Save Generator Settings</button></div>
+    </div>
+
+    <div class="card">
+      <h3>4. Direct Upload Accounts (YouTube, Instagram, TikTok)</h3>
+      <p style="font-size:12px;color:var(--dim);margin-bottom:12px">OAuth connect links activate automatically once that platform's Client ID &amp; Secret are saved below.</p>
+      <div class="row" style="margin-bottom:14px">
+        ${oauthBtn("youtube", "YouTube")}
+        ${oauthBtn("instagram", "Instagram")}
+        ${oauthBtn("tiktok", "TikTok")}
+      </div>
+      ${S.accounts.length ? `<table class="table"><thead><tr><th>Platform</th><th>Account</th><th></th></tr></thead><tbody>
+        ${S.accounts.map(a => `<tr><td>${esc(a.platform)}</td><td>${esc(a.name)}</td><td style="text-align:right"><button class="btn sm danger" data-delacc="${esc(a.id)}">Disconnect</button></td></tr>`).join("")}
+      </tbody></table>` : `<div class="note">No social accounts connected yet. Configure OAuth credentials below first if running locally.</div>`}
+      <details id="oauth_creds" style="margin-top:14px">
+        <summary style="cursor:pointer;font-weight:600;font-size:13px">OAuth App Credentials (YouTube / Meta / TikTok)</summary>
+        <div class="grid" style="margin-top:10px">
+          ${["youtube","instagram","tiktok"].map(p => `<div style="border:1px solid var(--line);padding:12px;border-radius:8px">
+            <b style="text-transform:capitalize">${p} ${apps[p]?.ready ? `<span class="pill ok">Configured</span>` : ""}</b>
+            <label class="f" style="margin-top:6px">Client ID<input id="app_${p}_id" placeholder="${apps[p]?.ready ? "Saved" : "Client ID"}"></label>
+            <label class="f" style="margin-top:6px">Client Secret<input id="app_${p}_sec" type="password" placeholder="${apps[p]?.ready ? "Saved" : "Client Secret"}"></label>
+            <button type="button" class="btn sm" style="margin-top:8px" data-saveapp="${p}">Save ${p} App</button>
+          </div>`).join("")}
+        </div>
+      </details>
+    </div>
+  `;
+}
+
+// ========================================================================= Event wiring
+function wireVideoButtons() {
+  $$("[data-open]").forEach(b => b.onclick = () => openVideoModal(b.dataset.open));
+  $$("[data-del]").forEach(b => b.onclick = async () => {
+    if (!confirm("Delete this video?")) return;
+    await api("/api/videos/" + encodeURIComponent(b.dataset.del), {method: "DELETE"});
+    await sync(true);
+  });
+  wireNavLinks($("#page"));
+}
+
+function readLayer1ScriptFromDOM() {
+  const sc = S.l1.script || {aspect: S.draft.aspect, scenes: []};
+  sc.title = $("#l1_title")?.value.trim() || sc.title;
+  sc.description = $("#l1_desc")?.value.trim() || sc.description;
+  sc.hashtags = ($("#l1_tags")?.value || "").split(",").map(x => x.trim().replace(/^#/, "")).filter(Boolean).slice(0, 10);
+  sc.thumbnail_text = $("#l1_thtxt")?.value.trim() || "";
+  sc.thumbnail_prompt = $("#l1_thpr")?.value.trim() || "";
+  const cards = $$(".scene-card", $("#l1_scenes"));
+  if (cards.length) {
+    sc.scenes = cards.map((el, i) => ({
+      chapter: sc.scenes?.[i]?.chapter || "",
+      prompt: el.querySelector(".l1-pr").value.trim(),
+      voiceover: el.querySelector(".l1-vo").value.trim(),
+      duration: Math.max(2, Math.min(60, Number(el.querySelector(".l1-dur").value) || 5)),
+      image_prompt: sc.scenes?.[i]?.image_prompt || "",
+    }));
+  }
+  S.l1.script = sc;
+  return sc;
+}
+
+function wirePage() {
+  wireNavLinks($("#page"));
+  wireVideoButtons();
+
+  if (S.view === "studio") {
+    const syncDraft = () => {
+      S.draft.topic = $("#st_topic")?.value || "";
+      S.draft.aspect = $("#st_aspect")?.value || "9:16";
+      S.draft.duration = Number($("#st_dur")?.value || 60);
+      S.draft.scenes = $("#st_scenes")?.value || "";
+      S.draft.visual_engine = $("#st_engine")?.value || "auto";
+      S.draft.visual_style = $("#st_vstyle")?.value || "3d_animation";
+      S.draft.voiceover = $("#st_vo")?.checked ?? true;
+      S.draft.voice = $("#st_voice")?.value || "";
+      S.draft.style = $("#st_style")?.value || "bounce";
+      S.draft.captions = $("#st_cap")?.checked ?? true;
+      S.draft.thumbnail_overlay = $("#st_thov")?.checked ?? true;
+      S.draft.post_accounts = $$(".st_acc:checked").map(x => x.value);
+    };
+    $("#st_aspect").onchange = () => {
+      syncDraft();
+      if (S.draft.aspect === "16:9" && S.draft.duration < 120) { S.draft.duration = 300; $("#st_dur").value = "300"; }
+      if (S.draft.aspect === "9:16" && S.draft.duration > 90) { S.draft.duration = 60; $("#st_dur").value = "60"; }
+    };
+    ["#st_topic","#st_dur","#st_scenes","#st_engine","#st_vstyle","#st_vo","#st_voice","#st_style","#st_cap","#st_thov"].forEach(s => { const el = $(s); if (el) el.onchange = el.oninput = syncDraft; });
+    $$(".st_acc").forEach(el => el.onchange = syncDraft);
+    $("#btnQuick").onclick = async () => {
+      syncDraft();
+      if (!S.draft.topic.trim()) return toast("Enter a topic or idea first.", "bad");
+      try {
+        await api("/api/videos", {method: "POST", body: JSON.stringify({...S.draft, scenes: S.draft.scenes ? Number(S.draft.scenes) : null})});
+        S.draft.topic = ""; toast("5-Layer pipeline started!", "ok"); await sync(true);
+      } catch (e) { toast(e.message, "bad"); }
+    };
+    $("#btnGoL1").onclick = () => { syncDraft(); go("layer-1"); };
+    if ($("#st_playSample")) $("#st_playSample").onclick = () => { syncDraft(); playQuickSample(S.draft.voice, S.draft.lang); };
+  }
+
+  if (S.view === "layer-1") {
+    const syncL1 = () => {
+      S.draft.topic = $("#l1_topic")?.value || "";
+      S.draft.aspect = $("#l1_aspect")?.value || "9:16";
+      S.draft.duration = Number($("#l1_dur")?.value || 60);
+      S.draft.visual_style = $("#l1_vstyle")?.value || "3d_animation";
+      S.draft.lang = $("#l1_lang")?.value || "en";
+      if ($("#l1_chosen")) S.l1.chosen_hook = $("#l1_chosen").value;
+    };
+    ["#l1_topic","#l1_aspect","#l1_dur","#l1_vstyle","#l1_lang","#l1_chosen"].forEach(s => { const el = $(s); if (el) el.oninput = el.onchange = syncL1; });
+    $("#l1_genHooks").onclick = async () => {
+      syncL1();
+      if (!S.draft.topic.trim()) return toast("Enter a topic first.", "bad");
+      S.l1.busy = true; S.l1.status = "hooks"; render();
+      try {
+        const res = await api("/api/layers/hooks", {method: "POST", body: JSON.stringify({topic: S.draft.topic, aspect: S.draft.aspect, lang: S.draft.lang, count: 10})});
+        S.l1.hooks = res.hooks || []; S.l1.model = res.model || ""; S.l1.chosen_hook = S.l1.hooks[0]?.hook || "";
+        toast(`Generated ${S.l1.hooks.length} viral hooks!`, "ok");
+      } catch (e) { toast(e.message, "bad"); }
+      finally { S.l1.busy = false; S.l1.status = ""; render(); }
+    };
+    $("#l1_genScript").onclick = async () => {
+      syncL1();
+      if (!S.draft.topic.trim()) return toast("Enter a topic first.", "bad");
+      S.l1.busy = true; S.l1.status = "script"; render();
+      try {
+        const res = await api("/api/script", {method: "POST", body: JSON.stringify({
+          topic: S.draft.topic, duration: S.draft.duration, aspect: S.draft.aspect,
+          lang: S.draft.lang, chosen_hook: S.l1.chosen_hook, visual_style: S.draft.visual_style,
+        })});
+        S.l1.script = res.script; toast("Storyboard ready! Edit scenes below or send to Layer 02.", "ok");
+      } catch (e) { toast(e.message, "bad"); }
+      finally { S.l1.busy = false; S.l1.status = ""; render(); }
+    };
+    $$("[data-l1-hk]").forEach(el => el.onclick = () => {
+      S.l1.chosen_hook = S.l1.hooks[Number(el.dataset.l1Hk)]?.hook || "";
+      render();
+    });
+    if ($("#l1_addScene")) $("#l1_addScene").onclick = () => {
+      readLayer1ScriptFromDOM();
+      S.l1.script.scenes.push({chapter:"", prompt:"", voiceover:"", duration:6});
+      render();
+    };
+    $$("[data-l1-del]").forEach(b => b.onclick = () => {
+      readLayer1ScriptFromDOM();
+      if (S.l1.script.scenes.length > 1) { S.l1.script.scenes.splice(Number(b.dataset.l1Del), 1); render(); }
+    });
+    if ($("#l1_toL2")) $("#l1_toL2").onclick = () => {
+      const sc = readLayer1ScriptFromDOM();
+      if (sc.scenes?.[0]?.voiceover) S.l2.text = sc.scenes[0].voiceover;
+      go("layer-2");
+    };
+    if ($("#l1_render")) $("#l1_render").onclick = async () => {
+      const sc = readLayer1ScriptFromDOM();
+      const tot = Math.round((sc.scenes || []).reduce((a, x) => a + (Number(x.duration) || 5), 0));
+      try {
+        await api("/api/videos", {method: "POST", body: JSON.stringify({
+          ...S.draft, duration: tot, scenes: sc.scenes.length,
+          chosen_hook: S.l1.chosen_hook, thumbnail_text: sc.thumbnail_text || "", script: sc,
+        })});
+        toast("Rendering all remaining layers (02 → 05)!", "ok"); go("videos"); await sync(true);
+      } catch (e) { toast(e.message, "bad"); }
+    };
+  }
+
+  if (S.view === "layer-2") {
+    const cap2 = () => {
+      S.l2.tts_provider = $("#l2_eng")?.value || "";
+      S.l2.voice = $("#l2_voice")?.value || "";
+      S.l2.lang = $("#l2_lang")?.value || "en";
+      S.l2.text = $("#l2_text")?.value || "";
+      S.l2.autoPlaySample = $("#l2_autoSample")?.checked ?? true;
+      if ($("#l2_job")) S.l2.selectedJobId = $("#l2_job").value;
+    };
+    const updateSampleUi = (playNow = false) => {
+      const info = voicePresetInfo(S.l2.voice, S.l2.lang);
+      const url = voiceSampleUrl(info.id || S.l2.voice, S.l2.lang);
+      const qEl = $("#l2_sampleQuote"), aEl = $("#l2_sampleAudio");
+      if (qEl) qEl.textContent = `“${info.sample || "Ready to narrate your story."}”`;
+      if (aEl) {
+        aEl.src = url;
+        if (playNow) aEl.play().catch(() => {});
+      }
+    };
+    ["#l2_eng","#l2_text","#l2_job"].forEach(s => { const el = $(s); if (el) el.onchange = el.oninput = cap2; });
+    ["#l2_voice","#l2_lang"].forEach(s => {
+      const el = $(s);
+      if (el) el.onchange = () => { cap2(); render(); if (S.l2.autoPlaySample) setTimeout(() => { $("#l2_sampleAudio")?.play().catch(() => {}); }, 20); };
+    });
+    if ($("#l2_autoSample")) $("#l2_autoSample").onchange = cap2;
+    if ($("#l2_playSample")) $("#l2_playSample").onclick = () => updateSampleUi(true);
+    $$("[data-l2-pickv]").forEach(b => b.onclick = () => {
+      S.l2.voice = b.dataset.l2Pickv;
+      render();
+      setTimeout(() => { $("#l2_sampleAudio")?.play().catch(() => {}); }, 20);
+    });
+    if ($("#l2_fromL1")) $("#l2_fromL1").onclick = () => { S.l2.text = S.l1.script.scenes[0].voiceover; render(); };
+    $("#l2_audition").onclick = async () => {
+      cap2(); S.l2.busy = true; render();
+      try {
+        S.l2.preview = await api("/api/layers/voice/preview", {method: "POST", body: JSON.stringify({text: S.l2.text, tts_provider: S.l2.tts_provider, voice: S.l2.voice, lang: S.l2.lang})});
+        toast("Voice audition ready!", "ok");
+      } catch (e) { toast(e.message, "bad"); }
+      finally { S.l2.busy = false; render(); }
+    };
+    if ($("#l2_applyJob")) $("#l2_applyJob").onclick = async () => {
+      cap2();
+      try {
+        await api(`/api/videos/${encodeURIComponent(S.l2.selectedJobId)}/voice`, {method: "POST", body: JSON.stringify({tts_provider: S.l2.tts_provider, voice: S.l2.voice, lang: S.l2.lang})});
+        toast("Re-synthesizing voiceover & re-rendering video…", "ok"); go("videos"); await sync(true);
+      } catch (e) { toast(e.message, "bad"); }
+    };
+  }
+
+  if (S.view === "layer-3") {
+    const cap3 = () => {
+      S.l3.visual_style = $("#l3_style")?.value || "3d_animation";
+      S.l3.engine = $("#l3_eng")?.value || "auto";
+      S.l3.aspect = $("#l3_asp")?.value || "9:16";
+      S.l3.prompt = $("#l3_prompt")?.value || "";
+      if ($("#l3_job")) S.l3.selectedJobId = $("#l3_job").value;
+    };
+    ["#l3_style","#l3_eng","#l3_asp","#l3_prompt","#l3_job"].forEach(s => { const el = $(s); if (el) el.onchange = el.oninput = cap3; });
+    if ($("#l3_fromL1")) $("#l3_fromL1").onclick = () => { S.l3.prompt = S.l1.script.scenes[0].prompt; render(); };
+    $("#l3_previewBtn").onclick = async () => {
+      cap3(); S.l3.busy = true; render();
+      try {
+        S.l3.preview = await api("/api/layers/visuals/preview", {method: "POST", body: JSON.stringify({prompt: S.l3.prompt, aspect: S.l3.aspect, visual_style: S.l3.visual_style, engine: S.l3.engine})});
+        toast("Scene preview rendered!", "ok");
+      } catch (e) { toast(e.message, "bad"); }
+      finally { S.l3.busy = false; render(); }
+    };
+    const loadScenes = async () => {
+      if (!S.l3.selectedJobId) return;
+      const r = await api(`/api/videos/${encodeURIComponent(S.l3.selectedJobId)}/scenes`);
+      S.l3.scenes = r.scenes || []; render();
+    };
+    if ($("#l3_loadScenes")) $("#l3_loadScenes").onclick = loadScenes;
+    if ($("#l3_job")) $("#l3_job").onchange = () => { cap3(); S.l3.scenes = []; };
+    $$("[data-l3-regen]").forEach(b => b.onclick = async () => {
+      const idx = Number(b.dataset.l3Regen), pr = $(`.l3-sc-pr[data-idx="${idx}"]`)?.value || "";
+      b.disabled = true; b.textContent = "Regenerating…";
+      try {
+        await api(`/api/videos/${encodeURIComponent(S.l3.selectedJobId)}/scene/${idx}`, {method: "POST", body: JSON.stringify({prompt: pr, engine: S.l3.engine, visual_style: S.l3.visual_style, reassemble: true})});
+        toast(`Scene ${idx + 1} regenerated & video re-assembling!`, "ok");
+        await sync(true); await loadScenes();
+      } catch (e) { toast(e.message, "bad"); b.disabled = false; b.textContent = `Regenerate Scene ${idx + 1}`; }
+    });
+  }
+
+  if (S.view === "layer-4") {
+    const cap4 = () => {
+      if ($("#l4_job")) S.l4.selectedJobId = $("#l4_job").value;
+      if ($("#l4_asp")) S.l4.aspect = $("#l4_asp").value;
+      S.l4.prompt = $("#l4_prompt")?.value || "";
+      S.l4.headline = $("#l4_head")?.value || "";
+      S.l4.engine = $("#l4_eng")?.value || "auto";
+      S.l4.accent_color = $("#l4_acc")?.value || "amber";
+      S.l4.text_pos = $("#l4_pos")?.value || "bottom";
+      S.l4.font_scale = $("#l4_scale")?.value || "medium";
+      S.l4.overlay_text = $("#l4_ov")?.checked ?? true;
+    };
+    ["#l4_asp","#l4_prompt","#l4_head","#l4_eng","#l4_acc","#l4_pos","#l4_scale","#l4_ov"].forEach(s => { const el = $(s); if (el) el.oninput = el.onchange = cap4; });
+    if ($("#l4_job")) $("#l4_job").onchange = () => { cap4(); render(); };
+    $("#l4_modeJob").onclick = () => { S.l4.mode = "job"; render(); };
+    $("#l4_modeCustom").onclick = () => { S.l4.mode = "custom"; render(); };
+    const runTh = async (reuseRaw) => {
+      cap4(); S.l4.busy = true; render();
+      try {
+        const body = {prompt: S.l4.prompt, headline: S.l4.headline, engine: S.l4.engine, overlay_text: S.l4.overlay_text, reuse_raw: reuseRaw, accent_color: S.l4.accent_color, text_pos: S.l4.text_pos, font_scale: S.l4.font_scale};
+        if (S.l4.mode === "job" && S.l4.selectedJobId) {
+          await api(`/api/videos/${encodeURIComponent(S.l4.selectedJobId)}/thumbnail`, {method: "POST", body: JSON.stringify(body)});
+          toast(reuseRaw ? "Thumbnail restyled!" : "Generated new High-CTR AI thumbnail!", "ok");
+          await sync(true);
+        } else {
+          const r = await api("/api/layers/thumbnail/preview", {method: "POST", body: JSON.stringify({...body, aspect: S.l4.aspect})});
+          S.l4.previewUrl = r.thumb_url;
+          toast("Thumbnail preview generated!", "ok");
+        }
+      } catch (e) { toast(e.message, "bad"); }
+      finally { S.l4.busy = false; render(); }
+    };
+    $("#l4_restyle").onclick = () => runTh(true);
+    $("#l4_regen").onclick = () => runTh(false);
+  }
+
+  if (S.view === "layer-5") {
+    if ($("#l5_job")) $("#l5_job").onchange = e => { S.l5.selectedJobId = e.target.value; render(); };
+    if ($("#l5_seo")) $("#l5_seo").onclick = async () => {
+      S.l5.busy = true; render();
+      try {
+        await api(`/api/videos/${encodeURIComponent(S.l5.selectedJobId)}/seo`, {method: "POST", body: "{}"});
+        toast("Layer 5 SEO title, chapters & tags updated!", "ok"); await sync(true);
+      } catch (e) { toast(e.message, "bad"); }
+      finally { S.l5.busy = false; render(); }
+    };
+    if ($("#l5_save")) $("#l5_save").onclick = async () => {
+      await api(`/api/videos/${encodeURIComponent(S.l5.selectedJobId)}`, {method: "PATCH", body: JSON.stringify({
+        title: $("#l5_title").value, description: $("#l5_desc").value,
+        hashtags: $("#l5_tags").value.split(",").map(x => x.trim().replace(/^#/, "")).filter(Boolean),
+      })});
+      toast("Metadata saved!", "ok"); await sync(true);
+    };
+    if ($("#l5_postNow")) $("#l5_postNow").onclick = async () => {
+      const sel = $$(".l5_acc:checked").map(x => x.value), j = doneJobs().find(x => x.id === S.l5.selectedJobId);
+      if (!sel.length || !j) return toast("Select at least one channel.", "bad");
+      try { await api("/api/posts", {method: "POST", body: JSON.stringify({job: j.id, clip: j.clips[0].id, accounts: sel, now: true})}); toast("Upload started!", "ok"); go("schedule"); await sync(true); }
+      catch (e) { toast(e.message, "bad"); }
+    };
+    if ($("#l5_sched")) $("#l5_sched").onclick = async () => {
+      const sel = $$(".l5_acc:checked").map(x => x.value), at = $("#l5_at").value, j = doneJobs().find(x => x.id === S.l5.selectedJobId);
+      if (!sel.length || !at || !j) return toast("Select channels and date/time.", "bad");
+      try { await api("/api/posts", {method: "POST", body: JSON.stringify({job: j.id, clip: j.clips[0].id, accounts: sel, at: new Date(at).getTime() / 1000})}); toast("Upload scheduled!", "ok"); go("schedule"); await sync(true); }
+      catch (e) { toast(e.message, "bad"); }
+    };
+  }
+
+  if ($("#btnPause")) $("#btnPause").onclick = async () => {
+    await api("/api/settings", {method: "PUT", body: JSON.stringify({paused: !S.settings.paused})});
+    await sync(true, true);
+  };
+  $$("[data-pact]").forEach(b => b.onclick = async () => {
+    try { await api(`/api/posts/${encodeURIComponent(b.dataset.pid)}/${b.dataset.pact}`, {method: "POST", body: "{}"}); await sync(true); }
+    catch (e) { toast(e.message, "bad"); }
+  });
+
+  if (S.view === "providers") {
+    const captureAi = () => {
+      S.aiDraft = {provider: $("#ai_pv")?.value || "gemini", key: $("#ai_key")?.value || "", model: $("#ai_model")?.value || "", base_url: $("#ai_base")?.value || ""};
+    };
+    const captureMg = () => {
+      S.mgDraft = {
+        video_provider: $("#mg_vp")?.value || "none", video_base_url: $("#mg_vurl")?.value || "", video_key: $("#mg_vkey")?.value || "", video_model: $("#mg_vmod")?.value || "",
+        image_provider: $("#mg_ip")?.value || "pollinations", image_base_url: $("#mg_iurl")?.value || "", image_key: $("#mg_ikey")?.value || "", image_model: $("#mg_imod")?.value || "",
+        tts_provider: $("#mg_tp")?.value || "edge", tts_base_url: $("#mg_turl")?.value || "", tts_voice: $("#mg_tvoice")?.value || "", tts_key: $("#mg_tkey")?.value || "",
+      };
+    };
+    $("#ai_pv").onchange = () => {
+      captureAi();
+      const pv = (S.ai?.providers || []).find(x => x.id === S.aiDraft.provider);
+      S.aiDraft.model = S.aiDraft.provider === "gemini" ? "gemini-4-hydrogen" : (pv?.example || "");
+      S.aiDraft.base_url = ["ollama","lmstudio","custom"].includes(S.aiDraft.provider) ? (pv?.address || "") : "";
+      S.aiDraft.key = ""; S.modelList = null; render();
+    };
+    ["#ai_key","#ai_model","#ai_base"].forEach(s => { const el = $(s); if (el) el.oninput = captureAi; });
+    ["#mg_vp","#mg_ip","#mg_tp"].forEach(s => { const el = $(s); if (el) el.onchange = () => { captureMg(); render(); }; });
+    ["#mg_vurl","#mg_vkey","#mg_vmod","#mg_iurl","#mg_ikey","#mg_imod","#mg_turl","#mg_tvoice","#mg_tkey"].forEach(s => { const el = $(s); if (el) el.oninput = el.onchange = captureMg; });
+    if ($("#ai_pick_model")) $("#ai_pick_model").onchange = e => { $("#ai_model").value = e.target.value; captureAi(); };
+    if ($("#mg_playSample")) $("#mg_playSample").onclick = () => { captureMg(); playQuickSample(S.mgDraft.tts_voice, "en"); };
+
+    $$("[data-preset]").forEach(b => b.onclick = () => {
+      captureMg();
+      const p = b.dataset.preset;
+      if (p === "gemini") Object.assign(S.mgDraft, {video_provider:"gemini_omni", video_model:"gemini-omni-1.2-flash", image_provider:"gemini_banana", image_model:"gemini-nano-banana-2.1", tts_provider:"edge", tts_voice:""});
+      if (p === "free") Object.assign(S.mgDraft, {video_provider:"none", image_provider:"pollinations", image_model:"flux", tts_provider:"edge", tts_voice:""});
+      if (p === "local") Object.assign(S.mgDraft, {video_provider:"openhiggsfield", video_base_url:"http://127.0.0.1:8000", image_provider:"pollinations", tts_provider:"voicestudio", tts_base_url:"http://127.0.0.1:8880/v1", tts_voice:"af_heart"});
+      render(); toast("Preset applied — click Save Generator Settings to persist.", "ok");
+    });
+
+    $("#btnAddProvider").onclick = async () => {
+      captureAi();
+      const btn = $("#btnAddProvider"); btn.disabled = true; btn.textContent = "Saving & Fetching Models…";
+      try {
+        await api("/api/ai-pool", {method: "POST", body: JSON.stringify({provider: S.aiDraft.provider, base_url: S.aiDraft.base_url, key: S.aiDraft.key, auto_discover: true})});
+        S.aiDraft.key = ""; toast("Key saved and all models fetched!", "ok"); await sync(true, true);
+      } catch (e) { toast(e.message, "bad"); }
+      finally { if ($("#btnAddProvider")) { $("#btnAddProvider").disabled = false; $("#btnAddProvider").textContent = "Save Key & Fetch All Models"; } }
+    };
+    if ($("#btnSyncAll")) $("#btnSyncAll").onclick = async () => {
+      const btn = $("#btnSyncAll"); btn.disabled = true; btn.textContent = "Syncing All…";
+      try {
+        await api("/api/ai-pool/discover-all", {method: "POST", body: "{}"});
+        toast("Synced all connected providers' models!", "ok"); await sync(true);
+      } catch (e) { toast(e.message, "bad"); }
+      finally { if ($("#btnSyncAll")) { $("#btnSyncAll").disabled = false; $("#btnSyncAll").textContent = "Sync All Providers"; } }
+    };
+    if ($("#router_search")) $("#router_search").oninput = e => {
+      S.routerFilter = e.target.value;
+      $$("[data-layer-sel]").forEach(sel => {
+        const lr = layerInfo(sel.dataset.layerSel);
+        if (lr.id) sel.innerHTML = renderTaskSelectHtml(lr, S.routerFilter);
+      });
+    };
+    if ($("#router_reset_all")) $("#router_reset_all").onclick = async () => {
+      const body = {}; (S.layers || []).forEach(lr => body[lr.id] = {mode: "auto"});
+      await api("/api/layers/config", {method: "PUT", body: JSON.stringify(body)});
+      toast("Reset all tasks to Smart Auto-Best.", "ok"); await sync(true);
+    };
+    $$("[data-p-promote]").forEach(b => b.onclick = async () => {
+      await api(`/api/ai-pool/${encodeURIComponent(b.dataset.pPromote)}/promote`, {method: "POST", body: "{}"});
+      toast("Promoted to Primary AI provider.", "ok"); await sync(true, true);
+    });
+    $$("[data-p-del]").forEach(b => b.onclick = async () => {
+      await api(`/api/ai-pool/${encodeURIComponent(b.dataset.pDel)}`, {method: "DELETE"});
+      toast("Provider removed.", "ok"); await sync(true, true);
+    });
+    $$("[data-p-test]").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { const r = await api(`/api/ai-pool/${encodeURIComponent(b.dataset.pTest)}/test`, {method: "POST", body: "{}"}); toast(`${r.provider} (${r.model}) responded cleanly!`, "ok"); }
+      catch (e) { toast(e.message, "bad"); }
+      finally { b.disabled = false; }
+    });
+    $$("[data-p-disc]").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "Syncing…";
+      try { const r = await api(`/api/ai-pool/${encodeURIComponent(b.dataset.pDisc)}/discover`, {method: "POST", body: "{}"}); toast(`Synced ${r.models?.length || 0} models into Per-Task Router!`, "ok"); await sync(true); }
+      catch (e) { toast(e.message, "bad"); }
+      finally { b.disabled = false; b.textContent = "Sync Models"; }
+    });
+    $$("[data-layer-sel]").forEach(sel => sel.onchange = async () => {
+      const lid = sel.dataset.layerSel, val = sel.value, [pid, mod] = val === "auto" ? ["", ""] : val.split("|");
+      const patch = val === "auto" ? {mode: "auto"} : {mode: "manual", provider_id: pid, engine: pid, model: mod};
+      await api("/api/layers/config", {method: "PUT", body: JSON.stringify({[lid]: patch})});
+      toast(`Updated task (${lid}) model selection.`, "ok"); await sync(true);
+    });
+    $$("[data-layer-fb]").forEach(chk => chk.onchange = async () => {
+      await api("/api/layers/config", {method: "PUT", body: JSON.stringify({[chk.dataset.layerFb]: {fallback: chk.checked}})});
+      toast(chk.checked ? "Auto-fallback enabled for rate limits." : "Strict single-model pinning enabled.", "ok"); await sync(true);
+    });
+    $$("[data-layer-style]").forEach(sel => sel.onchange = async () => {
+      await api("/api/layers/config", {method: "PUT", body: JSON.stringify({visuals: {style_preset: sel.value}})});
+      S.draft.visual_style = sel.value; toast("Visual style preset saved.", "ok"); await sync(true);
+    });
+    $$("[data-layer-ov]").forEach(chk => chk.onchange = async () => {
+      await api("/api/layers/config", {method: "PUT", body: JSON.stringify({thumbnail: {overlay_text: chk.checked}})});
+      S.draft.thumbnail_overlay = chk.checked; toast("Thumbnail overlay default updated.", "ok"); await sync(true);
+    });
+    $$("[data-layer-test]").forEach(b => b.onclick = async () => {
+      const lid = b.dataset.layerTest; b.disabled = true; b.textContent = "Testing…";
+      try { const r = await api(`/api/layers/${encodeURIComponent(lid)}/test`, {method: "POST", body: "{}"}); toast(`Task "${lid}" OK (${r.model || r.engine})!`, "ok"); }
+      catch (e) { toast(e.message, "bad"); }
+      finally { b.disabled = false; b.textContent = "Test Task"; }
+    });
+    $("#btnSaveMedia").onclick = async () => {
+      captureMg();
+      try {
+        const body = {...S.mgDraft};
+        if (!body.video_key) delete body.video_key; if (!body.image_key) delete body.image_key; if (!body.tts_key) delete body.tts_key;
+        await api("/api/media-gen", {method: "PUT", body: JSON.stringify(body)});
+        toast("Generator settings saved.", "ok"); await sync(true, true);
+      } catch (e) { toast(e.message, "bad"); }
+    };
+    $("#btnTestMedia").onclick = async () => {
+      const btn = $("#btnTestMedia"); btn.disabled = true; btn.textContent = "Testing…";
+      try { const r = await api("/api/media-gen/test", {method: "POST", body: "{}"}); toast(`Working! Voice (${r.tts}) + Visual (${r.visual} → ${r.visual_kind}) OK.`, "ok"); }
+      catch (e) { toast(e.message, "bad"); }
+      finally { btn.disabled = false; btn.textContent = "Test Generators"; }
+    };
+    $$("[data-open-oauth]").forEach(b => b.onclick = () => {
+      const d = $("#oauth_creds"); if (d) { d.open = true; d.scrollIntoView({behavior:"smooth"}); $(`#app_${b.dataset.openOauth}_id`)?.focus(); }
+    });
+    $$("[data-delacc]").forEach(b => b.onclick = async () => { await api("/api/accounts/" + encodeURIComponent(b.dataset.delacc), {method: "DELETE"}); await sync(true); });
+    $$("[data-saveapp]").forEach(b => b.onclick = async () => {
+      const p = b.dataset.saveapp;
+      try { await api("/api/apps", {method: "PUT", body: JSON.stringify({platform: p, client_id: $(`#app_${p}_id`).value, client_secret: $(`#app_${p}_sec`).value})}); toast(`${p} app saved.`, "ok"); await sync(true); }
+      catch (e) { toast(e.message, "bad"); }
+    });
+  }
+}
+
+function openVideoModal(jid) {
+  const j = S.jobs.find(x => x.id === jid), c = j?.clips?.[0];
+  if (!c) return;
+  const dlg = $("#dlg"), m = `/media/${esc(j.id)}/`, lm = j.layers || {};
+  dlg.innerHTML = `<div class="dlg">
+    <div class="row"><h2>${esc(c.title || j.title)}</h2><span class="grow"></span><button class="btn sm" id="vm_close">Close</button></div>
+    ${j.layers ? `<div class="row" style="gap:6px">${["story","voice","visuals","thumbnail","publish"].map((k,i) => `<span class="pill ok">0${i+1} ${k}: ${esc(lm[k]?.model || lm[k]?.engine || lm[k]?.status || "ok")}</span>`).join("")}</div>` : ""}
+    <div class="dlg-split">
+      <div>
+        <video controls playsinline style="width:100%;max-height:420px;border-radius:10px;background:#000" src="${m}${esc(c.file)}?v=${c.version}" poster="${m}${esc(c.cover)}?v=${c.version}"></video>
+        <div class="row" style="margin-top:10px">
+          <a class="btn sm" href="${m}${esc(c.file)}?download=1">Download MP4</a>
+          <select id="vm_style" style="padding:5px 8px;border:1px solid var(--line-2);border-radius:8px">${(S.styles.length ? S.styles : [{id:"bounce",label:"Bounce"},{id:"hype",label:"Hype"},{id:"clean",label:"Clean"}]).map(s => `<option value="${esc(s.id)}"${c.style===s.id?" selected":""}>${esc(s.label)}</option>`).join("")}</select>
+          <label style="font-size:12px"><input type="checkbox" id="vm_cap" ${c.captions?"checked":""}> Captions</label>
+          <button class="btn sm" id="vm_rerender">Re-render</button>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <div class="row">
+          <button class="btn sm" data-jump="layer-2">Edit Voice (Layer 02)</button>
+          <button class="btn sm" data-jump="layer-3">Edit Scenes (Layer 03)</button>
+          <button class="btn sm" data-jump="layer-4">Thumbnail Studio (Layer 04)</button>
+          <button class="btn sm primary" data-jump="layer-5">SEO &amp; Upload (Layer 05)</button>
+        </div>
+        <label class="f">Title<input id="vm_title" value="${esc(c.title || "")}"></label>
+        <label class="f">Description<textarea id="vm_desc" rows="4">${esc(c.description || "")}</textarea></label>
+        <label class="f">Hashtags<input id="vm_tags" value="${esc((c.hashtags || []).join(", "))}"></label>
+        <button class="btn sm" id="vm_save">Save Metadata</button>
+      </div>
+    </div>
+  </div>`;
+  $("#vm_close").onclick = () => dlg.close();
+  $$("[data-jump]", dlg).forEach(b => b.onclick = () => {
+    const t = b.dataset.jump;
+    if (t === "layer-2") S.l2.selectedJobId = j.id;
+    if (t === "layer-3") { S.l3.selectedJobId = j.id; S.l3.scenes = []; }
+    if (t === "layer-4") { S.l4.mode = "job"; S.l4.selectedJobId = j.id; }
+    if (t === "layer-5") S.l5.selectedJobId = j.id;
+    dlg.close(); go(t);
+  });
+  $("#vm_save").onclick = async () => {
+    await api(`/api/videos/${encodeURIComponent(j.id)}`, {method: "PATCH", body: JSON.stringify({
+      title: $("#vm_title").value, description: $("#vm_desc").value,
+      hashtags: $("#vm_tags").value.split(",").map(x => x.trim().replace(/^#/, "")).filter(Boolean),
+    })});
+    toast("Saved metadata.", "ok"); await sync(true);
+  };
+  $("#vm_rerender").onclick = async () => {
+    await api(`/api/videos/${encodeURIComponent(j.id)}/rerender`, {method: "POST", body: JSON.stringify({style: $("#vm_style").value, captions: $("#vm_cap").checked})});
+    dlg.close(); toast("Re-rendering captions…", "ok"); await sync(true);
+  };
+  dlg.showModal();
+}
+
+(async () => {
+  const resolved = resolveRoute(location.pathname);
+  S.view = resolved;
+  if (location.pathname === "/" || location.pathname !== "/app/" + resolved) {
+    history.replaceState({view: resolved}, "", "/app/" + resolved);
+  }
+  const q = new URLSearchParams(location.search);
+  if (q.get("connected")) { history.replaceState({view: resolved}, "", location.pathname); toast(`Connected ${q.get("name") || q.get("connected")}!`, "ok"); }
+  if (q.get("connect_error")) { history.replaceState({view: resolved}, "", location.pathname); toast(q.get("connect_error"), "bad"); }
+  await sync(true);
+  if (S.view === "usage") api("/api/usage").then(u => { S.usageDetail = u; if (S.view === "usage") render(); }).catch(() => {});
+  setInterval(() => sync(false), 2500);
+})();
+</script>
+</body>
+</html>

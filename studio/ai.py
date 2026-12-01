@@ -53,6 +53,47 @@ PROVIDERS = {
 ALIASES = {"google": "gemini", "grok": "xai", "claude": "anthropic", "local": "ollama"}
 NO_KEY = {"ollama", "lmstudio", "custom"}       # a model running on your own machine needs no key
 
+# ---------------------------------------------------------------- video generation providers
+# name -> (label, address, needs_key, key_url, example_model)
+VIDEO_PROVIDERS = {
+    "none": ("None (use image / motion visuals)", "", False, "", ""),
+    "pollinations": ("Pollinations.ai (Free tier / key)", "https://gen.pollinations.ai", False, "https://enter.pollinations.ai", "seedance"),
+    "huggingface": ("Hugging Face (Free tier)", "https://router.huggingface.co/hf-inference/models", True, "https://huggingface.co/settings/tokens", "Wan-AI/Wan2.1-T2V-14B"),
+    "openhiggsfield": ("OpenHiggsfield (Local / Docker)", "http://127.0.0.1:8000", False, "https://github.com/thehiggsfieldai/OpenHiggsfield", "wan2.1"),
+    "comfyui": ("ComfyUI (Local GPU server)", "http://127.0.0.1:8188", False, "https://github.com/comfyanonymous/ComfyUI", "wan2.1"),
+    "runway": ("Runway Gen-3", "https://api.runwayml.com/v1", True, "https://runwayml.com/api", "gen3alpha-turbo"),
+    "luma": ("Luma Dream Machine", "https://api.lumalabs.ai/dream-machine/v1", True, "https://lumalabs.ai/dream-machine", "ray-2"),
+    "pika": ("Pika", "https://api.pika.art/v1", True, "https://pika.art", "pika-1.5"),
+    "kling": ("Kling", "https://api.klingai.com/v1", True, "https://klingai.com", "kling-v1.6"),
+    "heygen": ("HeyGen", "https://api.heygen.com/v1", True, "https://www.heygen.com", "avatar-v1"),
+    "sora": ("Sora", "https://api.openai.com/v1", True, "https://openai.com/sora", "sora"),
+    "stable-video-diffusion": ("Stable Video Diffusion", "https://api.stability.ai/v1", True, "https://platform.stability.ai", "stable-video-diffusion"),
+    "custom": ("Custom video API", "", False, "", ""),
+}
+VIDEO_ALIASES = {"sVD": "stable-video-diffusion", "svd": "stable-video-diffusion", "": "none"}
+
+# ---------------------------------------------------------------- image generation providers (for scenes / fallback)
+# name -> (label, address, needs_key, key_url, example_model)
+IMAGE_PROVIDERS = {
+    "pollinations": ("Pollinations.ai (Free / Flux)", "https://gen.pollinations.ai", False, "https://enter.pollinations.ai", "flux"),
+    "gemini": ("Google Gemini / Imagen (uses Gemini key)", "https://generativelanguage.googleapis.com/v1beta", False, "https://aistudio.google.com/apikey", "gemini-2.0-flash-exp-image-generation"),
+    "huggingface": ("Hugging Face FLUX (Free tier)", "https://router.huggingface.co/hf-inference/models", True, "https://huggingface.co/settings/tokens", "black-forest-labs/FLUX.1-schnell"),
+    "comfyui": ("ComfyUI (Local Flux / SDXL)", "http://127.0.0.1:8188", False, "https://github.com/comfyanonymous/ComfyUI", "flux1-schnell"),
+    "motion": ("Built-in Motion Cards (100% offline)", "", False, "", ""),
+    "custom": ("Custom OpenAI-compatible (/images/generations)", "", False, "", "dall-e-3"),
+}
+
+# ---------------------------------------------------------------- text-to-speech providers
+# name -> (label, address, needs_key, key_url, example_voice)
+TTS_PROVIDERS = {
+    "edge": ("Edge TTS (Free, no key, word-synced)", "", False, "", "en-US-AndrewNeural"),
+    "voicestudio": ("Voice Studio / Voicebox / Kokoro (Local)", "http://127.0.0.1:8880/v1", False, "https://github.com/LatentForge/VoiceStudio", "af_heart"),
+    "elevenlabs": ("ElevenLabs", "https://api.elevenlabs.io/v1", True, "https://elevenlabs.io", "21m00Tcm4TlvDQ83t6gA"),
+    "openai": ("OpenAI TTS", "https://api.openai.com/v1", True, "https://platform.openai.com", "alloy"),
+    "azure": ("Azure Speech", "https://api.azure.com", True, "https://azure.microsoft.com", "alloy"),
+    "custom": ("Custom OpenAI-compatible TTS", "", False, "", "alloy"),
+}
+
 # ---------------------------------------------------------------- the settings in use
 _lock = threading.Lock()
 _saved = {"at": None, "data": {}}
@@ -720,3 +761,140 @@ def _anthropic(model, prompt, schema, timeout=None, temperature=0.4, images=None
     text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
     u = data.get("usage") or {}
     return _parse(text), int(u.get("input_tokens") or 0), int(u.get("output_tokens") or 0)
+
+
+# ---------------------------------------------------------------- video, image & voiceover settings (saved in mediagen.json)
+_media_lock = threading.Lock()
+_media_saved = {"at": None, "data": {}}
+
+
+def _media_file():
+    return config.DATA_DIR / "mediagen.json"
+
+
+def _media_from_dashboard() -> dict:
+    f = _media_file()
+    try:
+        at = f.stat().st_mtime_ns
+    except OSError:
+        at = 0
+    if _media_saved["at"] != at:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8")) if at else {}
+        except (OSError, ValueError):
+            data = {}
+        _media_saved.update(at=at, data=data if isinstance(data, dict) else {})
+    return _media_saved["data"]
+
+
+def media_current() -> dict:
+    """Active video, image and TTS settings: dashboard overrides .env."""
+    d = _media_from_dashboard()
+    vp = str(d.get("video_provider") if "video_provider" in d else config.VIDEO_PROVIDER or "none").strip().lower()
+    vp = VIDEO_ALIASES.get(vp, vp)
+    if vp not in VIDEO_PROVIDERS:
+        vp = "none"
+    ip = str(d.get("image_provider") if "image_provider" in d else config.VIDEO_IMAGE_PROVIDER or "pollinations").strip().lower()
+    if ip not in IMAGE_PROVIDERS:
+        ip = "pollinations"
+    tp = str(d.get("tts_provider") if "tts_provider" in d else config.TTS_PROVIDER or "edge").strip().lower()
+    if tp not in TTS_PROVIDERS:
+        tp = "edge"
+    return {
+        "video_provider": vp,
+        "video_base_url": (str(d.get("video_base_url", "")) if "video_provider" in d else config.VIDEO_PROVIDER_BASE_URL).rstrip("/"),
+        "video_key": str(d["video_key"]) if "video_key" in d else config.VIDEO_PROVIDER_KEY,
+        "video_model": str(d.get("video_model", "")).strip(),
+        "image_provider": ip,
+        "image_base_url": (str(d.get("image_base_url", "")) if "image_provider" in d else config.VIDEO_IMAGE_PROVIDER_BASE_URL).rstrip("/"),
+        "image_key": str(d["image_key"]) if "image_key" in d else config.VIDEO_IMAGE_PROVIDER_KEY,
+        "image_model": str(d.get("image_model", "")).strip(),
+        "tts_provider": tp,
+        "tts_base_url": (str(d.get("tts_base_url", "")) if "tts_provider" in d else config.TTS_PROVIDER_BASE_URL).rstrip("/"),
+        "tts_key": str(d["tts_key"]) if "tts_key" in d else config.TTS_PROVIDER_KEY,
+        "tts_voice": str(d.get("tts_voice") if "tts_voice" in d else config.TTS_VOICE or "").strip(),
+        "tts_model": str(d.get("tts_model") if "tts_model" in d else config.TTS_MODEL or "").strip(),
+    }
+
+
+def _clean_url(u: str) -> str:
+    s = str(u or "").strip().rstrip("/")[:300]
+    if s and not re.fullmatch(r"https?://[^\s]+", s):
+        raise ValueError("Addresses must start with http:// or https://")
+    return s
+
+
+def media_save(body: dict) -> dict:
+    """Save video, image and voiceover provider settings from the dashboard."""
+    old = media_current()
+    vp = VIDEO_ALIASES.get(str(body.get("video_provider", old["video_provider"])).strip().lower(),
+                           str(body.get("video_provider", old["video_provider"])).strip().lower())
+    if vp not in VIDEO_PROVIDERS:
+        raise ValueError("Choose a video generator from the list.")
+    ip = str(body.get("image_provider", old["image_provider"])).strip().lower()
+    if ip not in IMAGE_PROVIDERS:
+        raise ValueError("Choose an image generator from the list.")
+    tp = str(body.get("tts_provider", old["tts_provider"])).strip().lower()
+    if tp not in TTS_PROVIDERS:
+        raise ValueError("Choose a voiceover service from the list.")
+
+    def _keep_key(field, cur_key, same_pv):
+        if field not in body or body[field] is None:
+            return cur_key if same_pv else ""
+        return str(body[field]).strip()[:400]
+
+    saved = {
+        "video_provider": vp,
+        "video_base_url": _clean_url(body.get("video_base_url", old["video_base_url"] if vp == old["video_provider"] else "")),
+        "video_key": _keep_key("video_key", old["video_key"], vp == old["video_provider"]),
+        "video_model": str(body.get("video_model", old["video_model"] if vp == old["video_provider"] else "")).strip()[:120],
+        "image_provider": ip,
+        "image_base_url": _clean_url(body.get("image_base_url", old["image_base_url"] if ip == old["image_provider"] else "")),
+        "image_key": _keep_key("image_key", old["image_key"], ip == old["image_provider"]),
+        "image_model": str(body.get("image_model", old["image_model"] if ip == old["image_provider"] else "")).strip()[:120],
+        "tts_provider": tp,
+        "tts_base_url": _clean_url(body.get("tts_base_url", old["tts_base_url"] if tp == old["tts_provider"] else "")),
+        "tts_key": _keep_key("tts_key", old["tts_key"], tp == old["tts_provider"]),
+        "tts_voice": str(body.get("tts_voice", old["tts_voice"] if tp == old["tts_provider"] else "")).strip()[:120],
+        "tts_model": str(body.get("tts_model", old["tts_model"] if tp == old["tts_provider"] else "")).strip()[:120],
+    }
+    with _media_lock:
+        f = _media_file()
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(saved, indent=1), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(f)
+        _media_saved["at"] = None
+    return media_public()
+
+
+def media_public() -> dict:
+    """Safe view of media generation settings for the dashboard (no secret keys sent)."""
+    c = media_current()
+    def _pv_list(tbl):
+        return [{"id": k, "label": v[0], "address": v[1], "needs_key": v[2], "key_url": v[3], "example": v[4]}
+                for k, v in tbl.items()]
+    return {
+        "video_provider": c["video_provider"],
+        "video_base_url": c["video_base_url"],
+        "video_has_key": bool(c["video_key"]),
+        "video_key_hint": c["video_key"][-4:] if len(c["video_key"]) >= 12 else "",
+        "video_model": c["video_model"],
+        "image_provider": c["image_provider"],
+        "image_base_url": c["image_base_url"],
+        "image_has_key": bool(c["image_key"]),
+        "image_key_hint": c["image_key"][-4:] if len(c["image_key"]) >= 12 else "",
+        "image_model": c["image_model"],
+        "tts_provider": c["tts_provider"],
+        "tts_base_url": c["tts_base_url"],
+        "tts_has_key": bool(c["tts_key"]),
+        "tts_key_hint": c["tts_key"][-4:] if len(c["tts_key"]) >= 12 else "",
+        "tts_voice": c["tts_voice"],
+        "tts_model": c["tts_model"],
+        "video_providers": _pv_list(VIDEO_PROVIDERS),
+        "image_providers": _pv_list(IMAGE_PROVIDERS),
+        "tts_providers": _pv_list(TTS_PROVIDERS),
+    }
