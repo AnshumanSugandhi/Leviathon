@@ -1,10 +1,10 @@
 """Post queue: decides when each finished clip goes to which account, posts it, and tracks views."""
+import json
+import re
 import secrets
 import threading
 import time
 from pathlib import Path
-
-import json
 
 from . import accounts, alerts, config, creators, ctx, jobs, live
 
@@ -148,8 +148,10 @@ def on_clip_ready(job, clip):
 
 def _caption(clip, creator):
     # A description the person wrote themselves is posted as it is, without the AI's hashtags added to it, and
-    # one that already ends with its hashtags does not get them twice.
-    tags = "" if clip.get("fixed_description") or clip.get("hashtags_in_description") else " ".join("#" + h for h in clip.get("hashtags", []))
+    # one that already ends with its hashtags does not get them twice. Strip spaces inside #tags so multi-word
+    # SEO tags remain valid clickable hashtags while preserving full phrases for YouTube's tags field.
+    clean_tags = [re.sub(r"[\s#]+", "", str(h)) for h in clip.get("hashtags", [])]
+    tags = "" if clip.get("fixed_description") or clip.get("hashtags_in_description") else " ".join("#" + h for h in clean_tags if h)
     return "\n\n".join(x for x in (clip.get("description", ""), tags, creator.get("post_footer", "")) if x)
 
 
@@ -185,10 +187,11 @@ def _post(p):
         path = Path(job["dir"]) / "clips" / clip["file"]
         creator = creators.get(job["creator"]) or dict(creators.DEFAULTS, name="clips")
         title, cap = clip.get("title") or clip.get("hook") or "Clip", _caption(clip, creator)
+        privacy = clip.get("privacy") if clip.get("privacy") in ("public", "unlisted", "private") else creator["privacy"]
         if acc["platform"] == "youtube":
             is_short = clip.get("aspect", "9:16") != "16:9" and (float(clip.get("end") or 0) - float(clip.get("start") or 0)) <= 65
             yt_cap = (cap + "\n\n#Shorts") if is_short else cap
-            rid, url = accounts.youtube_upload(acc, path, title, yt_cap, clip.get("hashtags", []), creator["privacy"], is_short=is_short)
+            rid, url = accounts.youtube_upload(acc, path, title, yt_cap, clip.get("hashtags", []), privacy, is_short=is_short)
             thumb = Path(job["dir"]) / "clips" / str(clip.get("cover") or "")
             if thumb.is_file():
                 ok_th, th_why = accounts.youtube_set_thumbnail(acc, rid, thumb)
@@ -197,7 +200,7 @@ def _post(p):
         elif acc["platform"] == "instagram":
             rid, url = accounts.instagram_upload(acc, path, f"{title}\n\n{cap}", job["id"])
         elif acc["platform"] == "tiktok":
-            rid, url = accounts.tiktok_upload(acc, path, f"{title}\n\n{cap}", creator["privacy"])
+            rid, url = accounts.tiktok_upload(acc, path, f"{title}\n\n{cap}", privacy)
         else:
             raise RuntimeError("That kind of account is no longer supported.")
         if acc["platform"] == "youtube":

@@ -31,3 +31,6 @@ __pycache__/
 venv/
 .pytest_cache/
 leviathon/artifacts/
+references/*.mp4
+references/*.webm
+references/*.mkv

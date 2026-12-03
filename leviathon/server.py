@@ -4,18 +4,21 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
+import subprocess
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
 import uvicorn
-from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from studio import accounts, ai, auth, config as studio_config, ctx, db, jobs, posting, safe, templates, usage
+from studio import accounts, ai, auth, config as studio_config, ctx, db, jobs, media, posting, safe, templates, usage
 
-from . import assemble, config, pipeline, providers, router, scriptgen, videogen, voiceover
+from . import assemble, config, hyperframes_engine, pipeline, playbook, providers, router, scriptgen, sfx, skill_director, skills, storyboards, videogen, voiceover, watermark, whisper_align
 from .layers import publish, story, thumbnail, visuals, voice
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,6 +51,56 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Leviathon", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+# Uploaded custom skills (.md) stored in memory for this server process.
+UPLOADED_SKILLS: dict = {}
+
+
+def _parse_skill_md(content: str, filename: str) -> dict:
+    """Parse an uploaded .md skill file into a skill dict compatible with skills.VIDEO_SKILLS."""
+    import re, hashlib, time
+    from pathlib import Path
+    stem = Path(filename).stem
+    skill = {
+        "id": re.sub(r"[^a-z0-9_]", "_", stem.lower()) or f"custom-{int(time.time())}",
+        "name": stem,
+        "badge": "Custom Skill · Uploaded",
+        "desc": "Skill uploaded from a .md file.",
+        "visual_style": "3d_animation",
+        "visual_engine": "skill_2d",
+        "voice_style": "storyteller",
+        "sfx_preset": "cinematic_sfx",
+        "caption_style": "bounce",
+        "hook_banner": False,
+        "story_prompt": content[:3000],
+    }
+    m = re.match(r"---\s*\n(.*?)\n---\s*\n", content, re.S)
+    if m:
+        for line in m.group(1).splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                k = k.strip(); v = v.strip().strip('"').strip("'")
+                if k == "id": skill["id"] = v
+                elif k == "name": skill["name"] = v
+                elif k == "badge": skill["badge"] = v
+                elif k == "desc": skill["desc"] = v
+                elif k == "visual_style": skill["visual_style"] = v
+                elif k == "visual_engine": skill["visual_engine"] = v
+                elif k == "voice_style": skill["voice_style"] = v
+                elif k == "sfx_preset": skill["sfx_preset"] = v
+                elif k == "caption_style": skill["caption_style"] = v
+                elif k == "hook_banner": skill["hook_banner"] = v.lower() == "true"
+        body = content[m.end():].strip()
+        if body:
+            skill["story_prompt"] = body
+    else:
+        for line in content.splitlines():
+            if line.startswith("# "):
+                skill["name"] = line[2:].strip()
+            elif line.startswith("## "):
+                skill["desc"] = line[3:].strip()
+        skill["story_prompt"] = content
+    return skill
 
 
 def _own_host(host: str) -> bool:
@@ -122,15 +175,21 @@ def healthz():
     return {"ok": True, "app": "Leviathon", "active": active, "videos": len(mine)}
 
 
+def _public_one(j: dict) -> dict:
+    pub = jobs.public(j)
+    cdir = Path(j["dir"]) / "clips"
+    adir = Path(j["dir"]) / "assets"
+    pub["has_mp4"] = (cdir / "final.mp4").is_file()
+    pub["has_cover"] = (cdir / "final.jpg").is_file()
+    pub["has_wm_backup"] = (adir / "original_before_wm.mp4").is_file()
+    return pub
+
+
 def _public_jobs() -> list:
     out = []
     for j in jobs.all_jobs():
         if j.get("kind") in ("leviathon", "video-gen"):
-            pub = jobs.public(j)
-            cdir = Path(j["dir"]) / "clips"
-            pub["has_mp4"] = (cdir / "final.mp4").is_file()
-            pub["has_cover"] = (cdir / "final.jpg").is_file()
-            out.append(pub)
+            out.append(_public_one(j))
     return sorted(out, key=lambda x: x.get("created", 0), reverse=True)
 
 
@@ -144,6 +203,13 @@ def _snapshot() -> dict:
         "layers": router.layer_matrix(),
         "media": providers.public(),
         "voices": voiceover.VOICE_PRESETS,
+        "voicestudio_voices": providers.voicestudio_voices(),
+        "voice_styles": voiceover.VOICE_STYLES,
+        "sfx_presets": sfx.SFX_PRESETS,
+        "animation_styles": visuals.ANIMATION_STYLES,
+        "video_skills": skills.VIDEO_SKILLS,
+        "watermark_presets": watermark.PRESETS,
+        "watermark_methods": watermark.METHODS,
         "accounts": accounts.list_accounts(),
         "apps": accounts.apps_public(),
         "settings": accounts.public_settings(),
@@ -154,6 +220,8 @@ def _snapshot() -> dict:
         ],
         "jobs": _public_jobs(),
         "overview": posting.overview(),
+        "storyboards": storyboards.list_storyboards(),
+        "l1_draft": storyboards.get_draft(),
     }
 
 
@@ -181,13 +249,23 @@ def make_script(body: dict = Body(...)):
     aspect = str(body.get("aspect") or "9:16").strip()
     chosen_hook = str(body.get("chosen_hook") or "").strip()[:160]
     visual_style = str(body.get("visual_style") or "3d_animation").strip()[:40]
+    ai_model = str(body.get("ai_model") or "").strip()[:160]
+    video_skill = str(body.get("video_skill") or "").strip()[:40]
+    notes = str(body.get("notes") or "").strip()[:300]
     try:
         script, model, tokens = scriptgen.generate_script(
             topic, duration, scenes, lang, aspect=aspect,
             chosen_hook=chosen_hook, visual_style=visual_style,
+            model_override=ai_model, video_skill=video_skill, notes=notes,
         )
     except Exception as e:  # noqa: BLE001
         raise HTTPException(409, str(e))
+    storyboards.save_draft({
+        "topic": topic, "aspect": aspect, "duration": duration,
+        "video_skill": video_skill, "visual_style": visual_style,
+        "lang": lang, "notes": notes, "chosen_hook": chosen_hook,
+        "script": script,
+    })
     return {"script": script, "ai": {"model": model, "tokens": tokens}}
 
 
@@ -200,10 +278,54 @@ def layer_hooks(body: dict = Body(...)):
     aspect = str(body.get("aspect") or "9:16").strip()
     lang = str(body.get("lang") or "en").strip()
     count = int(body.get("count") or 10)
+    ai_model = str(body.get("ai_model") or "").strip()[:160]
+    video_skill = str(body.get("video_skill") or "").strip()[:40]
+    visual_style = str(body.get("visual_style") or "3d_animation").strip()[:40]
+    notes = str(body.get("notes") or "").strip()[:300]
     try:
-        return story.generate_hooks(topic, aspect=aspect, count=count, lang=lang)
+        res = story.generate_hooks(
+            topic, aspect=aspect, count=count, lang=lang,
+            model_override=ai_model, video_skill=video_skill,
+            visual_style=visual_style, notes=notes,
+        )
     except Exception as e:  # noqa: BLE001
         raise HTTPException(409, str(e))
+    storyboards.save_draft({
+        "topic": topic, "aspect": aspect, "video_skill": video_skill,
+        "visual_style": visual_style, "lang": lang, "notes": notes,
+        "hooks": res.get("hooks") or [],
+        "chosen_hook": (res.get("hooks") or [{}])[0].get("hook", ""),
+        "model": res.get("model") or "",
+    })
+    return res
+
+
+@app.get("/api/storyboards")
+def list_storyboards_route():
+    return {"storyboards": storyboards.list_storyboards(), "draft": storyboards.get_draft()}
+
+
+@app.put("/api/storyboards/draft")
+def save_draft_route(body: dict = Body(...)):
+    return {"draft": storyboards.save_draft(body)}
+
+
+@app.post("/api/storyboards")
+def save_storyboard_route(body: dict = Body(...)):
+    try:
+        sb = storyboards.save_storyboard(body)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    return {"storyboard": sb, "storyboards": storyboards.list_storyboards()}
+
+
+@app.delete("/api/storyboards/{sb_id}")
+def delete_storyboard_route(sb_id: str):
+    try:
+        rows = storyboards.delete_storyboard(sb_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"storyboards": rows}
 
 
 @app.get("/api/layers/config")
@@ -248,27 +370,113 @@ def preview_file(name: str):
 
 
 @app.get("/api/voices/sample/{voice_id}")
-def voice_sample(voice_id: str, lang: str = "en"):
-    """Instant pre-downloaded (or cached) sample sentence audio for voice selection."""
+def voice_sample(voice_id: str, lang: str = "en", voice_style: str = "", tts_provider: str = ""):
+    """Instant pre-downloaded (or cached) sample sentence audio for voice + delivery style."""
     if not re.fullmatch(r"[\w\-]{1,80}", voice_id):
         raise HTTPException(400, "Invalid voice ID.")
     try:
-        p = voiceover.get_voice_sample(voice_id, cache_dir=_preview_dir(), lang=lang)
+        p = voiceover.get_voice_sample(voice_id, cache_dir=_preview_dir(), lang=lang,
+                                       voice_style=voice_style, tts_provider=tts_provider)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(409, str(e))
     return FileResponse(p, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.post("/api/voices/upload")
+def voice_upload(file: UploadFile = File(...)):
+    """Upload a custom voice file (mp3/wav/m4a) to use as the script voiceover instead of TTS."""
+    from studio import ctx
+    u = ctx.uid()
+    d = studio_config.user_dir(u) / "voice-uploads"
+    d.mkdir(parents=True, exist_ok=True)
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", file.filename or "custom-voice.mp3")
+    if not safe_name.lower().endswith((".mp3", ".wav", ".m4a", ".aac", ".ogg")):
+        safe_name += ".mp3"
+    dst = d / safe_name
+    with dst.open("wb") as out:
+        shutil.copyfileobj(file.file, out)
+    file.file.close()
+    return {"ok": True, "path": str(dst), "name": file.filename}
+
+
+@app.post("/api/skills/upload")
+def skill_upload(file: UploadFile = File(...)):
+    """Upload a .md skill definition file, register it in memory so it can be chosen in Layer 03."""
+    if not file.filename or not file.filename.lower().endswith(".md"):
+        raise HTTPException(400, "Please upload a .md skill file.")
+    content = file.file.read().decode("utf-8", errors="ignore")
+    file.file.close()
+    skill = _parse_skill_md(content, file.filename)
+    sid = skill["id"]
+    UPLOADED_SKILLS[sid] = skill
+    # Register so pipeline.skills.get_skill() can find it during video creation.
+    from . import skills as _skills
+    _skills._SKILL_MAP[sid] = skill
+    ctx.bump()
+    return {"ok": True, "skill": skill}
+
+
+@app.get("/api/skills")
+def skills_list():
+    """List built-in skills plus any uploaded custom skills."""
+    from . import skills as _skills
+    built_in = [_skills.get_skill(s["id"]) for s in _skills.VIDEO_SKILLS]
+    return {"built_in": built_in, "uploaded": list(UPLOADED_SKILLS.values())}
+
+
+@app.get("/api/styles/sample/{style_id}")
+def style_sample(style_id: str):
+    """Instant looping reference video for any Production Skill or animation style."""
+    if not re.fullmatch(r"[\w\-]{1,60}", style_id):
+        raise HTTPException(400, "Invalid style ID.")
+    try:
+        if skills.normalize_skill_id(style_id):
+            p = skill_director.get_skill_preview(style_id, cache_dir=_preview_dir())
+        else:
+            p = hyperframes_engine.get_style_preview(style_id, cache_dir=_preview_dir())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(409, str(e))
+    return FileResponse(p, media_type="video/mp4", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/styles/playbook")
+def styles_playbook(style_id: str = ""):
+    """Return full 2-step Image + Motion prompt playbook for one or all styles."""
+    return playbook.get_playbook(style_id)
+
+
+@app.post("/api/styles/playbook/rewrite")
+def styles_playbook_rewrite(body: dict = Body(...)):
+    """Rewrite a style's Image & Motion prompts for a new character and location."""
+    try:
+        return playbook.rewrite_playbook(
+            character=str(body.get("character") or "").strip(),
+            setting=str(body.get("setting") or "").strip(),
+            style_id=str(body.get("style_id") or "claymation").strip(),
+            props=str(body.get("props") or "").strip(),
+            model_override=str(body.get("model") or "").strip(),
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(409, str(e))
+
+
 @app.post("/api/layers/voice/preview")
 def layer_voice_preview(body: dict = Body(...)):
-    """Layer 2: Audition any voice/TTS engine cleanly and return audio URL + word timings."""
+    """Layer 2: Audition any voice/TTS engine + voice style cleanly and return audio URL + word timings."""
     text = str(body.get("text") or "Welcome to Leviathon Studio. This is a live voiceover audition.").strip()[:400]
     tts_provider = str(body.get("tts_provider") or "").strip()[:40]
     voice_id = str(body.get("voice") or "").strip()[:120]
+    voice_style = str(body.get("voice_style") or "").strip()[:40]
     lang = str(body.get("lang") or "en").strip()[:20]
     out_dir = _preview_dir()
     vo = voiceover.generate_voiceover(text, idx=99, out_dir=out_dir, lang=lang,
-                                      voice_override=voice_id, tts_override=tts_provider)
+                                      voice_override=voice_id, tts_override=tts_provider,
+                                      voice_style=voice_style)
+    words = vo.get("words") or []
+    if not words and Path(vo.get("path") or "").is_file():
+        words = voice._asr_words(Path(vo["path"]), lang=lang)
     src = Path(vo["path"])
     dst = out_dir / "voice_preview.mp3"
     if src.is_file() and src != dst:
@@ -276,23 +484,85 @@ def layer_voice_preview(body: dict = Body(...)):
     return {
         "audio_url": f"/preview/voice_preview.mp3?t={int(time.time() * 1000)}",
         "duration": round(float(vo.get("duration") or 0), 2),
-        "words": vo.get("words") or [],
+        "words": words,
         "engine": tts_provider or providers.current()["tts_provider"],
     }
 
 
 @app.post("/api/layers/visuals/preview")
 def layer_visuals_preview(body: dict = Body(...)):
-    """Layer 3: Preview a single scene frame/clip with chosen style & engine."""
-    prompt = str(body.get("prompt") or "Glowing cyberpunk crystal floating in a misty forest").strip()[:500]
+    """Layer 3: Preview one animated 2D Skill scene (optionally lip-synced to Layer 2 speech) or visual scene."""
+    prompt = str(body.get("prompt") or "Midnight courtyard suspense scene").strip()[:4500]
+    exp_img = str(body.get("image_prompt") or "").strip()[:4500]
+    exp_mot = str(body.get("motion_prompt") or "").strip()[:4500]
+    step = str(body.get("step") or "auto").strip().lower()
     aspect = str(body.get("aspect") or "9:16").strip()
     if aspect not in ("9:16", "16:9", "1:1"):
         aspect = "9:16"
+    video_skill = str(body.get("video_skill") or "").strip()[:60]
     engine = str(body.get("engine") or "auto").strip()[:40]
-    style_preset = str(body.get("visual_style") or "3d_animation").strip()[:40]
+    style_preset = str(body.get("visual_style") or video_skill or "3d_animation").strip()[:60]
     out_dir = _preview_dir()
-    prepped = visuals.styled_scenes([{"prompt": prompt, "image_prompt": prompt, "duration": 4}], style_preset=style_preset)[0]
-    res = videogen.generate_scene_asset(prepped, idx=98, out_dir=out_dir, aspect=aspect, engine=engine)
+
+    norm_skill = skills.normalize_skill_id(video_skill or style_preset)
+    if norm_skill and engine in ("auto", "skill_2d"):
+        vo_text = str(body.get("voiceover_text") or "").strip()[:400]
+        audio_path = None
+        dur = 3.0
+        if vo_text:
+            try:
+                vo = voiceover.generate_voiceover(
+                    vo_text, idx=98, out_dir=out_dir,
+                    lang=str(body.get("lang") or "en").strip()[:20],
+                    voice_override=str(body.get("voice") or "").strip()[:120],
+                    tts_override=str(body.get("tts_provider") or "").strip()[:40],
+                    voice_style=str(body.get("voice_style") or "").strip()[:40],
+                )
+                if vo.get("path") and Path(vo["path"]).is_file():
+                    audio_path = Path(vo["path"])
+                    dur = max(2.2, min(8.0, float(vo.get("duration") or 3.0)))
+            except Exception as e:  # noqa: BLE001
+                print(f"[leviathon:preview] voice synthesis failed ({e}), animating without speech", flush=True)
+        dst = out_dir / "scene_preview.mp4"
+        raw_mp4 = out_dir / "scene_preview_raw.mp4"
+        sc_obj = {
+            "prompt": prompt,
+            "voiceover": vo_text or prompt,
+            "chapter": str(body.get("chapter") or "").strip()[:40],
+            "duration": dur,
+        }
+        skill_director.render_skill_scene(
+            sc_obj, out_mp4=raw_mp4, skill_id=norm_skill, audio_path=audio_path,
+            aspect=aspect, dur=dur, idx=0, total=1, topic=str(body.get("topic") or prompt),
+        )
+        if audio_path and audio_path.is_file():
+            import subprocess
+            subprocess.run([
+                "ffmpeg", "-y", "-v", "error", "-i", str(raw_mp4), "-i", str(audio_path),
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", str(dst),
+            ], check=True)
+        else:
+            dst.write_bytes(raw_mp4.read_bytes())
+        return {
+            "media_url": f"/preview/{dst.name}?t={int(time.time() * 1000)}",
+            "kind": "video",
+            "prompt_used": prompt,
+            "skill_id": norm_skill,
+            "step": "skill_2d",
+        }
+
+    if exp_img or exp_mot:
+        prepped = {
+            "prompt": exp_mot or exp_img or prompt,
+            "image_prompt": exp_img or prompt,
+            "duration": 8 if exp_mot else 4,
+            "style_preset": visuals.normalize_style(style_preset) if style_preset != "none" else "none",
+        }
+    else:
+        prepped = visuals.styled_scenes([{"prompt": prompt, "image_prompt": prompt, "duration": 4}], style_preset=style_preset)[0]
+    res = videogen.generate_scene_asset(
+        prepped, idx=98, out_dir=out_dir, aspect=aspect, engine=engine, prefer_image=(step == "image"),
+    )
     src = Path(res["path"]) if res.get("path") else None
     if not src or not src.is_file():
         raise HTTPException(409, "Could not render visual preview.")
@@ -303,14 +573,15 @@ def layer_visuals_preview(body: dict = Body(...)):
     return {
         "media_url": f"/preview/{dst.name}?t={int(time.time() * 1000)}",
         "kind": res.get("kind", "image"),
-        "prompt_used": prepped["prompt"],
+        "prompt_used": prepped["image_prompt"] if step == "image" else prepped["prompt"],
+        "step": step,
     }
 
 
 @app.post("/api/layers/thumbnail/preview")
 def layer_thumbnail_preview(body: dict = Body(...)):
     """Layer 4: Standalone High-CTR Thumbnail Designer preview."""
-    title = str(body.get("title") or "AI Video").strip()[:120]
+    title = str(body.get("title") or body.get("headline") or "AI Video").strip()[:120]
     prompt = str(body.get("prompt") or title).strip()[:400]
     headline = str(body.get("headline") if "headline" in body else title).strip()[:60]
     aspect = str(body.get("aspect") or "16:9").strip()
@@ -322,12 +593,13 @@ def layer_thumbnail_preview(body: dict = Body(...)):
     accent_color = str(body.get("accent_color") or "amber").strip()
     text_pos = str(body.get("text_pos") or "bottom").strip()
     font_scale = str(body.get("font_scale") or "medium").strip()
+    video_skill = str(body.get("video_skill") or "").strip()[:60]
     out_dir = _preview_dir()
     res = thumbnail.generate_thumbnail(
         out_dir, title=title, aspect=aspect, prompt=prompt, headline=headline,
         overlay_text=overlay_text, engine=engine, reuse_raw=reuse_raw,
         accent_color=accent_color, text_pos=text_pos, font_scale=font_scale,
-        out_file=out_dir / "thumb_preview.jpg",
+        out_file=out_dir / "thumb_preview.jpg", video_skill=video_skill,
     )
     return {
         "thumb_url": f"/preview/thumb_preview.jpg?t={int(time.time() * 1000)}",
@@ -335,6 +607,379 @@ def layer_thumbnail_preview(body: dict = Body(...)):
         "engine": res["engine"],
         "model": res["model"],
     }
+
+
+def _parse_wm_box(raw_box) -> tuple[dict | None, list | None]:
+    if isinstance(raw_box, str):
+        raw_box = raw_box.strip()
+        if not raw_box:
+            return None, None
+        try:
+            raw_box = json.loads(raw_box)
+        except ValueError:
+            return None, None
+    if isinstance(raw_box, list):
+        return None, [b for b in raw_box if isinstance(b, dict)]
+    if isinstance(raw_box, dict):
+        return raw_box, None
+    return None, None
+
+
+def _refresh_video_cover(d: Path, mp4_path: Path, dur: float = 30.0) -> bool:
+    clips_dir = d / "clips"
+    assets_dir = d / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    cover_t = min(2.0, max(0.2, float(dur or 10.0) * 0.25))
+    raw_cover = assets_dir / "thumb_raw.png"
+    cover_jpg = clips_dir / "final.jpg"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-ss", f"{cover_t:.2f}", "-i", str(mp4_path), "-vframes", "1", str(raw_cover)],
+        capture_output=True,
+    )
+    if raw_cover.is_file():
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(raw_cover), "-q:v", "3", str(cover_jpg)], capture_output=True)
+    return cover_jpg.is_file()
+
+
+def _wm_source_video(job: dict, source: str = "original") -> Path:
+    d = Path(job["dir"])
+    backup = d / "assets" / "original_before_wm.mp4"
+    final = d / "clips" / "final.mp4"
+    if source != "current" and backup.is_file():
+        return backup
+    if final.is_file():
+        return final
+    if backup.is_file():
+        return backup
+    raise HTTPException(404, "Video file not found.")
+
+
+@app.post("/api/videos/upload")
+def upload_external_video(
+    file: UploadFile = File(...),
+    topic: str = Form(""),
+    title: str = Form(""),
+    lang: str = Form("en"),
+    auto_seo: bool = Form(True),
+    remove_watermark: bool = Form(False),
+    wm_preset: str = Form("genie_br"),
+    wm_method: str = Form("smart"),
+    wm_box: str = Form(""),
+):
+    """Upload a finished MP4/MOV/WebM video, optionally remove watermark, transcribe speech, grab cover & SEO."""
+    raw_name = Path(str(file.filename or "uploaded_video.mp4")).name
+    ext = Path(raw_name).suffix.lower()
+    if ext not in (".mp4", ".mov", ".webm", ".mkv", ".m4v"):
+        raise HTTPException(400, "Please upload an MP4, MOV, WebM, or MKV video file.")
+
+    jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:10]
+    d = studio_config.user_dir(ctx.uid()) / "jobs" / jid
+    clips_dir = d / "clips"
+    assets_dir = d / "assets"
+    clips_dir.mkdir(parents=True, exist_ok=True)
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
+    mp4_path = clips_dir / "final.mp4"
+    tmp_up = assets_dir / f"upload_src{ext}"
+    try:
+        with tmp_up.open("wb") as fh:
+            shutil.copyfileobj(file.file, fh)
+    finally:
+        file.file.close()
+
+    if not tmp_up.is_file() or tmp_up.stat().st_size < 1024:
+        shutil.rmtree(d, ignore_errors=True)
+        raise HTTPException(400, "Uploaded video file appears empty or corrupted.")
+
+    if ext == ".mp4":
+        shutil.move(str(tmp_up), str(mp4_path))
+    else:
+        conv = subprocess.run([
+            "ffmpeg", "-y", "-v", "error", "-i", str(tmp_up),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(mp4_path),
+        ], capture_output=True)
+        tmp_up.unlink(missing_ok=True)
+        if conv.returncode != 0 or not mp4_path.is_file():
+            shutil.rmtree(d, ignore_errors=True)
+            raise HTTPException(400, "Could not convert uploaded video to MP4.")
+
+    wm_meta = None
+    if remove_watermark:
+        backup_path = assets_dir / "original_before_wm.mp4"
+        shutil.copy2(str(mp4_path), str(backup_path))
+        p_box, p_boxes = _parse_wm_box(wm_box)
+        try:
+            wm_res = watermark.remove_watermark(
+                backup_path, mp4_path,
+                preset=wm_preset or "genie_br",
+                method=wm_method or "smart",
+                box=p_box, boxes=p_boxes,
+            )
+            wm_meta = {
+                "preset": wm_res["preset"],
+                "method": wm_res["method"],
+                "boxes": wm_res["boxes"],
+                "smart_mask": wm_res["smart_mask"],
+            }
+        except Exception as e:  # noqa: BLE001
+            shutil.copy2(str(backup_path), str(mp4_path))
+            shutil.rmtree(d, ignore_errors=True)
+            raise HTTPException(400, f"Watermark removal failed: {e}")
+
+    try:
+        pr = media.probe(mp4_path)
+    except Exception:  # noqa: BLE001
+        pr = {"width": 1080, "height": 1920, "duration": 30.0}
+    w, h, dur = int(pr.get("width") or 1080), int(pr.get("height") or 1920), float(pr.get("duration") or 30.0)
+    aspect = "1:1" if abs(w - h) <= 40 else ("9:16" if h > w else "16:9")
+
+    # Extract cover frame cleanly for thumbnail + social upload preview
+    has_cover = _refresh_video_cover(d, mp4_path, dur)
+
+    # Transcribe spoken words cleanly (via numpy PCM so PyAV never breaks)
+    transcript = ""
+    try:
+        words = whisper_align.transcribe_words(mp4_path, lang=lang)
+        transcript = " ".join(str(x.get("w") or "").strip() for x in words if x.get("w")).strip()
+    except Exception as e:  # noqa: BLE001
+        print(f"[leviathon:upload] transcript skipped ({e})", flush=True)
+
+    clean_stem = re.sub(r"[_\-]+", " ", Path(raw_name).stem).strip()
+    base_title = str(title or "").strip()[:120] or clean_stem or "Uploaded Video"
+    base_topic = str(topic or "").strip()[:300] or clean_stem or base_title
+
+    if auto_seo:
+        seo = publish.optimize_seo(
+            topic=base_topic, title=base_title, description="", scenes=[],
+            aspect=aspect, lang=lang, transcript=transcript,
+        )
+    else:
+        seo = {"tagline": "", "title": base_title, "description": transcript[:300], "hashtags": [], "model": None}
+
+    final_title = seo.get("title") or base_title
+    final_tagline = seo.get("tagline") or ""
+    final_desc = seo.get("description") or ""
+    final_tags = seo.get("hashtags") or []
+
+    clip = {
+        "id": "clip-01",
+        "start": 0.0,
+        "end": round(dur, 2),
+        "style": "clean",
+        "layout": "landscape" if aspect == "16:9" else ("square" if aspect == "1:1" else "crop"),
+        "aspect": aspect,
+        "captions": False,
+        "status": "done",
+        "version": 1,
+        "file": "final.mp4",
+        "cover": "final.jpg" if has_cover else "",
+        "title": final_title,
+        "tagline": final_tagline,
+        "description": final_desc,
+        "hashtags": final_tags,
+        "transcript": transcript,
+        "hook": final_tagline[:80],
+        "score": 100,
+        "watermark_removed": bool(wm_meta),
+        "watermark_config": wm_meta,
+    }
+    job = {
+        "id": jid,
+        "user": ctx.uid(),
+        "kind": "leviathon",
+        "creator": None,
+        "dir": str(d),
+        "created": time.time(),
+        "source": {"type": "upload", "name": raw_name},
+        "options": {"topic": base_topic, "aspect": aspect, "duration": round(dur, 1), "lang": lang},
+        "status": "done",
+        "stage": "Ready",
+        "progress": 1.0,
+        "title": final_title,
+        "description": final_desc,
+        "duration": round(dur, 1),
+        "clips": [clip],
+        "error": None,
+        "ai": {},
+        "campaign": "",
+        "layers": {
+            "story": {"status": "done", "model": "uploaded-video", "provider": "upload"},
+            "voice": {"status": "done", "engine": "uploaded", "model": "whisper-transcript" if transcript else "audio-track"},
+            "visuals": {"status": "done", "engine": "uploaded", "model": f"{w}x{h}"},
+            "thumbnail": {"status": "done", "engine": "video_frame", "model": "video-frame", "headline": "", "overlay_text": False},
+            "publish": {"status": "done", "model": seo.get("model") or "", "seo": bool(seo.get("model"))},
+        },
+    }
+    with jobs._lock:
+        jobs._jobs[jid] = job
+        jobs._by_user.setdefault(job["user"], {})[jid] = job
+    jobs.save(job)
+    ctx.bump()
+    return {"job": _public_one(job), "seo": seo, "transcript": transcript}
+
+
+@app.get("/api/videos/{jid}/watermark/frame")
+def watermark_frame_route(jid: str, t: float = 1.0, source: str = "original"):
+    """Extract a single frame from an uploaded or generated video for interactive watermark selection."""
+    job = jobs.get(jid)
+    if not job:
+        raise HTTPException(404, "Video not found.")
+    src = _wm_source_video(job, source=source)
+    try:
+        jpg, w, h, dur = watermark.extract_frame(src, t=t)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(409, str(e))
+    return Response(
+        content=jpg,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Video-Width": str(w),
+            "X-Video-Height": str(h),
+            "X-Video-Duration": str(dur),
+        },
+    )
+
+
+@app.post("/api/videos/{jid}/watermark/preview")
+def watermark_preview_route(jid: str, body: dict = Body(default={})):
+    """Render an instant before/after frame preview of watermark removal before processing the video."""
+    job = jobs.get(jid)
+    if not job:
+        raise HTTPException(404, "Video not found.")
+    src = _wm_source_video(job, source=str(body.get("source") or "original"))
+    preset = str(body.get("preset") or "genie_br").strip()[:40]
+    method = str(body.get("method") or "smart").strip()[:20]
+    t = float(body.get("t") or 1.0)
+    p_box, p_boxes = _parse_wm_box(body.get("boxes") if body.get("boxes") else body.get("box"))
+    pv = _preview_dir()
+    before_p = pv / f"wm_before_{jid}.jpg"
+    after_p = pv / f"wm_after_{jid}.jpg"
+    try:
+        res = watermark.preview_frame(
+            src, t=t, preset=preset, method=method,
+            box=p_box, boxes=p_boxes, before_out=before_p, after_out=after_p,
+        )
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(409, str(e))
+    ts = int(time.time() * 1000)
+    return {
+        **res,
+        "before_url": f"/preview/{before_p.name}?t={ts}",
+        "after_url": f"/preview/{after_p.name}?t={ts}",
+    }
+
+
+@app.post("/api/videos/{jid}/watermark")
+def watermark_remove_route(jid: str, body: dict = Body(default={})):
+    """Remove watermark(s) from an uploaded or generated video cleanly (preserving original backup)."""
+    job = jobs.get(jid)
+    if not job or not job.get("clips"):
+        raise HTTPException(404, "Video not found.")
+    d = Path(job["dir"])
+    clip = job["clips"][0]
+    final_mp4 = d / "clips" / "final.mp4"
+    backup_mp4 = d / "assets" / "original_before_wm.mp4"
+    (d / "assets").mkdir(parents=True, exist_ok=True)
+    if not backup_mp4.is_file():
+        if not final_mp4.is_file():
+            raise HTTPException(404, "Video file not found.")
+        shutil.copy2(str(final_mp4), str(backup_mp4))
+
+    preset = str(body.get("preset") or "genie_br").strip()[:40]
+    method = str(body.get("method") or "smart").strip()[:20]
+    p_box, p_boxes = _parse_wm_box(body.get("boxes") if body.get("boxes") else body.get("box"))
+    run_sync = bool(body.get("sync", False))
+
+    def _run_clean():
+        last_bump = [0.0]
+
+        def _prog(frac: float):
+            job["progress"] = round(max(0.05, min(0.96, float(frac))), 3)
+            now = time.time()
+            if now - last_bump[0] >= 0.8:
+                last_bump[0] = now
+                ctx.bump(job.get("user"))
+
+        wm_res = watermark.remove_watermark(
+            backup_mp4, final_mp4,
+            preset=preset, method=method, box=p_box, boxes=p_boxes, on_progress=_prog,
+        )
+        dur = float(job.get("duration") or clip.get("end") or 30.0)
+        th_engine = ((job.get("layers") or {}).get("thumbnail") or {}).get("engine", "video_frame")
+        if th_engine == "video_frame" or not (d / "clips" / "final.jpg").is_file():
+            if _refresh_video_cover(d, final_mp4, dur):
+                clip["cover"] = "final.jpg"
+        clip.update(
+            status="done",
+            version=int(clip.get("version") or 1) + 1,
+            watermark_removed=True,
+            watermark_config={
+                "preset": wm_res["preset"],
+                "method": wm_res["method"],
+                "boxes": wm_res["boxes"],
+                "smart_mask": wm_res["smart_mask"],
+            },
+        )
+        job.update(status="done", stage="Ready", progress=1.0, error=None)
+        jobs.save(job)
+        ctx.bump(job.get("user"))
+        return wm_res
+
+    if run_sync:
+        try:
+            wm_res = _run_clean()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(409, safe.friendly(e))
+        return {"job": _public_one(job), "watermark": wm_res}
+
+    clip.update(status="rendering")
+    job.update(status="running", stage="Removing watermark…", progress=0.05, error=None)
+    jobs.save(job)
+
+    def _work():
+        try:
+            _run_clean()
+        except Exception as e:  # noqa: BLE001
+            clip.update(status="error", error=safe.friendly(e))
+            job.update(status="error", stage="Failed", error=safe.friendly(e))
+            jobs.save(job)
+            ctx.bump(job.get("user"))
+
+    jobs.submit(ctx.bind(_work))
+    return {"job": _public_one(job), "queued": True}
+
+
+@app.post("/api/videos/{jid}/watermark/restore")
+def watermark_restore_route(jid: str):
+    """Restore the untouched original video from before watermark removal."""
+    job = jobs.get(jid)
+    if not job or not job.get("clips"):
+        raise HTTPException(404, "Video not found.")
+    d = Path(job["dir"])
+    clip = job["clips"][0]
+    backup_mp4 = d / "assets" / "original_before_wm.mp4"
+    final_mp4 = d / "clips" / "final.mp4"
+    if not backup_mp4.is_file():
+        raise HTTPException(404, "No original backup available to restore.")
+    tmp_rest = final_mp4.parent / f".rest_{os.urandom(5).hex()}.mp4"
+    shutil.copy2(str(backup_mp4), str(tmp_rest))
+    os.replace(str(tmp_rest), str(final_mp4))
+    dur = float(job.get("duration") or clip.get("end") or 30.0)
+    th_engine = ((job.get("layers") or {}).get("thumbnail") or {}).get("engine", "video_frame")
+    if th_engine == "video_frame":
+        _refresh_video_cover(d, final_mp4, dur)
+    clip.update(
+        status="done",
+        version=int(clip.get("version") or 1) + 1,
+        watermark_removed=False,
+        watermark_config=None,
+    )
+    job.update(status="done", stage="Ready", progress=1.0, error=None)
+    jobs.save(job)
+    ctx.bump(job.get("user"))
+    return {"job": _public_one(job)}
 
 
 @app.post("/api/videos")
@@ -359,10 +1004,15 @@ def edit_video(jid: str, body: dict = Body(...)):
         v = str(body["title"] or "").strip()[:120]
         clip["title"] = v
         job["title"] = v
+    if "tagline" in body:
+        clip["tagline"] = str(body["tagline"] or "").strip()[:140]
+        clip["hook"] = clip["tagline"][:80]
     if "description" in body:
         clip["description"] = str(body["description"] or "").strip()[:2000]
     if "hook" in body:
         clip["hook"] = str(body["hook"] or "").strip()[:80]
+    if "privacy" in body and body["privacy"] in ("public", "unlisted", "private"):
+        clip["privacy"] = str(body["privacy"])
     if "hashtags" in body and isinstance(body["hashtags"], list):
         clip["hashtags"] = [re.sub(r"^#+", "", str(h).strip())[:30] for h in body["hashtags"] if str(h).strip()][:12]
     jobs.save(job)
@@ -384,10 +1034,11 @@ def _job_assets_and_audio(job: dict):
     return script_scenes, assets, voiceovers
 
 
-def _submit_reassemble(job: dict, style: str, hook: str, captions: bool, duration: float | None = None):
+def _submit_reassemble(job: dict, style: str, hook: str, captions: bool, duration: float | None = None, sfx_preset: str = ""):
     d = Path(job["dir"])
     clip = job["clips"][0]
     aspect = str(clip.get("aspect") or job["options"].get("aspect") or "9:16")
+    sfx_p = sfx_preset or str((job.get("options") or {}).get("sfx_preset") or "cinematic_sfx")
     _sc, assets, voiceovers = _job_assets_and_audio(job)
     if not assets:
         raise HTTPException(409, "Original scene assets are unavailable for re-render.")
@@ -399,7 +1050,8 @@ def _submit_reassemble(job: dict, style: str, hook: str, captions: bool, duratio
     def _work():
         try:
             assemble.assemble(assets, voiceovers, words, d / "clips" / "final.mp4",
-                              style=style, hook=hook, duration=tot_dur, aspect=aspect, captions=captions)
+                              style=style, hook=hook, duration=tot_dur, aspect=aspect, captions=captions,
+                              sfx_preset=sfx_p)
             if (d / "assets" / "thumb_raw.png").is_file():
                 th_meta = (job.get("layers") or {}).get("thumbnail") or {}
                 thumbnail.generate_thumbnail(
@@ -500,11 +1152,13 @@ def resynth_video_voice(jid: str, body: dict = Body(default={})):
                 sc[i]["voiceover"] = str(line or "").strip()[:600]
     lang = str(body.get("lang") or job["options"].get("lang") or "en")
     voice_id = str(body.get("voice") or "").strip()[:120]
+    voice_style = str(body.get("voice_style") or "").strip()[:40]
+    sfx_preset = str(body.get("sfx_preset") or job.get("options", {}).get("sfx_preset") or "cinematic_sfx").strip()[:40]
     tts_provider = str(body.get("tts_provider") or "").strip()[:40]
-    vo_res = voice.synthesize(sc, d, lang=lang, voice=voice_id, tts_provider=tts_provider, enabled=True)
+    vo_res = voice.synthesize(sc, d, lang=lang, voice=voice_id, tts_provider=tts_provider, voice_style=voice_style, enabled=True)
     (d / "words.json").write_text(json.dumps(vo_res["words"]), encoding="utf-8")
-    job.setdefault("layers", {})["voice"] = {"status": "done", "engine": vo_res["engine"], "model": vo_res["model"]}
-    return _submit_reassemble(job, clip.get("style", "bounce"), clip.get("hook", ""), bool(clip.get("captions", True)), duration=vo_res["duration"])
+    job.setdefault("layers", {})["voice"] = {"status": "done", "engine": vo_res["engine"], "model": vo_res["model"], "voice_style": vo_res.get("voice_style", "")}
+    return _submit_reassemble(job, clip.get("style", "bounce"), clip.get("hook", ""), bool(clip.get("captions", True)), duration=vo_res["duration"], sfx_preset=sfx_preset)
 
 
 @app.post("/api/videos/{jid}/seo")
@@ -517,6 +1171,7 @@ def optimize_video_seo(jid: str):
     sc = (job.get("script") or {}).get("scenes") or []
     aspect = str(clip.get("aspect") or job["options"].get("aspect") or "9:16")
     lang = str(job["options"].get("lang") or "en")
+    transcript = str(clip.get("transcript") or "").strip() or " ".join(str(s.get("voiceover") or "").strip() for s in sc if s.get("voiceover"))
     seo = publish.optimize_seo(
         topic=job["options"].get("topic") or clip.get("title") or "",
         title=clip.get("title") or job.get("title") or "",
@@ -524,7 +1179,11 @@ def optimize_video_seo(jid: str):
         scenes=sc,
         aspect=aspect,
         lang=lang,
+        transcript=transcript,
     )
+    if seo.get("tagline"):
+        clip["tagline"] = seo["tagline"]
+        clip["hook"] = seo["tagline"][:80]
     if seo.get("title"):
         clip["title"] = seo["title"]
         job["title"] = seo["title"]
@@ -551,16 +1210,19 @@ def regenerate_thumbnail(jid: str, body: dict = Body(default={})):
     prompt = str(body.get("prompt") or sc.get("thumbnail_prompt") or clip.get("title") or "").strip()[:400]
     overlay_text = bool(body.get("overlay_text", True))
     reuse_raw = bool(body.get("reuse_raw", False))
+    from_video = bool(body.get("from_video", False))
     engine = str(body.get("engine") or "auto").strip()[:40]
     accent_color = str(body.get("accent_color") or "amber").strip()[:20]
     text_pos = str(body.get("text_pos") or "bottom").strip()[:20]
     font_scale = str(body.get("font_scale") or "medium").strip()[:20]
+    video_skill = str(body.get("video_skill") or (job.get("options") or {}).get("video_skill") or "").strip()[:60]
     try:
         res = thumbnail.generate_thumbnail(
             d, title=clip.get("title") or job.get("title") or "",
             aspect=aspect, prompt=prompt, headline=headline,
             overlay_text=overlay_text, engine=engine, reuse_raw=reuse_raw,
             accent_color=accent_color, text_pos=text_pos, font_scale=font_scale,
+            from_video=from_video, video_skill=video_skill,
         )
     except Exception as e:  # noqa: BLE001
         raise HTTPException(409, str(e))
@@ -778,6 +1440,20 @@ def remove_account(aid: str):
     return {"ok": True}
 
 
+@app.post("/api/accounts/instagram/token")
+def add_instagram_token(body: dict = Body(...)):
+    """Connect an Instagram Business/Creator account directly using a Meta Graph access token."""
+    tok = str(body.get("token") or "").strip()
+    if not tok:
+        raise HTTPException(400, "Paste an Instagram / Meta User access token first.")
+    try:
+        acc = accounts.instagram_add(tok)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return {"account": {"id": acc["id"], "platform": acc["platform"], "name": acc["name"], "detail": acc.get("detail", "")}}
+
+
 @app.get("/api/apps")
 def apps_get():
     return accounts.apps_public()
@@ -794,33 +1470,59 @@ def apps_put(body: dict = Body(...)):
     return out
 
 
-def _oauth_back(**q):
-    return RedirectResponse("/app/providers?" + urlencode(q), 303)
+def _oauth_back(target: str = "providers", **q):
+    safe_target = target if target in ("providers", "layer-5", "schedule") else "providers"
+    resp = RedirectResponse(f"/app/{safe_target}?" + urlencode(q), 303)
+    resp.delete_cookie("lev_oauth_next", path="/")
+    return resp
 
 
 @app.get("/oauth/{platform}/start")
-def oauth_start(platform: str):
+def oauth_start(platform: str, next: str = "providers"):
     if platform not in accounts.PLATFORM_NAMES:
         raise HTTPException(404)
+    target = next if next in ("providers", "layer-5", "schedule") else "providers"
     try:
-        return RedirectResponse(accounts.connect_url(platform), 303)
+        resp = RedirectResponse(accounts.connect_url(platform), 303)
+        resp.set_cookie("lev_oauth_next", target, max_age=600, httponly=True, samesite="lax", path="/")
+        return resp
     except ValueError as e:
-        return _oauth_back(connect_error=str(e))
+        return _oauth_back(target, connect_error=str(e))
 
 
 @app.get("/oauth/{platform}/callback")
-def oauth_callback(platform: str, code: str = "", state: str = "", error: str = "", error_description: str = ""):
+def oauth_callback(request: Request, platform: str, code: str = "", state: str = "", error: str = "", error_description: str = "", error_reason: str = ""):
     if platform not in accounts.PLATFORM_NAMES:
         raise HTTPException(404)
+    target = request.cookies.get("lev_oauth_next") or "providers"
     name = accounts.PLATFORM_NAMES[platform]
     if error or not code:
-        return _oauth_back(connect_error=f"{name} was not connected: {error_description or error or 'cancelled'}")
+        why = "you cancelled" if error in ("access_denied",) or error_reason == "user_denied" else (error_description or error or "cancelled")
+        return _oauth_back(target, connect_error=f"{name} was not connected: {why[:160]}")
     try:
         acc = accounts.connect_finish(platform, code, state)
     except Exception as e:  # noqa: BLE001
-        return _oauth_back(connect_error=f"{name} was not connected: {safe.friendly(e, 300)}")
+        raw = str(e)
+        if "has not been used in project" in raw or "SERVICE_DISABLED" in raw or "accessNotConfigured" in raw:
+            return _oauth_back(target, connect_error=f"{name} posting API is not enabled in this Google/Meta developer console project yet.")
+        return _oauth_back(target, connect_error=f"{name} was not connected: {safe.friendly(e, 300)}")
     ctx.bump()
-    return _oauth_back(connected=platform, name=acc["name"])
+    return _oauth_back(target, connected=platform, name=acc["name"])
+
+
+@app.get("/pub/{token}.mp4")
+def public_clip(token: str):
+    """Signed 1-hour public clip link for Instagram Reels API ingestion."""
+    got = accounts.read_clip_link(token)
+    if not got:
+        raise HTTPException(404)
+    uid, job_id, name = got
+    with ctx.as_user(uid):
+        job = jobs.get(job_id) if re.fullmatch(r"[\w\-]{8,60}", job_id) else None
+        f = Path(job["dir"]) / "clips" / name if job else None
+    if not f or not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
 
 
 @app.get("/api/settings")

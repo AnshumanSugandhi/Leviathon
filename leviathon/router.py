@@ -61,6 +61,7 @@ def save_layers_config(body: dict) -> dict:
             "model": str(val.get("model", prev.get("model", ""))).strip()[:140],
             "engine": str(val.get("engine", prev.get("engine", ""))).strip()[:40],
             "voice": str(val.get("voice", prev.get("voice", ""))).strip()[:120],
+            "voice_style": str(val.get("voice_style", prev.get("voice_style", "conversational"))).strip()[:40],
             "style_preset": str(val.get("style_preset", prev.get("style_preset", "3d_animation"))).strip()[:40],
             "overlay_text": bool(val.get("overlay_text", prev.get("overlay_text", True))),
             "fallback": bool(val.get("fallback", prev.get("fallback", True))),
@@ -89,7 +90,8 @@ def _normalize_gemini_base(base: str) -> str:
 
 
 def call_provider_direct(entry: dict, model: str, prompt: str, schema: dict,
-                         timeout: float | None = None, temperature: float = 0.4) -> tuple[dict, int, int]:
+                         timeout: float | None = None, temperature: float = 0.4,
+                         max_tokens: int = 2600) -> tuple[dict, int, int]:
     """Stateless direct AI request to the exact provider entry (never mutates studio.ai._saved)."""
     raw_p = str(entry.get("provider") or "").strip().lower()
     p = studio_ai.ALIASES.get(raw_p, raw_p)
@@ -147,15 +149,29 @@ def call_provider_direct(entry: dict, model: str, prompt: str, schema: dict,
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     content = studio_ai._wrapped(prompt, schema)
     body = {"model": model, "messages": [{"role": "user", "content": content}], "stream": False}
+    mtok = max(512, min(8192, int(max_tokens or 2600)))
     extras = [
-        {"temperature": temperature, "max_tokens": 4096, "response_format": {"type": "json_object"}},
-        {"max_tokens": 4096, "response_format": {"type": "json_object"}},
-        {"max_tokens": 4096},
+        {"temperature": temperature, "max_tokens": mtok, "response_format": {"type": "json_object"}},
+        {"max_tokens": mtok, "response_format": {"type": "json_object"}},
+        {"max_tokens": mtok},
         {},
     ]
     r = None
     for extra in extras:
         r = httpx.post(f"{base}/chat/completions", json={**body, **extra}, headers=headers, timeout=timeout or 90)
+        if r.status_code == 402:
+            m_aff = re.search(r"can only afford\s+(\d+)", r.text, re.I)
+            cap = 0
+            if m_aff:
+                cap = max(512, min(int(m_aff.group(1)) - 120, mtok - 120))
+            elif mtok > 1600 and any(w in r.text.lower() for w in ("max_tokens", "budget", "credits")):
+                cap = 1600
+            if cap >= 512 and cap < mtok:
+                r = httpx.post(
+                    f"{base}/chat/completions",
+                    json={**body, **{k: v for k, v in extra.items() if k != "max_tokens"}, "max_tokens": cap},
+                    headers=headers, timeout=timeout or 90,
+                )
         if r.status_code not in (400, 422):
             break
     if r.status_code != 200:
@@ -178,37 +194,39 @@ def discover_entry_models(entry: dict) -> list[str]:
 def score_text_model(provider_id: str, model_id: str, layer_id: str) -> tuple[int, str]:
     """Rank a text model specifically for Viral Hooks, Script/Storyboard, or Fast SEO."""
     low = (model_id or "").lower()
-    if not low or not studio_ai._writes_text(low) or ":batch" in low or low.endswith("-batch"):
-        return -999, "Non-chat / batch model"
+    if not low or low.startswith("~") or not studio_ai._writes_text(low) or ":batch" in low or low.endswith("-batch"):
+        return -999, "Non-chat / alias / batch model"
     direct_bonus = 6 if provider_id in ("gemini", "openai", "anthropic", "groq", "deepseek") else 0
     free_penalty = -4 if ":free" in low else 0
 
     if layer_id == "seo":
-        if any(t in low for t in ("flash-lite", "3.5-flash-lite", "4-hydrogen", "2.5-flash-lite", "gpt-4o-mini", "gpt-4.1-mini", "8b-instant", "haiku", "nano")):
+        if any(t in low for t in ("claude-haiku-5", "claude-haiku-4", "flash-lite", "3.5-flash-lite", "4-hydrogen", "2.5-flash-lite", "gpt-4o-mini", "gpt-4.1-mini", "8b-instant", "haiku", "nano")):
             return 95 + direct_bonus + free_penalty, "Ultra-fast, low-cost JSON for titles, tags & chapters"
-        if any(t in low for t in ("flash", "mini", "small", "fast", "deepseek-chat", "70b")):
+        if any(t in low for t in ("claude-sonnet-5", "flash", "mini", "small", "fast", "deepseek-chat", "70b")):
             return 84 + direct_bonus + free_penalty, "Fast structured output for YouTube metadata"
         if any(t in low for t in ("gemini-4", "gpt-4", "claude", "llama-3.3")):
             return 72 + direct_bonus + free_penalty, "Reliable general model for metadata"
         return 55 + direct_bonus + free_penalty, "Available text model"
 
     if layer_id == "hooks":
-        if "gemini-4-neon" in low or "claude-3.7" in low or "claude-sonnet-4" in low or "claude-4" in low:
+        if any(t in low for t in ("claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-fable-5", "gemini-4-neon", "claude-3.7", "claude-sonnet-4", "claude-4", "gpt-5")):
             return 100 + direct_bonus + free_penalty, "Top persuasive copy & viral retention scoring"
-        if any(t in low for t in ("gpt-4o", "gpt-4.1", "grok-4", "gemini-4-carbon", "gemini-4-hydrogen")):
+        if any(t in low for t in ("claude-haiku-5", "gpt-4o", "gpt-4.1", "grok-4", "gemini-4-carbon", "gemini-4-hydrogen")):
             return 94 + direct_bonus + free_penalty, "Creative punchy hook writer"
-        if any(t in low for t in ("2.5-pro", "2.5-flash", "sonnet", "deepseek-r1", "llama-3.3-70b")):
-            return 84 + direct_bonus + free_penalty, "Strong balanced hook brainstorming"
+        if any(t in low for t in ("deepseek-r1", "o3", "o4", "qwq", ":thinking")):
+            return 78 + direct_bonus + free_penalty, "Reasoning model (slower for short hooks)"
+        if any(t in low for t in ("2.5-pro", "2.5-flash", "sonnet", "llama-3.3-70b", "deepseek-chat", "deepseek-v4")):
+            return 86 + direct_bonus + free_penalty, "Strong balanced hook brainstorming"
         return 68 + direct_bonus + free_penalty, "Connected text model"
 
     # Layer 01B: Full Script & Scene Breakdown — prioritize structured JSON & narrative coherence
-    if "gemini-4-neon" in low:
-        return 100 + direct_bonus + free_penalty, "Frontier reasoning & structured scene precision"
-    if "gemini-4-carbon" in low or "claude-4" in low or "claude-3.7" in low or "claude-sonnet-4" in low:
+    if any(t in low for t in ("claude-opus-5.5", "claude-sonnet-5.5", "claude-opus-5", "claude-sonnet-5", "gemini-4-neon", "gpt-5")):
+        return 100 + direct_bonus + free_penalty, "Frontier narrative craft & structured scene precision"
+    if any(t in low for t in ("claude-fable-5", "claude-4", "claude-3.7", "claude-sonnet-4", "gemini-4-carbon")):
         return 97 + direct_bonus + free_penalty, "Top-tier narrative coherence & JSON scenes"
-    if any(t in low for t in ("gemini-4-hydrogen", "gpt-4.1", "gpt-4o", "o3", "o4", "deepseek-r1", "grok-4")):
+    if any(t in low for t in ("claude-haiku-5", "gemini-4-hydrogen", "gpt-4.1", "gpt-4o", "o3", "o4", "deepseek-r1", "grok-4")):
         return 92 + direct_bonus + free_penalty, "Strong creative scriptwriter & structured JSON"
-    if any(t in low for t in ("2.5-pro", "2.5-flash", "sonnet", "llama-3.3-70b", "qwen", "deepseek-chat", "mistral-large")):
+    if any(t in low for t in ("2.5-pro", "2.5-flash", "sonnet", "llama-3.3-70b", "qwen", "deepseek-chat", "mistral-large", "mistral-small", "gemma-4")):
         return 84 + direct_bonus + free_penalty, "Balanced storytelling & scene breakdown"
     if any(t in low for t in ("flash-lite", "mini", "8b", "haiku", "nano")):
         return 60 + direct_bonus + free_penalty, "Lightweight fallback model"
@@ -270,25 +288,25 @@ def _voice_candidates(pool: list, media: dict) -> list[dict]:
 
     # If user configured a local/paid TTS engine explicitly in Media Generators, prioritize it cleanly
     if cur_tp == "voicestudio":
-        add("voicestudio", media.get("tts_model") or "kokoro", "VoiceStudio (Local TTS + Whisper Sync)", 96,
-            "Local VoiceStudio configured + sherpa-onnx word timing", cur_voice or "af_heart")
+        add("voicestudio", media.get("tts_model") or "tts-1", "VoiceStudio (Local :3900 + Hybrid Whisper)", 97,
+            "Local VoiceStudio configured + faster-whisper word timing", cur_voice or "demo0001")
     if cur_tp == "elevenlabs" and media.get("tts_has_key"):
         add("elevenlabs", media.get("tts_model") or "eleven_multilingual_v2", "ElevenLabs (Saved Key)", 95,
-            "Connected ElevenLabs voice + sherpa-onnx word timing", cur_voice)
+            "Connected ElevenLabs voice + faster-whisper word timing", cur_voice)
     if cur_tp == "openai" and media.get("tts_has_key"):
         add("openai", media.get("tts_model") or "tts-1", "OpenAI TTS (Saved Key)", 92,
-            "Connected OpenAI TTS + sherpa-onnx word timing", cur_voice or "alloy")
+            "Connected OpenAI TTS + faster-whisper word timing", cur_voice or "alloy")
 
     add("edge", "edge-neural", "Edge TTS (Free · Instant Word Sync)", 93,
         "Free expressive neural voices with native word timestamps for synced captions",
         cur_voice if cur_tp == "edge" else "en-US-AndrewNeural")
     if has_g:
         add("gemini_tts", "gemini-3.8-flash-tts", "Gemini 3.8 Flash TTS (Expressive AI)", 91 if cur_tp != "gemini_tts" else 97,
-            "Expressive Gemini AI speech via connected Gemini key + sherpa-onnx word timing",
+            "Expressive Gemini AI speech via connected Gemini key + faster-whisper word timing",
             cur_voice if cur_tp == "gemini_tts" else "Kore")
     if cur_tp != "voicestudio":
-        add("voicestudio", "kokoro", "VoiceStudio / Kokoro (Local)", 65,
-            "Local neural voice server (requires running on localhost:8880)", "af_heart")
+        add("voicestudio", "tts-1", "VoiceStudio / OmniVoice (Local :3900)", 88,
+            "Local neural + cloned voices on localhost:3900 + Hybrid Whisper timing", "demo0001")
     cands.sort(key=lambda x: -x["score"])
     return cands
 
@@ -315,31 +333,36 @@ def _visual_candidates(pool: list, media: dict) -> list[dict]:
         "Free AI image scenes with Ken Burns 3D camera zoom — zero key needed")
     if cur_vp not in ("none", "gemini_omni", "openhiggsfield"):
         add(cur_vp, media.get("video_model") or cur_vp, f"{cur_vp} (Configured Video)", 94, "User-configured video generator")
-    add("motion", "motionfx-24fps", "Motion Graphics Engine (24fps Animated MP4)", 85,
-        "Procedural cosmic/liquid/lattice 24fps animated MP4 scenes (zero circles)")
+    add("skill_2d", "skill-2d-cairo", "2D Studio Skill Engine (PyCairo 30fps Lip-Sync)", 96 if cur_ip == "skill_2d" else 90,
+        "Full-body 2D animated puppets, unique Cast DNA & 30fps voiceover lip-sync (zero API keys needed)")
+    add("hyperframes", "hyperframes-gsap", "HyperFrames HTML/GSAP Engine (24fps MP4)", 88 if cur_ip in ("hyperframes", "motion") else 85,
+        "Deterministic HTML/CSS/GSAP 24fps animated MP4 scenes via HyperFrames")
     cands.sort(key=lambda x: -x["score"])
     return cands
 
 
 def _thumbnail_candidates(pool: list, media: dict) -> list[dict]:
     has_g = _has_gemini(pool, media)
+    cur_ip = media.get("image_provider") or "pollinations"
     cands = []
 
     def add(eng, model, label, sc, reason):
         cands.append({"provider_id": eng, "provider": eng, "engine": eng, "model": model, "label": label, "score": sc, "reason": reason})
 
+    add("pollinations", "flux", "Pollinations Flux (Free High-CTR Art)", 95 if cur_ip == "pollinations" else 89,
+        "Free high-contrast thumbnail background (auto-cropped, clean typography overlay)")
+    add("skill_2d", "skill-2d-cairo", "2D Studio Skill Key Art (Guaranteed Local)", 90,
+        "Custom 2D illustrated character & scene key art — zero API limits")
     if has_g:
-        add("gemini_banana", "gemini-3-pro-image", "Gemini 3 Pro Image (High-CTR Key Art)", 98,
-            "Sharper typography & expressive faces/3D composition via your Gemini key")
-        add("gemini_banana", "gemini-nano-banana-2.1", "Gemini Nano Banana 2.1 (Fast Key Art)", 93,
+        add("gemini_banana", "gemini-3-pro-image", "Gemini 3 Pro Image (High-CTR Key Art)", 93,
+            "Sharper typography & expressive faces/3D composition via your Gemini key (paid tier)")
+        add("gemini_banana", "gemini-nano-banana-2.1", "Gemini Nano Banana 2.1 (Fast Key Art)", 88,
             "Fast crisp thumbnail art via your Gemini key")
-    add("pollinations", "flux", "Pollinations Flux (Free High-CTR Art)", 86,
-        "Free high-contrast thumbnail background + crisp hook headline overlay")
     if media.get("image_provider") == "huggingface" and media.get("image_has_key"):
-        add("huggingface", media.get("image_model") or "black-forest-labs/FLUX.1-schnell", "Hugging Face FLUX", 88,
+        add("huggingface", media.get("image_model") or "black-forest-labs/FLUX.1-schnell", "Hugging Face FLUX", 94,
             "Connected Hugging Face token")
-    add("motion", "studio-pillow", "Studio Poster Card (Offline Fallback)", 45,
-        "Guaranteed local bold graphic thumbnail")
+    add("hyperframes", "hyperframes-snapshot", "HyperFrames Key-Art Snapshot (Offline)", 45,
+        "Guaranteed local HyperFrames HTML/GSAP thumbnail art")
     cands.sort(key=lambda x: -x["score"])
     return cands
 
@@ -403,8 +426,10 @@ def layer_matrix(pool: list | None = None, media: dict | None = None) -> list[di
 
 
 def call_layer_text(layer_id: str, prompt: str, schema: dict,
-                    usage_label: str = "", temperature: float = 0.4) -> tuple[dict, str, str, int]:
-    """Invoke a text task (`hooks`, `story`, `seo`) using task selection + optional cross-provider fallback."""
+                    usage_label: str = "", temperature: float = 0.4,
+                    model_override: str = "", provider_override: str = "",
+                    max_tokens: int = 2600, validator=None) -> tuple[dict, str, str, int]:
+    """Invoke a text task (`hooks`, `story`, `seo`) using optional per-run override, task selection & fallback."""
     from . import providers
     pool = [r for r in providers.ai_pool_raw() if r.get("enabled", True)]
     if not pool:
@@ -415,10 +440,27 @@ def call_layer_text(layer_id: str, prompt: str, schema: dict,
     ordered = []
     seen = set()
 
+    ov_mod = str(model_override or "").strip()
+    ov_pid = str(provider_override or "").strip()
+    if "|" in ov_mod and not ov_pid:
+        ov_pid, ov_mod = ov_mod.split("|", 1)
+        ov_pid, ov_mod = ov_pid.strip(), ov_mod.strip()
+    if ov_mod:
+        e_ov = None
+        if ov_pid:
+            e_ov = next((r for r in pool if r.get("id") == ov_pid or r.get("provider") == ov_pid), None)
+        if not e_ov:
+            e_ov = next((c["entry"] for c in cands if c["model"] == ov_mod), None)
+        if not e_ov and ("/" in ov_mod or ov_mod.lower().startswith("claude")):
+            e_ov = next((r for r in pool if r.get("provider") in ("openrouter", "anthropic")), None)
+        if e_ov:
+            ordered.append((e_ov, ov_mod))
+            seen.add((e_ov.get("id"), ov_mod))
+
     sel = rec.get("selected")
     if sel:
         e0 = next((r for r in pool if r.get("id") == sel.get("provider_id") or r.get("provider") == sel.get("provider")), None)
-        if e0 and sel.get("model"):
+        if e0 and sel.get("model") and (e0.get("id"), sel["model"]) not in seen:
             ordered.append((e0, sel["model"]))
             seen.add((e0.get("id"), sel["model"]))
     if rec.get("fallback", True) or rec.get("mode") != "manual":
@@ -434,19 +476,27 @@ def call_layer_text(layer_id: str, prompt: str, schema: dict,
     label = usage_label or {"hooks": "Layer 1A · Hooks", "story": "Layer 1B · Story", "seo": "Layer 5 · SEO"}.get(layer_id, layer_id)
     last_err = None
     bad_pids = set()
+    budget_hits: dict[str, int] = {}
+    _CHEAP_TAGS = (":free", "deepseek-chat", "flash-lite", "mistral-small", "llama-3.3", "gemma-4", "haiku", "mini", "nano")
     for i, (entry, model) in enumerate(ordered):
         pid = entry.get("id")
         if pid in bad_pids:
             continue
+        if budget_hits.get(pid, 0) >= 2 and not any(t in model.lower() for t in _CHEAP_TAGS):
+            continue
         try:
-            out, sent, wrote = call_provider_direct(entry, model, prompt, schema, temperature=temperature)
+            out, sent, wrote = call_provider_direct(entry, model, prompt, schema, temperature=temperature, max_tokens=max_tokens)
+            if validator and not validator(out):
+                raise ValueError(f"Model {model} returned incomplete output for {layer_id}.")
             usage.record(sent, wrote, label)
             return out, model, entry.get("provider", ""), sent + wrote
         except Exception as e:  # noqa: BLE001
             last_err = e
             low_e = str(e).lower()
-            if any(t in low_e for t in ("401", "api key not valid", "api_key_invalid", "unauthorized", "more credits", "insufficient quota")):
+            if any(t in low_e for t in ("401", "api key not valid", "api_key_invalid", "unauthorized")):
                 bad_pids.add(pid)
+            elif "402" in low_e or "credits" in low_e or "can only afford" in low_e or "budget" in low_e:
+                budget_hits[pid] = budget_hits.get(pid, 0) + 1
             print(f"[leviathon:{layer_id}] attempt #{i + 1} ({entry.get('provider')}:{model}) failed ({e}), trying next", flush=True)
     raise RuntimeError(str(last_err or "All configured AI models failed for this task."))
 

@@ -801,7 +801,7 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
 
 
 def assemble_short(assets, voiceovers, words, out_path: Path, style="bounce", hook="", duration=None,
-                   aspect="9:16", captions=True) -> dict:
+                   aspect="9:16", captions=True, sfx_preset="cinematic_sfx") -> dict:
     """Assemble generated assets (video clips or images), voiceover MP3s and word-by-word
     captions into one finished MP4 (9:16 short, 16:9 long video, or 1:1 square).
 
@@ -813,11 +813,13 @@ def assemble_short(assets, voiceovers, words, out_path: Path, style="bounce", ho
     work = Path(tempfile.mkdtemp(prefix="pc-assemble"))
     try:
         segments = []
+        seg_durs = []
         total_dur = 0.0
         for i, asset in enumerate(assets):
             v = voiceovers[i] if i < len(voiceovers) else {"path": "", "duration": asset.get("duration", 5)}
             seg_dur = max(1.5, float(v.get("duration") or asset.get("duration") or 5))
             total_dur += seg_dur
+            seg_durs.append(seg_dur)
             seg = _assemble_scene(work, asset, seg_dur, i, fw, fh)
             segments.append(seg)
 
@@ -826,6 +828,15 @@ def assemble_short(assets, voiceovers, words, out_path: Path, style="bounce", ho
 
         audio_file = work / "voiceover.m4a"
         _assemble_join_audio([v.get("path", "") for v in voiceovers if v.get("path")], audio_file)
+        if sfx_preset and audio_file.is_file():
+            try:
+                from leviathon import sfx
+                mastered = work / "mastered.m4a"
+                sfx.render_sfx_and_master(audio_file, seg_durs, mastered, preset=sfx_preset)
+                if mastered.is_file() and mastered.stat().st_size > 1000:
+                    audio_file = mastered
+            except Exception as se:  # noqa: BLE001 - never fail render if optional SFX fails
+                print(f"[render] SFX mastering skipped ({se})", flush=True)
 
         total = max(total_dur, float(duration or 0))
         use_captions = bool(captions and (words or (hook and aspect != "16:9")))
@@ -841,13 +852,13 @@ def assemble_short(assets, voiceovers, words, out_path: Path, style="bounce", ho
             for f in config.FONTS_DIR.glob("*.ttf"):
                 shutil.copyfile(f, fdir / f.name)
             run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt",
-                 "-i", "voiceover.m4a", "-filter_complex", "[0:v]ass=captions.ass:fontsdir=f[v]",
+                 "-i", audio_file.name, "-filter_complex", "[0:v]ass=captions.ass:fontsdir=f[v]",
                  "-map", "[v]", "-map", "1:a:0", "-c:v", "libx264", "-crf", "21", "-preset", "veryfast",
                  "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
                  "-shortest", "raw.mp4"], cwd=work)
         else:
             run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt",
-                 "-i", "voiceover.m4a", "-map", "0:v:0", "-map", "1:a:0",
+                 "-i", audio_file.name, "-map", "0:v:0", "-map", "1:a:0",
                  "-c:v", "libx264", "-crf", "21", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                  "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-shortest", "raw.mp4"], cwd=work)
 
@@ -877,10 +888,17 @@ def _assemble_scene(work: Path, asset: dict, dur: float, idx: int, fw: int = 108
                "-t", f"{dur:.2f}", str(out)]
     elif src and Path(src).is_file():
         frames = max(30, int(dur * 30))
+        cam_mode = idx % 4
+        if cam_mode == 0:
+            zp = f"zoompan=z='min(zoom+0.0012,1.20)':d={frames}:s={fw}x{fh}:fps=30:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+        elif cam_mode == 1:
+            zp = f"zoompan=z='1.12':d={frames}:s={fw}x{fh}:fps=30:x='(iw-iw/zoom)*on/{frames}':y='ih/2-(ih/zoom/2)'"
+        elif cam_mode == 2:
+            zp = f"zoompan=z='1.12':d={frames}:s={fw}x{fh}:fps=30:x='(iw-iw/zoom)*(1-on/{frames})':y='ih/2-(ih/zoom/2)'"
+        else:
+            zp = f"zoompan=z='if(lte(on,1),1.20,max(1.0,zoom-0.0012))':d={frames}:s={fw}x{fh}:fps=30:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
         vf = (f"scale={fw}:{fh}:force_original_aspect_ratio=increase,crop={fw}:{fh},"
-              f"zoompan=z='min(zoom+0.0012,1.22)':d={frames}:s={fw}x{fh}:fps=30:"
-              f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)',"
-              f"format=yuv420p,trim=duration={dur:.2f},setpts=PTS-STARTPTS")
+              f"{zp},format=yuv420p,trim=duration={dur:.2f},setpts=PTS-STARTPTS")
         cmd = ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(src),
                "-vf", vf, "-c:v", "libx264", "-crf", "21", "-preset", "veryfast",
                "-t", f"{dur:.2f}", str(out)]

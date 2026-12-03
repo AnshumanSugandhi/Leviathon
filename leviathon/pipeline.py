@@ -31,27 +31,38 @@ def create_video_job(options: dict) -> dict:
     scenes = max(1, min(40, int(options.get("scenes") or studio_config.VIDEO_SCENE_MAX)))
     voiceover_on = bool(options.get("voiceover", True))
     lang = str(options.get("lang") or "en")
+    video_skill = str(options.get("video_skill") or "").strip()[:40]
+    from . import skills
+    sk = skills.get_skill(video_skill)
     voice_id = str(options.get("voice") or "").strip()[:120]
+    voice_style = str(options.get("voice_style") or (sk["voice_style"] if sk else "")).strip()[:40]
+    sfx_preset = str(options.get("sfx_preset") or (sk.get("sfx_preset") if sk else "cinematic_sfx")).strip()[:40]
     tts_provider = str(options.get("tts_provider") or "").strip()[:40]
-    visual_engine = str(options.get("visual_engine") or "auto").strip()[:40]
-    visual_style = str(options.get("visual_style") or "3d_animation").strip()[:40]
+    visual_engine = str(options.get("visual_engine") or (sk["visual_engine"] if sk else "auto")).strip()[:40]
+    visual_style = str(options.get("visual_style") or (sk["visual_style"] if sk else "3d_animation")).strip()[:40]
     chosen_hook = str(options.get("chosen_hook") or "").strip()[:160]
-    style = str(options.get("style") or "bounce")
+    notes = str(options.get("notes") or "").strip()[:300]
+    style = str(options.get("style") or (sk["caption_style"] if sk else "bounce"))
     captions = bool(options.get("captions", True))
     hook_text = str(options.get("hook_text") or "").strip()[:80]
+    custom_voice = str(options.get("custom_voice") or "").strip()[:260]
+    default_hb = sk["hook_banner"] if sk else (visual_style not in ("explainer_hud", "cartoon_2d", "anime", "comic_noir"))
+    hook_banner = bool(options.get("hook_banner", default_hb))
     thumb_text = str(options.get("thumbnail_text") or "").strip()[:60]
     thumb_overlay = bool(options.get("thumbnail_overlay", True))
+    ai_model = str(options.get("ai_model") or "").strip()[:160]
     post_accounts = [str(a) for a in (options.get("post_accounts") or []) if a][:20]
     post_now = bool(options.get("post_now", True))
     script = options.get("script")
 
     opts = {
         "topic": topic, "aspect": aspect, "duration": duration, "scenes": scenes,
-        "voiceover": voiceover_on, "lang": lang, "voice": voice_id, "tts_provider": tts_provider,
-        "visual_engine": visual_engine, "visual_style": visual_style, "chosen_hook": chosen_hook,
-        "style": style, "captions": captions, "hook_text": hook_text,
-        "thumbnail_text": thumb_text, "thumbnail_overlay": thumb_overlay,
+        "voiceover": voiceover_on, "lang": lang, "voice": voice_id, "voice_style": voice_style, "sfx_preset": sfx_preset, "tts_provider": tts_provider,
+        "visual_engine": visual_engine, "visual_style": visual_style, "video_skill": video_skill, "chosen_hook": chosen_hook, "notes": notes,
+        "style": style, "captions": captions, "hook_text": hook_text, "hook_banner": hook_banner,
+        "thumbnail_text": thumb_text, "thumbnail_overlay": thumb_overlay, "ai_model": ai_model,
         "post_accounts": post_accounts, "post_now": post_now,
+        "custom_voice": custom_voice,
     }
     if script:
         opts["script"] = script
@@ -112,6 +123,7 @@ def _finish_layers_4_and_5(job: dict, script: dict, script_scenes: list, voiceov
         durations=[v.get("duration", 5.0) for v in voiceovers],
         aspect=aspect,
         lang=lang,
+        model_override=str(o.get("ai_model") or "").strip(),
     )
     final_title = seo["title"] or script.get("title") or topic
     final_desc = seo["description"] or script.get("description") or ""
@@ -154,10 +166,12 @@ def run_video_job(job: dict):
     scenes_n = int(o.get("scenes") or 6)
     lang = str(o.get("lang") or "en")
     voice_id = str(o.get("voice") or "")
+    voice_style = str(o.get("voice_style") or "")
     tts_provider = str(o.get("tts_provider") or "")
     visual_engine = str(o.get("visual_engine") or "auto")
     visual_style = str(o.get("visual_style") or "3d_animation")
     chosen_hook = str(o.get("chosen_hook") or "")
+    ai_model = str(o.get("ai_model") or "").strip()
     use_vo = bool(o.get("voiceover", True))
     layers_meta = job.get("layers") or _init_layers()
 
@@ -179,6 +193,8 @@ def run_video_job(job: dict):
             script, model, tokens = story.generate_storyboard(
                 topic, dur, scenes_n, lang, aspect=aspect,
                 chosen_hook=chosen_hook, visual_style=visual_style,
+                model_override=ai_model, video_skill=str(o.get("video_skill") or ""),
+                notes=str(o.get("notes") or ""),
             )
             layers_meta["story"].update(status="done", model=model or "", provider=script.get("provider", ""))
         _set(ai={"model": model, "tokens": tokens, "note": ""}, script=script,
@@ -195,16 +211,18 @@ def run_video_job(job: dict):
             lang=lang,
             voice=voice_id,
             tts_provider=tts_provider,
+            voice_style=voice_style,
             enabled=use_vo,
+            custom_voice=str(o.get("custom_voice") or "").strip(),
             on_progress=lambda f: _set(stage="Layer 2 · Synthesizing Expressive Voiceover", progress=0.18 + 0.22 * f),
         )
         voiceovers = vo_res["voiceovers"]
         words = vo_res["words"]
         total_dur = vo_res["duration"]
         (d / "words.json").write_text(json.dumps(words), encoding="utf-8")
-        layers_meta["voice"].update(status="done", engine=vo_res["engine"], model=vo_res["model"])
+        layers_meta["voice"].update(status="done", engine=vo_res["engine"], model=vo_res["model"], voice_style=vo_res.get("voice_style", ""))
 
-        # ── Layer 3: 3D Animation / AI Visuals + Caption Assembly ──────────────
+        # ── Layer 3: 2D Skill Studio / AI Visuals + Caption Assembly ─────────────
         layers_meta["visuals"]["status"] = "running"
         _set(stage="Layer 3 · Generating Visuals & Animation", progress=0.42)
         vis_res = visuals.generate_assets(
@@ -213,6 +231,9 @@ def run_video_job(job: dict):
             aspect=aspect,
             engine=visual_engine,
             style_preset=visual_style,
+            voiceovers=voiceovers,
+            video_skill=str(o.get("video_skill") or ""),
+            story_seed=topic or (script.get("title") or "") or job["id"],
             on_progress=lambda f: _set(stage="Layer 3 · Generating Visuals & Animation", progress=0.42 + 0.34 * f),
         )
         assets = vis_res["assets"]
@@ -220,11 +241,12 @@ def run_video_job(job: dict):
 
         _set(stage="Layer 3 · Rendering Video & Captions", progress=0.78)
         out = d / "clips" / "final.mp4"
-        hook_txt = str(o.get("hook_text") or "").strip() or chosen_hook or (script.get("title") or topic)
+        hook_txt = (str(o.get("hook_text") or "").strip() or chosen_hook or (script.get("title") or topic)) if o.get("hook_banner", True) else ""
         visuals.render_video(
             assets, voiceovers, words, out,
             style=str(o.get("style", "bounce")),
             hook=hook_txt, duration=total_dur, aspect=aspect, captions=bool(o.get("captions", True)),
+            sfx_preset=str(o.get("sfx_preset") or "cinematic_sfx"),
         )
         layers_meta["visuals"]["status"] = "done"
 

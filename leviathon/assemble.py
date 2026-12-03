@@ -5,7 +5,7 @@ from studio import render
 
 
 def assemble(assets, voiceovers, words, out_path: Path, style="bounce",
-             hook="", duration=None, aspect="9:16", captions=True) -> dict:
+             hook="", duration=None, aspect="9:16", captions=True, sfx_preset="cinematic_sfx") -> dict:
     return render.assemble_short(
         assets,
         voiceovers,
@@ -16,4 +16,5 @@ def assemble(assets, voiceovers, words, out_path: Path, style="bounce",
         duration=duration,
         aspect=aspect,
         captions=captions,
+        sfx_preset=sfx_preset,
     )

@@ -635,8 +635,27 @@ def _instagram_save(token: str) -> dict:
 
 
 def instagram_add(token: str) -> dict:
-    """An account added with a token pasted from the Meta app dashboard (older way; Connect is the normal one)."""
-    return _instagram_save(token.strip())
+    """Connect an Instagram account directly via an Instagram Graph token or Facebook Graph user/page token."""
+    tok = token.strip()
+    try:
+        return _instagram_save(tok)
+    except Exception as ig_err:  # noqa: BLE001
+        fields = "id,instagram_business_account{id},connected_instagram_account{id}"
+        ids = []
+        try:
+            pages = httpx.get(f"{FB}/me/accounts", params={"fields": fields, "limit": 100, "access_token": tok}, timeout=20).json().get("data", []) or []
+            for p in pages:
+                for k in ("instagram_business_account", "connected_instagram_account"):
+                    if (p.get(k) or {}).get("id"):
+                        ids.append(str(p[k]["id"]))
+        except Exception:  # noqa: BLE001
+            pass
+        if not ids:
+            probe_ids, _ = _ig_probe(tok)
+            ids = [x for x in probe_ids if x != "ig"]
+        if ids:
+            return _instagram_save_fb(tok, ids[0], "")
+        raise ig_err
 
 
 def _ig_host(acc) -> str:

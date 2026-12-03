@@ -22,18 +22,19 @@ VIDEO_PROVIDERS = {
 }
 
 IMAGE_PROVIDERS = {
+    "skill_2d": ("2D Studio Skill Engine (PyCairo 30fps Lip-Sync)", "", False, "", "skill-2d-cairo"),
     "pollinations": ("Pollinations.ai (Free Flux, no key needed)", "https://gen.pollinations.ai", False, "https://enter.pollinations.ai", "flux"),
     "gemini_banana": ("Gemini Nano Banana 2.1 (uses Gemini key)", "https://generativelanguage.googleapis.com", False, "https://aistudio.google.com/apikey", "gemini-nano-banana-2.1"),
     "huggingface": ("Hugging Face FLUX (Free tier)", "https://router.huggingface.co/hf-inference/models", True, "https://huggingface.co/settings/tokens", "black-forest-labs/FLUX.1-schnell"),
     "comfyui": ("ComfyUI (Local Flux / SDXL)", "http://127.0.0.1:8188", False, "https://github.com/comfyanonymous/ComfyUI", "flux1-schnell"),
-    "motion": ("Motion Graphics Engine (24fps Animated MP4)", "", False, "", ""),
+    "hyperframes": ("HyperFrames HTML/GSAP Engine (24fps MP4)", "", False, "", "hyperframes-gsap"),
     "custom": ("Custom OpenAI-compatible (/images/generations)", "", False, "", "dall-e-3"),
 }
 
 TTS_PROVIDERS = {
     "edge": ("Edge TTS (Free, no key, word-synced)", "", False, "", "en-US-AndrewNeural"),
     "gemini_tts": ("Gemini 3.8 Flash TTS (uses Gemini key)", "https://generativelanguage.googleapis.com", False, "https://aistudio.google.com/apikey", "Kore"),
-    "voicestudio": ("VoiceStudio / Voicebox / Kokoro (Local)", "http://127.0.0.1:8880/v1", False, "https://github.com/LatentForge/VoiceStudio", "af_heart"),
+    "voicestudio": ("VoiceStudio / OmniVoice (Local :3900)", "http://127.0.0.1:3900/v1", False, "https://github.com/LatentForge/VoiceStudio", "demo0001"),
     "elevenlabs": ("ElevenLabs", "https://api.elevenlabs.io/v1", True, "https://elevenlabs.io", "21m00Tcm4TlvDQ83t6gA"),
     "openai": ("OpenAI TTS", "https://api.openai.com/v1", True, "https://platform.openai.com", "alloy"),
     "azure": ("Azure Speech", "https://api.azure.com", True, "https://azure.microsoft.com", "alloy"),
@@ -72,6 +73,8 @@ def current() -> dict:
     if vp not in VIDEO_PROVIDERS:
         vp = "none"
     ip = str(d.get("image_provider") or studio_config.VIDEO_IMAGE_PROVIDER or "pollinations").strip().lower()
+    if ip == "motion":
+        ip = "hyperframes"
     if ip not in IMAGE_PROVIDERS:
         ip = "pollinations"
     tp = str(d.get("tts_provider") or studio_config.TTS_PROVIDER or "edge").strip().lower()
@@ -107,6 +110,8 @@ def save(body: dict) -> dict:
     if vp not in VIDEO_PROVIDERS:
         raise ValueError("Choose a video generator from the list.")
     ip = str(body.get("image_provider", old["image_provider"])).strip().lower()
+    if ip == "motion":
+        ip = "hyperframes"
     if ip not in IMAGE_PROVIDERS:
         raise ValueError("Choose an image generator from the list.")
     tp = str(body.get("tts_provider", old["tts_provider"])).strip().lower()
@@ -144,6 +149,39 @@ def save(body: dict) -> dict:
         tmp.replace(f)
         _cache["at"] = None
     return public()
+
+
+_vs_cache = {"at": 0.0, "base": "", "voices": []}
+
+
+def voicestudio_voices(base_url: str = "") -> list[dict]:
+    """Query live VoiceStudio voices & cloned profiles if running locally (fast connect, 3s read, 30s cache)."""
+    import time
+    import httpx
+    base = (base_url or current().get("tts_base_url") or "http://127.0.0.1:3900/v1").rstrip("/")
+    root = base[:-3] if base.endswith("/v1") else base
+    now = time.time()
+    if _vs_cache["base"] == root and _vs_cache["voices"] and now - _vs_cache["at"] < 30:
+        return list(_vs_cache["voices"])
+    out: list[dict] = []
+    seen = set()
+    try:
+        r = httpx.get(f"{root}/v1/audio/voices", timeout=httpx.Timeout(3.0, connect=0.4))
+        if r.status_code == 200:
+            for v in (r.json().get("voices") or []):
+                vid = str(v.get("voice_id") or v.get("id") or "").strip()
+                if not vid or vid in seen:
+                    continue
+                seen.add(vid)
+                vtype = str(v.get("type") or "")
+                name = str(v.get("name") or vid).strip()
+                tag = "Cloned Profile" if vtype == "profile" else "Preset"
+                out.append({"id": vid, "label": f"{name} ({tag} · VoiceStudio)", "type": vtype or "preset"})
+    except Exception:  # noqa: BLE001
+        return []
+    out.sort(key=lambda x: (0 if x.get("type") == "profile" else 1, x["label"]))
+    _vs_cache.update(at=now, base=root, voices=list(out))
+    return out
 
 
 def gemini_key(explicit_key: str = "") -> str:

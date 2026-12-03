@@ -37,23 +37,36 @@ def generate_scene_asset(scene: dict, idx: int, out_dir: Path, aspect: str = "9:
     m = dict(providers.current())
 
     # Resolve optional per-job engine override without leaking another provider's saved model ID
+    if engine == "skill_2d":
+        from . import skill_director
+        return skill_director.render_skill_scene(
+            scene,
+            out_dir / f"{stem}.mp4",
+            skill_id=str(scene.get("style_preset") or "horror_cutout_studio"),
+            aspect=aspect,
+            dur=dur,
+            idx=idx,
+            topic=prompt or img_prompt,
+        )
+
     vp = "none" if prefer_image else m["video_provider"]
     ip = m["image_provider"]
     if engine and engine != "auto":
-        if prefer_image and engine in providers.IMAGE_PROVIDERS:
+        norm_eng = "hyperframes" if engine == "motion" else engine
+        if prefer_image and norm_eng in providers.IMAGE_PROVIDERS:
             vp = "none"
-            if ip != engine:
+            if ip != norm_eng:
                 m["image_model"] = ""
-            ip = engine
-        elif engine in providers.VIDEO_PROVIDERS:
-            if vp != engine:
+            ip = norm_eng
+        elif norm_eng in providers.VIDEO_PROVIDERS:
+            if vp != norm_eng:
                 m["video_model"] = ""
-            vp = engine
-        elif engine in providers.IMAGE_PROVIDERS:
+            vp = norm_eng
+        elif norm_eng in providers.IMAGE_PROVIDERS:
             vp = "none"
-            if ip != engine:
+            if ip != norm_eng:
                 m["image_model"] = ""
-            ip = engine
+            ip = norm_eng
 
     if model_override:
         m["video_model"] = model_override
@@ -65,7 +78,7 @@ def generate_scene_asset(scene: dict, idx: int, out_dir: Path, aspect: str = "9:
         except Exception as e:  # noqa: BLE001 - fall back to image so rendering never aborts
             print(f"[leviathon:videogen] scene {idx} video ({vp}) failed ({e}), trying image", flush=True)
 
-    if ip and ip != "motion":
+    if ip and ip not in ("hyperframes", "motion"):
         try:
             return _call_image_provider(m, ip, img_prompt, out_dir, stem, dur, aspect, w, h, idx)
         except Exception as e:  # noqa: BLE001
@@ -85,19 +98,34 @@ def generate_scene_asset(scene: dict, idx: int, out_dir: Path, aspect: str = "9:
 
     if not prefer_image:
         try:
-            from . import motionfx
-            return motionfx.render_motion_scene(
+            from . import hyperframes_engine
+            return hyperframes_engine.render_scene(
                 prompt or img_prompt,
                 out_dir / f"{stem}.mp4",
                 dur=dur,
                 aspect=aspect,
                 idx=idx,
                 chapter=str(scene.get("chapter") or ""),
+                style_preset=str(scene.get("style_preset") or ""),
             )
         except Exception as me:  # noqa: BLE001
-            print(f"[leviathon:videogen] scene {idx} motionfx failed ({me}), using cosmic backdrop", flush=True)
+            print(f"[leviathon:videogen] scene {idx} hyperframes failed ({me}), trying still snapshot", flush=True)
 
-    return _styled_card(out_dir, stem, dur, (w, h), idx)
+    try:
+        from . import hyperframes_engine
+        still = hyperframes_engine.render_still(
+            prompt or img_prompt,
+            out_dir / f"{stem}.png",
+            aspect=aspect,
+            idx=idx,
+            chapter=str(scene.get("chapter") or ""),
+            style_preset=str(scene.get("style_preset") or ""),
+        )
+        still["duration"] = dur
+        return still
+    except Exception as se:  # noqa: BLE001
+        print(f"[leviathon:videogen] scene {idx} hyperframes still failed ({se}), using flat fallback", flush=True)
+        return _styled_card(out_dir, stem, dur, (w, h), idx)
 
 
 def _gemini_omni_video(key: str, model: str, prompt: str, dur: float, out_dir: Path, stem: str, aspect: str) -> dict:
@@ -375,37 +403,21 @@ def _download(url: str, out_dir: Path, name: str, kind: str, dur: float) -> dict
 
 
 def _styled_card(out_dir: Path, stem: str, dur: float, size: tuple, idx: int = 0) -> dict:
-    """Guaranteed sleek cosmic horizon backdrop with perspective streaks (zero flat circles)."""
+    """Minimal FFmpeg color fallback only used if HyperFrames CLI is unavailable."""
     out_dir.mkdir(parents=True, exist_ok=True)
     w, h = size
-    palettes = [
-        ((8, 12, 28), (28, 42, 92), (255, 139, 51)),
-        ((14, 10, 26), (54, 24, 96), (56, 189, 248)),
-        ((12, 10, 18), (68, 28, 48), (251, 191, 36)),
-        ((8, 18, 26), (18, 66, 78), (167, 139, 250)),
-    ]
-    c1, c2, acc = palettes[idx % len(palettes)]
+    colors = ("#0A0E1C", "#161028", "#1A0D16", "#0D1A22")
+    c = colors[idx % len(colors)]
+    path = out_dir / f"{stem}.png"
     try:
-        from PIL import Image, ImageDraw
-        im = Image.new("RGB", (w, h), c1)
-        draw = ImageDraw.Draw(im, "RGBA")
-        for y in range(0, h, 4):
-            t = y / max(1, h - 1)
-            col = tuple(int(c1[i] * (1 - t) + c2[i] * t) for i in range(3))
-            draw.rectangle([(0, y), (w, min(h, y + 4))], fill=col)
-        hy = int(h * 0.70)
-        draw.line([(0, hy), (w, hy)], fill=(*acc, 130), width=3)
-        for g in range(-6, 7):
-            draw.line([(w // 2 + g * int(w * 0.05), hy), (w // 2 + g * int(w * 0.16), h)], fill=(*acc, 45), width=2)
-        for s in range(0, 18):
-            rx = int(((s * 97 + idx * 53) % 100) / 100.0 * w)
-            ry = int(((s * 71 + idx * 29) % 70) / 100.0 * h)
-            draw.line([(rx, ry), (rx, ry + 10)], fill=(255, 255, 255, 160), width=2)
-        path = out_dir / f"{stem}.png"
-        im.save(path)
-        return {"kind": "image", "path": str(path), "duration": dur}
+        from studio.media import run
+        run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c={c}:s={w}x{h}:d=1",
+             "-frames:v", "1", str(path)])
+        if path.is_file():
+            return {"kind": "image", "path": str(path), "duration": dur}
     except Exception:
-        return {"kind": "image", "path": "", "duration": dur}
+        pass
+    return {"kind": "image", "path": "", "duration": dur}
 
 
 def generate_all(scenes: list, job_dir: Path, on_progress=None, aspect: str = "9:16",
