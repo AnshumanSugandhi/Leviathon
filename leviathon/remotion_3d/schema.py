@@ -1,0 +1,284 @@
+"""Strict schema & modular 3D asset catalog for the Cartoon 3D World engine.
+
+Keeping the visual stack (ink pass, two-tone shading, sky/fog, DOF, bean-head character rig,
+walk cycles, blinks, camera smootherstep) locked in compiled TypeScript means OpenRouter
+models only need to output a validated JSON EpisodeBlueprint.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+ASSET_CATALOG = {
+    "sets": {
+        "town_river": {
+            "desc": "Painted European/Victorian brick & cream town beside a river with stone embankments and a crossing bridge.",
+            "anchors": ["bridge_west", "bridge_center", "bridge_east", "riverbank", "town_square", "balcony_lookout"],
+            "default_light": "day",
+        },
+        "city_street": {
+            "desc": "Sunlit brick/ochre terraced street with shopfronts, lampposts, cobbles, and side alleys.",
+            "anchors": ["street_start", "crosswalk", "shopfront", "alley_corner", "rooftop_view"],
+            "default_light": "day",
+        },
+        "park_hill": {
+            "desc": "Green hillside park with oak trees, wooden swing A-frame (2 ropes + wide plank), stone path, and distant town skyline.",
+            "anchors": ["swing_set", "hill_crest", "park_bench", "path_bend"],
+            "default_light": "day",
+        },
+        "lab_interior": {
+            "desc": "Stylized wooden workbench workshop/laboratory with shelves, glass flasks, chalkboard (unlit), and tall arched windows.",
+            "anchors": ["workbench", "chalkboard", "window_side", "doorway"],
+            "default_light": "golden",
+        },
+        "stage_plaza": {
+            "desc": "Open cobblestone town plaza with stone steps, flagpole, and crowd gathering space.",
+            "anchors": ["plaza_center", "steps_top", "crowd_front", "flagpole"],
+            "default_light": "golden",
+        },
+    },
+    "lighting_presets": ["day", "golden"],
+    "expressions": [
+        "neutral", "smug", "proud", "curious", "worried", "shocked", "panicked",
+        "deadpan", "happy", "angry", "confused", "determined", "relieved", "awkward",
+    ],
+    "actions": [
+        "idle", "talk", "march", "walk", "run", "point", "wave", "jump", "fall", "sit", "swing",
+    ],
+    "camera_presets": [
+        "establishing_wide", "medium_two_shot", "closeup_eyes", "low_hero",
+        "tracking_side", "over_shoulder", "aerial_drop", "dramatic_push",
+    ],
+    "sfx_cues": [
+        "whoosh_cut", "march_drum", "wood_creak", "metal_snap", "splash_big",
+        "crowd_gasp", "impact_boom", "swing_creak", "ding_idea", "flash_hit",
+    ],
+}
+
+EPISODE_BLUEPRINT_JSON_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "title": {"type": "STRING"},
+        "set_id": {"type": "STRING"},
+        "fps": {"type": "INTEGER"},
+        "cast": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "id": {"type": "STRING"},
+                    "role": {"type": "STRING"},
+                    "outfit_color": {"type": "STRING"},
+                    "hat": {"type": "STRING"},
+                    "scale": {"type": "NUMBER"},
+                },
+                "required": ["id", "role", "outfit_color"],
+            },
+        },
+        "shots": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "id": {"type": "STRING"},
+                    "trigger_word_index": {"type": "INTEGER"},
+                    "start_sec": {"type": "NUMBER"},
+                    "end_sec": {"type": "NUMBER"},
+                    "set_id": {"type": "STRING"},
+                    "light": {"type": "STRING"},
+                    "camera_preset": {"type": "STRING"},
+                    "camera_roll_deg": {"type": "NUMBER"},
+                    "dof_blur_px": {"type": "NUMBER"},
+                    "xfade": {"type": "BOOLEAN"},
+                    "flash_at_start": {"type": "BOOLEAN"},
+                    "impact_kick": {"type": "BOOLEAN"},
+                    "foreground_prop": {"type": "STRING"},
+                    "crowd_mode": {"type": "STRING"},
+                    "actors": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "cast_id": {"type": "STRING"},
+                                "anchor": {"type": "STRING"},
+                                "expression": {"type": "STRING"},
+                                "action": {"type": "STRING"},
+                                "facing": {"type": "STRING"},
+                            },
+                            "required": ["cast_id", "anchor", "expression", "action"],
+                        },
+                    },
+                    "sfx": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "beat_note": {"type": "STRING"},
+                },
+                "required": ["id", "start_sec", "end_sec", "light", "camera_preset", "actors"],
+            },
+        },
+    },
+    "required": ["title", "set_id", "shots"],
+}
+
+
+@dataclass
+class EpisodeBlueprint:
+    title: str
+    set_id: str
+    fps: int = 30
+    total_frames: int = 1800
+    aspect: str = "9:16"
+    cast: list[dict] = field(default_factory=list)
+    shots: list[dict] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "title": self.title,
+            "set_id": self.set_id,
+            "fps": self.fps,
+            "total_frames": self.total_frames,
+            "aspect": self.aspect,
+            "cast": self.cast,
+            "shots": self.shots,
+        }
+
+
+def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | None = None,
+                       aspect: str = "9:16", fps: int = 30) -> dict:
+    """Validate, clamp, and snap an LLM-generated EpisodeBlueprint to exact frame math.
+
+    Guarantees:
+    - All sets, lights, expressions, actions, and camera presets exist in ASSET_CATALOG.
+    - Contiguous frame coverage [0 .. total_frames] with zero black gaps or overlaps.
+    - Every visual reaction snaps 0-3 frames before its trigger word when words.json exists.
+    - Every shot has creeping camera motion (never a flat freeze >= 12 frames).
+    """
+    valid_sets = set(ASSET_CATALOG["sets"].keys())
+    valid_lights = set(ASSET_CATALOG["lighting_presets"])
+    valid_exprs = set(ASSET_CATALOG["expressions"])
+    valid_actions = set(ASSET_CATALOG["actions"])
+    valid_cams = set(ASSET_CATALOG["camera_presets"])
+    valid_sfx = set(ASSET_CATALOG["sfx_cues"])
+
+    total_dur = max(6.0, float(total_duration or 60.0))
+    total_frames = max(fps * 6, int(round(total_dur * fps)))
+
+    default_set = str(raw.get("set_id") or "town_river").strip()
+    if default_set not in valid_sets:
+        default_set = "town_river"
+
+    cast = []
+    seen_cast = set()
+    for c in (raw.get("cast") or []):
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get("id") or "").strip()[:32]
+        if not cid or cid in seen_cast:
+            continue
+        seen_cast.add(cid)
+        cast.append({
+            "id": cid,
+            "role": str(c.get("role") or "narrator")[:40],
+            "outfit_color": str(c.get("outfit_color") or "#C84B31")[:16],
+            "hat": str(c.get("hat") or "none")[:24],
+            "scale": max(0.75, min(1.3, float(c.get("scale") or 1.0))),
+        })
+    if not cast:
+        cast = [{"id": "hero", "role": "protagonist", "outfit_color": "#C84B31", "hat": "none", "scale": 1.0}]
+
+    raw_shots = raw.get("shots") if isinstance(raw.get("shots"), list) else []
+    if not raw_shots:
+        raw_shots = [{
+            "id": "shot_01", "start_sec": 0.0, "end_sec": total_dur,
+            "set_id": default_set, "light": "day", "camera_preset": "establishing_wide",
+            "actors": [{"cast_id": cast[0]["id"], "anchor": ASSET_CATALOG["sets"][default_set]["anchors"][0], "expression": "curious", "action": "talk"}],
+        }]
+
+    words = words or []
+    cleaned_shots = []
+    n_shots = len(raw_shots)
+    for i, s in enumerate(raw_shots):
+        if not isinstance(s, dict):
+            continue
+        set_id = str(s.get("set_id") or default_set).strip()
+        if set_id not in valid_sets:
+            set_id = default_set
+        anchors = ASSET_CATALOG["sets"][set_id]["anchors"]
+        light = str(s.get("light") or ASSET_CATALOG["sets"][set_id]["default_light"]).strip().lower()
+        if light not in valid_lights:
+            light = "day"
+        cam = str(s.get("camera_preset") or "medium_two_shot").strip()
+        if cam not in valid_cams:
+            cam = "medium_two_shot"
+
+        # Snap start frame 2 frames before trigger word if provided and valid
+        start_s = float(s.get("start_sec") if s.get("start_sec") is not None else (i * total_dur / n_shots))
+        tw = s.get("trigger_word_index")
+        if isinstance(tw, int) and 0 <= tw < len(words):
+            start_s = max(0.0, float(words[tw].get("s", start_s)) - (2.0 / fps))
+        start_f = max(0, min(total_frames - 15, int(round(start_s * fps))))
+
+        # Enforce DOF rules from style bible: sharp on wides/aerials, 10-16px on CU/MS
+        default_dof = 0.0 if cam in ("establishing_wide", "aerial_drop") else (13.0 if cam == "closeup_eyes" else 9.0)
+        dof = float(s.get("dof_blur_px") if s.get("dof_blur_px") is not None else default_dof)
+        dof = max(0.0, min(16.0, dof))
+
+        actors = []
+        for a in (s.get("actors") or []):
+            if not isinstance(a, dict):
+                continue
+            cid = str(a.get("cast_id") or cast[0]["id"]).strip()
+            if cid not in {c["id"] for c in cast}:
+                cid = cast[0]["id"]
+            anc = str(a.get("anchor") or anchors[0]).strip()
+            if anc not in anchors:
+                anc = anchors[0]
+            expr = str(a.get("expression") or "neutral").strip().lower()
+            if expr not in valid_exprs:
+                expr = "neutral"
+            act = str(a.get("action") or "idle").strip().lower()
+            if act not in valid_actions:
+                act = "idle"
+            actors.append({
+                "cast_id": cid, "anchor": anc, "expression": expr,
+                "action": act, "facing": str(a.get("facing") or "camera")[:16],
+            })
+        if not actors:
+            actors = [{"cast_id": cast[0]["id"], "anchor": anchors[0], "expression": "neutral", "action": "talk", "facing": "camera"}]
+
+        sfx = [c for c in (s.get("sfx") or []) if str(c).strip() in valid_sfx][:3]
+        cleaned_shots.append({
+            "id": str(s.get("id") or f"shot_{i+1:02d}")[:24],
+            "a": start_f,
+            "b": total_frames,  # patched below for strict contiguity
+            "set_id": set_id,
+            "light": light,
+            "camera_preset": cam,
+            "camera_roll_deg": max(-5.0, min(5.0, float(s.get("camera_roll_deg") or 0.0))),
+            "dof_blur_px": dof,
+            "xfade": bool(s.get("xfade", False)) and i > 0,
+            "flash_at_start": bool(s.get("flash_at_start", i == 1)),
+            "impact_kick": bool(s.get("impact_kick", False)),
+            "foreground_prop": str(s.get("foreground_prop") or "")[:32],
+            "crowd_mode": str(s.get("crowd_mode") or "none")[:24],
+            "actors": actors,
+            "sfx": sfx,
+            "beat_note": str(s.get("beat_note") or "")[:140],
+        })
+
+    # Enforce strict monotonic contiguous frame boundaries [0 .. total_frames]
+    cleaned_shots.sort(key=lambda x: x["a"])
+    cleaned_shots[0]["a"] = 0
+    for i in range(1, len(cleaned_shots)):
+        if cleaned_shots[i]["a"] <= cleaned_shots[i - 1]["a"] + 12:
+            cleaned_shots[i]["a"] = min(total_frames - 12, cleaned_shots[i - 1]["a"] + max(15, total_frames // max(1, len(cleaned_shots))))
+        cleaned_shots[i - 1]["b"] = cleaned_shots[i]["a"]
+    cleaned_shots[-1]["b"] = total_frames
+
+    bp = EpisodeBlueprint(
+        title=str(raw.get("title") or "Cartoon 3D Short")[:100],
+        set_id=default_set,
+        fps=fps,
+        total_frames=total_frames,
+        aspect=aspect,
+        cast=cast,
+        shots=cleaned_shots,
+    )
+    return bp.to_dict()

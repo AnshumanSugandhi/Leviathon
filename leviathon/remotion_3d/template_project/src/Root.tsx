@@ -1,0 +1,64 @@
+import React from "react";
+import { Composition } from "remotion";
+import { EpisodePlayer } from "./EpisodePlayer";
+import type { EpisodeProps } from "./types";
+
+const DEFAULT_PROPS: EpisodeProps = {
+  blueprint: {
+    title: "Cartoon 3D Preview",
+    set_id: "town_river",
+    fps: 30,
+    total_frames: 180,
+    aspect: "9:16",
+    cast: [{ id: "hero", role: "narrator", outfit_color: "#C84B31", hat: "none", scale: 1.0 }],
+    shots: [
+      {
+        id: "shot_01",
+        a: 0,
+        b: 180,
+        set_id: "town_river",
+        light: "day",
+        camera_preset: "establishing_wide",
+        camera_roll_deg: 0,
+        dof_blur_px: 0,
+        xfade: false,
+        flash_at_start: false,
+        impact_kick: false,
+        foreground_prop: "",
+        crowd_mode: "none",
+        actors: [{ cast_id: "hero", anchor: "bridge_center", expression: "curious", action: "talk", facing: "camera" }],
+        sfx: [],
+        beat_note: "Default preview shot",
+      },
+    ],
+  },
+  words: [],
+};
+
+export const RemotionRoot: React.FC = () => {
+  return (
+    <Composition
+      id="Cartoon3DShort"
+      component={EpisodePlayer}
+      durationInFrames={DEFAULT_PROPS.blueprint.total_frames}
+      fps={30}
+      width={1080}
+      height={1920}
+      defaultProps={DEFAULT_PROPS}
+      calculateMetadata={({ props }: { props: EpisodeProps }) => {
+        const bp = props.blueprint || DEFAULT_PROPS.blueprint;
+        const dims =
+          bp.aspect === "16:9"
+            ? { width: 1920, height: 1080 }
+            : bp.aspect === "1:1"
+              ? { width: 1080, height: 1080 }
+              : { width: 1080, height: 1920 };
+        return {
+          durationInFrames: Math.max(30, bp.total_frames || 180),
+          fps: bp.fps || 30,
+          ...dims,
+        };
+      }}
+    />
+  );
+};
