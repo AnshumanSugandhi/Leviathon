@@ -10,6 +10,7 @@ from studio import ai as studio_ai, config as studio_config
 # (label, default_base_url, needs_key, key_url, example_model)
 VIDEO_PROVIDERS = {
     "none": ("None (use image / motion visuals)", "", False, "", ""),
+    "remotion_3d": ("Cartoon 3D World Engine (Three.js + Remotion · 2K)", "", False, "", "remotion-3d"),
     "gemini_omni": ("Gemini Omni 1.2 Flash (Video + Audio, uses Gemini key)", "https://generativelanguage.googleapis.com", False, "https://aistudio.google.com/apikey", "gemini-omni-1.2-flash"),
     "openhiggsfield": ("OpenHiggsfield / Fal.ai (Local URL or id:secret key)", "http://127.0.0.1:8000", False, "https://www.openhiggsfield.ai/", "wan2.1"),
     "pollinations": ("Pollinations.ai (Video, key from enter.pollinations.ai)", "https://gen.pollinations.ai", True, "https://enter.pollinations.ai", "seedance"),
@@ -121,7 +122,8 @@ def save(body: dict) -> dict:
     def _key(field, cur, same):
         if field not in body or body[field] is None:
             return cur if same else ""
-        return str(body[field]).strip()[:400]
+        limit = 2000 if field == "tts_key" else 400
+        return str(body[field]).strip()[:limit]
 
     out = {
         "video_provider": vp,

@@ -34,3 +34,8 @@ leviathon/artifacts/
 references/*.mp4
 references/*.webm
 references/*.mkv
+
+# ---- build artifacts (don't commit)
+node_modules/
+out/
+*.zip

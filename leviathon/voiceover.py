@@ -1,6 +1,7 @@
 """Voiceover synthesis for Leviathon (Edge TTS free + word-synced, Gemini 3.8 TTS, VoiceStudio, ElevenLabs, OpenAI)."""
 import asyncio
 import base64
+import re
 import threading
 from pathlib import Path
 
@@ -269,14 +270,30 @@ def _elevenlabs(text: str, key: str, voice: str, model: str, path: Path) -> dict
         raise RuntimeError("ElevenLabs API key missing")
     vs = voice or "21m00Tcm4TlvDQ83t6gA"
     ms = model or "eleven_multilingual_v2"
-    r = httpx.post(f"https://api.elevenlabs.io/v1/text-to-speech/{vs}",
-                   headers={"xi-api-key": key, "Content-Type": "application/json"},
-                   json={"text": text, "model_id": ms, "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}},
-                   timeout=120)
-    if r.status_code != 200:
+    # Support comma- or newline-separated backup keys for quota/auth failover.
+    keys = [k.strip() for k in re.split(r"[,\n]+", str(key)) if k.strip()]
+    if not keys:
+        raise RuntimeError("ElevenLabs API key missing")
+    last_err = ""
+    for k in keys:
+        try:
+            r = httpx.post(f"https://api.elevenlabs.io/v1/text-to-speech/{vs}",
+                           headers={"xi-api-key": k, "Content-Type": "application/json"},
+                           json={"text": text, "model_id": ms, "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}},
+                           timeout=120)
+        except Exception as e:
+            last_err = str(e)
+            continue
+        if r.status_code == 200 and r.content:
+            path.write_bytes(r.content)
+            return {"path": str(path), "duration": _audio_duration(path), "words": []}
+        # Roll over to the next key only on exhausted credits / quota / auth failures.
+        body = (r.text or "").lower()
+        if r.status_code in (401, 402, 429) or any(w in body for w in ("quota", "credit", "insufficient")):
+            last_err = f"HTTP {r.status_code} {r.text[:120]}"
+            continue
         raise RuntimeError(f"HTTP {r.status_code} {r.text[:200]}")
-    path.write_bytes(r.content)
-    return {"path": str(path), "duration": _audio_duration(path), "words": []}
+    raise RuntimeError(f"All ElevenLabs keys failed ({last_err})")
 
 
 def _azure(text: str, key: str, voice: str, model: str, base: str, path: Path) -> dict:
@@ -312,7 +329,9 @@ def _audio_duration(path: Path) -> float:
 
 
 def generate_all(voice_lines: list, job_dir: Path, on_progress=None, lang: str = "en",
-                 voice: str = "", tts_provider: str = "", tts_model: str = "", voice_style: str = "") -> list:
+                 voice: str = "", tts_provider: str = "", tts_model: str = "", voice_style: str = "",
+                 per_scene_voices: list[str] | None = None,
+                 per_scene_providers: list[str] | None = None) -> list:
     from concurrent.futures import ThreadPoolExecutor, as_completed
     outs = [None] * len(voice_lines)
     done = [0]
@@ -320,7 +339,8 @@ def generate_all(voice_lines: list, job_dir: Path, on_progress=None, lang: str =
 
     def one(i, text):
         o = generate_voiceover(text, i, Path(job_dir) / "assets", lang=lang,
-                               voice_override=voice, tts_override=tts_provider,
+                               voice_override=(per_scene_voices[i] if per_scene_voices and i < len(per_scene_voices) else voice),
+                               tts_override=(per_scene_providers[i] if per_scene_providers and i < len(per_scene_providers) else tts_provider),
                                model_override=tts_model, voice_style=voice_style)
         with lock:
             done[0] += 1

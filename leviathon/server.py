@@ -244,7 +244,11 @@ def make_script(body: dict = Body(...)):
     if not topic:
         raise HTTPException(400, "Enter a topic or video idea first.")
     duration = int(body.get("duration") or config.DEFAULT_DURATION)
-    scenes = int(body["scenes"]) if body.get("scenes") else None
+    scenes_in = body.get("scenes")
+    if isinstance(scenes_in, list):
+        scenes = len(scenes_in)
+    else:
+        scenes = int(scenes_in) if scenes_in else None
     lang = str(body.get("lang") or "en")
     aspect = str(body.get("aspect") or "9:16").strip()
     chosen_hook = str(body.get("chosen_hook") or "").strip()[:160]
@@ -252,11 +256,13 @@ def make_script(body: dict = Body(...)):
     ai_model = str(body.get("ai_model") or "").strip()[:160]
     video_skill = str(body.get("video_skill") or "").strip()[:40]
     notes = str(body.get("notes") or "").strip()[:300]
+    cast = body.get("cast") or []
     try:
         script, model, tokens = scriptgen.generate_script(
             topic, duration, scenes, lang, aspect=aspect,
             chosen_hook=chosen_hook, visual_style=visual_style,
             model_override=ai_model, video_skill=video_skill, notes=notes,
+            cast=cast,
         )
     except Exception as e:  # noqa: BLE001
         raise HTTPException(409, str(e))
@@ -382,6 +388,46 @@ def voice_sample(voice_id: str, lang: str = "en", voice_style: str = "", tts_pro
     return FileResponse(p, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.get("/api/voices/elevenlabs")
+def voices_elevenlabs():
+    """List available ElevenLabs voices using the first configured TTS key (supports comma-separated backup keys)."""
+    import httpx
+    m = providers.current()
+    raw_key = str(m.get("tts_key") or "").strip()
+    keys = [k.strip() for k in re.split(r"[,\n]+", raw_key) if k.strip()]
+    if not keys:
+        return {"voices": [], "keys_configured": 0}
+    last_err = ""
+    for k in keys:
+        try:
+            r = httpx.get("https://api.elevenlabs.io/v1/voices",
+                          headers={"xi-api-key": k}, timeout=30)
+            if r.status_code == 200:
+                data = r.json() or {}
+                vs = data.get("voices") or []
+                out = []
+                for v in vs:
+                    vid = str(v.get("voice_id") or v.get("voice_id") or "").strip()
+                    if not vid:
+                        continue
+                    out.append({
+                        "voice_id": vid,
+                        "name": str(v.get("name") or vid),
+                        "category": str(v.get("category") or ""),
+                        "labels": v.get("labels") or {},
+                    })
+                return {"voices": out, "keys_configured": len(keys)}
+            body = (r.text or "").lower()
+            if r.status_code in (401, 402, 429) or any(w in body for w in ("quota", "credit", "insufficient")):
+                last_err = f"HTTP {r.status_code}"
+                continue
+            return {"voices": [], "keys_configured": len(keys), "error": f"HTTP {r.status_code} {r.text[:200]}"}
+        except Exception as e:  # noqa: BLE001
+            last_err = str(e)
+            continue
+    return {"voices": [], "keys_configured": len(keys), "error": last_err or "request failed"}
+
+
 @app.post("/api/voices/upload")
 def voice_upload(file: UploadFile = File(...)):
     """Upload a custom voice file (mp3/wav/m4a) to use as the script voiceover instead of TTS."""
@@ -401,27 +447,31 @@ def voice_upload(file: UploadFile = File(...)):
 
 @app.post("/api/skills/upload")
 def skill_upload(file: UploadFile = File(...)):
-    """Upload a .md skill definition file, register it in memory so it can be chosen in Layer 03."""
+    """Upload a .md skill definition file and persist it to DATA_DIR/leviathon_skills/."""
     if not file.filename or not file.filename.lower().endswith(".md"):
         raise HTTPException(400, "Please upload a .md skill file.")
     content = file.file.read().decode("utf-8", errors="ignore")
     file.file.close()
-    skill = _parse_skill_md(content, file.filename)
-    sid = skill["id"]
-    UPLOADED_SKILLS[sid] = skill
-    # Register so pipeline.skills.get_skill() can find it during video creation.
-    from . import skills as _skills
-    _skills._SKILL_MAP[sid] = skill
+    skill = skills.parse_and_save_skill_md(content, file.filename)
+    UPLOADED_SKILLS[skill["id"]] = skill
     ctx.bump()
     return {"ok": True, "skill": skill}
 
 
 @app.get("/api/skills")
 def skills_list():
-    """List built-in skills plus any uploaded custom skills."""
-    from . import skills as _skills
-    built_in = [_skills.get_skill(s["id"]) for s in _skills.VIDEO_SKILLS]
-    return {"built_in": built_in, "uploaded": list(UPLOADED_SKILLS.values())}
+    """List built-in skills plus all persisted custom skills."""
+    return skills.list_all_skills()
+
+
+@app.delete("/api/skills/{skill_id}")
+def skill_delete(skill_id: str):
+    """Delete a user-uploaded custom skill from disk."""
+    if not skills.delete_custom_skill(skill_id):
+        raise HTTPException(404, "Custom skill not found (built-in skills cannot be deleted).")
+    UPLOADED_SKILLS.pop(skill_id, None)
+    ctx.bump()
+    return {"ok": True}
 
 
 @app.get("/api/styles/sample/{style_id}")

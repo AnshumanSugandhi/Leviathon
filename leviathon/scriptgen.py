@@ -4,7 +4,8 @@ from .layers.story import STORYBOARD_SCHEMA as SCENE_SCHEMA, generate_hooks, gen
 
 def generate_script(topic: str, duration=None, scenes=None, lang: str = "en",
                     aspect: str = "9:16", chosen_hook: str = "", visual_style: str = "3d_animation",
-                    model_override: str = "", video_skill: str = "", notes: str = ""):
+                    model_override: str = "", video_skill: str = "", notes: str = "",
+                    cast: list = None):
     return generate_storyboard(
         topic,
         duration=duration,
@@ -16,6 +17,7 @@ def generate_script(topic: str, duration=None, scenes=None, lang: str = "en",
         model_override=model_override,
         video_skill=video_skill,
         notes=notes,
+        cast=cast,
     )
 
 

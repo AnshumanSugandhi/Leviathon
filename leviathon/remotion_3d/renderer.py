@@ -109,17 +109,22 @@ def render_episode(script: dict, words: list[dict], voiceovers: list[dict], job_
     # Step 4: Render video via Remotion (2K 1440x2560 via --scale 1.3333 by default for 9:16)
     raw_mp4 = job_dir / "remotion_raw.mp4"
     final_mp4 = clips_dir / "final.mp4"
-    scale_arg = "1.3333" if (scale_2k and aspect == "9:16") else "1.0"
+    scale_arg = "1"
     npx_bin = shutil.which("npx") or ("npx.cmd" if os.name == "nt" else "npx")
     cmd = [
         npx_bin, "remotion", "render", "src/index.ts", "Cartoon3DShort", str(raw_mp4),
         "--props", str(props_file),
         "--codec", "h264", "--crf", "16", "--scale", scale_arg,
+        "--concurrency", "1", "--gl", "angle",
     ]
     try:
         r = subprocess.run(cmd, cwd=str(proj_dir), env=env, capture_output=True, text=True, timeout=1800)
         if r.returncode != 0 or not raw_mp4.is_file():
-            raise RuntimeError(f"Remotion render failed: {(r.stderr or r.stdout)[-400:]}")
+            err_text = f"STDOUT:\n{r.stdout}\nSTDERR:\n{r.stderr}"
+            err_log = job_dir / "remotion_error.log"
+            err_log.write_text(err_text, encoding="utf-8")
+            short_err = (r.stderr or r.stdout)[:400]
+            raise RuntimeError(f"Remotion render failed: {short_err}\nFull output written to {err_log}")
         if on_progress:
             on_progress(0.85)
 

@@ -44,6 +44,10 @@ STORYBOARD_SCHEMA = {
                     "image_prompt": {"type": "STRING"},
                     "voiceover": {"type": "STRING"},
                     "duration": {"type": "NUMBER"},
+                    "speaker": {"type": "STRING"},
+                    "expr": {"type": "STRING"},
+                    "action": {"type": "STRING"},
+                    "light": {"type": "STRING"},
                 },
                 "required": ["prompt", "voiceover", "duration"],
             },
@@ -75,7 +79,7 @@ STYLE_GUIDES = {
 
 def generate_hooks(topic: str, aspect: str = "9:16", count: int = 10, lang: str = "en",
                    model_override: str = "", video_skill: str = "", visual_style: str = "3d_animation",
-                   notes: str = "") -> dict:
+                   notes: str = ""):
     """Layer 1A: Brainstorm 10 scroll-stopping, cliché-free viral opening hooks scored 1-100."""
     topic = str(topic or "").strip()[:500]
     if not topic:
@@ -85,10 +89,10 @@ def generate_hooks(topic: str, aspect: str = "9:16", count: int = 10, lang: str 
     from .. import skills
     sk = skills.get_skill(video_skill)
     style_desc = STYLE_GUIDES.get(visual_style or "3d_animation", STYLE_GUIDES["3d_animation"])
-    skill_line = f'Production Blueprint: {sk["name"]} — {sk["desc"]}\n' if sk else ""
+    skill_line = f"\n{sk['story_prompt']}\n" if sk and sk.get("story_prompt") else ""
     notes_line = f'Creator Direction / Tone / Audience: {brain._safe(notes, 300)}\n' if str(notes or "").strip() else ""
     prompt = f"""You are a top-1% viral YouTube & Shorts retention scriptwriter.
-Brainstorm {n} distinct, scroll-stopping opening hooks for a {fmt} in language "{brain._safe(lang, 20)}" about:
+Brainstorm {n} distinct, scroll-stopping opening hooks for a {fmt} in language "{_lang_label(lang)}" about:
 Topic: {brain._safe(topic, 480)}
 Visual Aesthetic: {style_desc}
 {skill_line}{notes_line}
@@ -119,7 +123,7 @@ Return ONE JSON object with `hooks` (array of {n} items, sorted best-first):
             continue
         hooks.append({
             "hook": ht,
-            "angle": brain._text(h.get("angle") or "Viral Hook", 40),
+            "angle": brain._text(h.get("angle"), 40),
             "visual_hook": brain._text(h.get("visual_hook"), 140),
             "score": max(50, min(99, int(h.get("score") or 85))),
             "why_it_works": brain._text(h.get("why_it_works"), 200),
@@ -140,9 +144,41 @@ def _has_valid_scenes(out: dict) -> bool:
     )
 
 
+def _strip_slop(text: str) -> str:
+    """Strip em/en dashes, curly quotes, and AI clichés from text."""
+    if not text:
+        return text
+    d = text
+    d = d.replace("\u2014", ", ").replace("\u2013", ", ")  # em dash, en dash
+    d = d.replace("\u201c", "\"").replace("\u201d", "\"").replace("\u2018", "'").replace("\u2019", "'")  # curly quotes
+    cliches = [
+        "game changer", "revolutionize", "unlock the power", "secret to",
+        "never before", "mind-blowing", "delve", "robust", "testament to",
+        "in today's fast-paced world", "stop scrolling", "let's dive in",
+        "in today's video",
+    ]
+    for c in cliches:
+        d = re.sub(r"\b" + re.escape(c) + r"\b", "", d, flags=re.IGNORECASE)
+    d = re.sub(r"\s+", " ", d).strip()
+    return d
+
+
+def _lang_label(lang: str) -> str:
+    """Map language code to human-readable language label for prompt context."""
+    l = (lang or "").strip().lower()
+    if l in ("hi-en", "hinglish", "hinglish-english", "english-hindi"):
+        return "Hinglish (natural spoken Hindi written in Roman/Latin script, e.g. 'Bunty ne boss ki galti sudhaar di' — DO NOT write pure English)"
+    if l == "hi":
+        return "Hindi (Devanagari)"
+    if l == "en":
+        return "English"
+    return lang  # fallback: return raw code
+
+
 def generate_storyboard(topic: str, duration=None, scenes=None, lang: str = "en",
                         aspect: str = "9:16", chosen_hook: str = "", visual_style: str = "3d_animation",
-                        model_override: str = "", video_skill: str = "", notes: str = ""):
+                        model_override: str = "", video_skill: str = "", notes: str = "",
+                        cast: list = None):
     """Layer 1B: Build complete high-retention title, chapters, concrete scene prompts, spoken narration, and High-CTR thumbnail brief."""
     aspect = aspect if aspect in ("9:16", "16:9", "1:1") else "9:16"
     dur = max(10, min(1800, int(duration or config.DEFAULT_DURATION)))
@@ -161,31 +197,53 @@ def generate_storyboard(topic: str, duration=None, scenes=None, lang: str = "en"
     skill_block = f"\n{sk['story_prompt']}\n" if sk and sk.get("story_prompt") else ""
     notes_line = f'Creator Direction / Tone / Audience: {brain._safe(notes, 300)}\n' if str(notes or "").strip() else ""
     hook_line = f'Required Opening Hook (deliver verbatim or seamlessly as the very first line of scene 1 voiceover): "{brain._safe(chosen_hook, 160)}"\n' if chosen_hook else ""
+
+    # Build cast specification for multi-character consistency
+    cast_lines = ""
+    cast_ids = []
+    if cast:
+        cast_ids = [c.get("id", f"char_{i}") for i, c in enumerate(cast) if c.get("id")]
+        cast_lines = "\nCAST ROSTER:\n"
+        for c in cast:
+            cast_lines += f"- {c.get('id', 'unknown')}: {c.get('name', c.get('id', 'character'))} (voice: {c.get('voice', 'default')}, color: {c.get('color', '#3b5b9a')}, hat: {c.get('hat', 'none')})\n"
+        cast_lines += f"\nCast order cycle: {', '.join(cast_ids)}\n"
+        cast_lines += "Assign scenes to cast members in round-robin order following the cast ID order above. Each scene must have a 'speaker' field matching one of the cast IDs.\n"
+        cast_lines += "Alternate speakers across the provided cast (e.g., Narrator -> Bunty -> Boss -> Narrator).\n"
+        cast_lines += "Each scene must also specify: expr (neutral, proud, shocked, angry, deadpan, worried, smug) and action (talk, march, point, fall, idle).\n"
+        cast_lines += "Vary sentence lengths sharply: mix 3-5 word punch lines with 10-12 word lines for high burstiness.\n"
+        cast_lines += "NEVER use em dashes (—), en dashes (–), or AI clichés.\n"
+    else:
+        cast_lines = "Write scenes with a single narrator voice.\n"
+
     prompt = f"""You write high-retention {format_label} scripts ({aspect}), targeting ~{dur} seconds across {n} scenes.
 Visual Aesthetic: {style_desc}
-{style_note}
-{skill_block}{notes_line}{hook_line}Language for `title`, `description`, `hashtags`, `thumbnail_text`, and spoken `voiceover`: {brain._safe(lang, 20)}.
+{style_note}{cast_lines}{skill_block}{notes_line}{hook_line}Language for `title`, `description`, `hashtags`, `thumbnail_text`, and spoken `voiceover`: {_lang_label(lang)}.
 Write `prompt`, `image_prompt`, `thumbnail_prompt`, and `chapter` in crisp English so visual engines render accurately and concisely.
 Topic: {brain._safe(topic, 480)}
 
 RETENTION & CRAFT RULES (MANDATORY):
-- Spoken Voiceover Only: Write natural human speech with contractions, varied sentence lengths (6-14 words), and vivid active verbs. NEVER write essay transitions ("Furthermore", "Moreover", "In conclusion", "Let's dive in").
+- Spoken Voiceover Only: Write natural human speech with contractions, varied sentence lengths (3-5 word punch lines mixed with 10-12 word lines for high burstiness), and vivid active verbs. NEVER write essay transitions ("Furthermore", "Moreover", "In conclusion", "Let's dive in").
+- NEVER use em dashes (—), en dashes (–), or AI clichés like "game changer", "revolutionize", "unlock the power", "secret to", "never before", "mind-blowing", "delve", "robust", "testament to", "in today's fast-paced world", "stop scrolling", "let's dive in", "in today's video".
 - Retention Chain: Every scene except the last must resolve a micro-curiosity AND open the next question so viewers stay hooked through the cut. Final scene delivers an unforgettable payoff or callback to scene 1.
-- Pacing: Keep each scene's `voiceover` tightly sized to ~{words_per_scene} words (~2.3 words/sec) so narration breathes cleanly without rushing.
-- Power-Word Chapters: Each scene `chapter` must be 2-3 punchy UPPERCASE English words where the LAST word carries the emphasis (e.g. "THE HIDDEN FLAW", "ZERO LATENCY", "PLOT TWIST").
+- Pacing: Keep each scene's `voiceover` tightly sized (under 90 characters / 14 words per scene). NEVER write 2 giant scenes; write 5 to 7 short punchy scenes.
+- Power-Word Chapters: Each scene `chapter` must be 2-3 UPPERCASE words ending on the power word (e.g. "THE HIDDEN FLAW", "ZERO LATENCY", "PLOT TWIST").
 - Concrete Visuals: `prompt` and `image_prompt` must be concise (15-28 English words) describing specific subjects, camera framing (wide shot, close-up, overhead, dark UI card), lighting, and motion matching the Visual Aesthetic—no embedded text inside `image_prompt`.
 
 Return ONE JSON object containing ALL keys below, including a non-empty `scenes` array of {n} items:
-- title: high-CTR clickable YouTube title in {brain._safe(lang, 20)} (max 70 characters, curiosity-driven, truthful).
-- description: 2 natural SEO sentences in {brain._safe(lang, 20)} summarizing the payoff for viewers.
+- title: high-CTR clickable YouTube title in {_lang_label(lang)} (max 70 characters, curiosity-driven, truthful).
+- description: 2 natural SEO sentences in {_lang_label(lang)} summarizing the payoff for viewers.
 - hashtags: 6 relevant tags without the # sign.
 - thumbnail_prompt: concise 15-25 word English High-CTR thumbnail scene description (strong focal subject, dramatic rim lighting/reaction, zero embedded words/text).
-- thumbnail_text: ultra-punchy 2-4 word headline in {brain._safe(lang, 20)} for the thumbnail.
+- thumbnail_text: ultra-punchy 2-4 word headline in {_lang_label(lang)} for the thumbnail.
 - scenes: REQUIRED array of exactly {n} scene objects. Each scene:
   - chapter: 2-3 UPPERCASE words ending on the power word.
   - prompt: concise 15-28 word English visual/motion generation prompt matching the Visual Aesthetic.
   - image_prompt: concise 15-25 word English still-frame key-art prompt (zero embedded text).
-  - voiceover: exact spoken narration in {brain._safe(lang, 20)} (~{words_per_scene} words).
+  - voiceover: exact spoken narration in {_lang_label(lang)} (~{words_per_scene} words).
+  - speaker: cast member ID from the cast roster (required when cast is provided).
+  - expr: emotion expression (neutral, proud, shocked, angry, deadpan, worried, smug).
+  - action: physical action (talk, march, point, fall, idle).
+  - light: lighting preset (day, golden).
   - duration: seconds for this scene (3-15s for Shorts scenes, or up to 45s for long segments). Total ~{dur}s.
 """
     sb_tokens = min(6500, max(2000, 700 + n * 240))
@@ -220,15 +278,43 @@ def tidy_script(out: dict, target_duration=None) -> dict:
     for s in scenes:
         if not isinstance(s, dict):
             continue
-        tidy.append({
+        dialogue = _strip_slop(s.get("voiceover", ""))
+        stage = _strip_slop(s.get("stage", s.get("prompt", "")))
+        scene = {
             "chapter": brain._text(s.get("chapter"), 60),
             "prompt": brain._text(s.get("prompt"), 500),
             "image_prompt": brain._text(s.get("image_prompt"), 500),
-            "voiceover": brain._text(s.get("voiceover"), 600),
+            "voiceover": dialogue,
+            "speaker": brain._text(s.get("speaker", ""), 60),
+            "expr": brain._text(s.get("expr", "neutral"), 30),
+            "action": brain._text(s.get("action", "talk"), 30),
+            "light": brain._text(s.get("light", "day"), 20),
             "duration": max(2.0, min(60.0, float(s.get("duration") or 5))),
-        })
+        }
+        tidy.append(scene)
+
+    # Auto-split scenes whose voiceover is >110 chars into multiple scenes
+    final = []
+    for s in tidy:
+        vo = s.get("voiceover", "")
+        dur = float(s.get("duration", 5))
+        if len(vo) > 110 and any(ch in vo for ch in ".!?"):
+            # Split at sentence boundary
+            parts = re.split(r"(?<=[.!?])\s+", vo)
+            if len(parts) > 1:
+                mid = len(parts) // 2
+                v1 = " ".join(parts[:mid]).strip()
+                v2 = " ".join(parts[mid:]).strip()
+                d1 = max(2.0, round(dur * len(v1) / len(vo), 1))
+                d2 = max(2.0, round(dur * len(v2) / len(vo), 1))
+                final.append({**s, "voiceover": v1, "stage": s.get("prompt", ""), "duration": d1})
+                final.append({**s, "voiceover": v2, "stage": s.get("prompt", ""), "duration": d2})
+                continue
+        final.append(s)
+    tidy = final
+
     if not tidy:
-        tidy = [{"chapter": "", "prompt": "", "image_prompt": "", "voiceover": "", "duration": float(target)}]
+        tidy = [{"chapter": "", "prompt": "", "image_prompt": "", "voiceover": "", "speaker": "", "expr": "neutral", "action": "talk", "light": "day", "duration": float(target)}]
     total = sum(s["duration"] for s in tidy)
     if total:
         for s in tidy:
@@ -239,7 +325,7 @@ def tidy_script(out: dict, target_duration=None) -> dict:
         t_txt = " ".join(title.split()[:4]).upper()
     return {
         "title": title,
-        "description": brain._text(out.get("description", ""), 600),
+        "description": _strip_slop(brain._text(out.get("description", ""), 600)),
         "hashtags": [re.sub(r"^#+", "", brain._text(h, 30)) for h in (out.get("hashtags") or []) if h][:10],
         "thumbnail_prompt": brain._text(out.get("thumbnail_prompt") or tidy[0].get("image_prompt") or tidy[0].get("prompt") or title, 400),
         "thumbnail_text": t_txt,

@@ -206,7 +206,7 @@ const fmt = s => { s = Math.max(0, Math.round(Number(s) || 0)); const m = Math.f
 const when = t => t ? new Date(t * 1000).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "–";
 const fmtK = n => { n = Number(n) || 0; return n >= 1000000 ? (n/1000000).toFixed(1) + "M" : n >= 1000 ? (n/1000).toFixed(1) + "k" : String(Math.round(n)); };
 
-const VALID_VIEWS = new Set(["studio", "layer-1", "layer-2", "layer-3", "layer-4", "layer-5", "videos", "watermark", "schedule", "usage", "providers"]);
+const VALID_VIEWS = new Set(["studio", "layer-1", "layer-1-v2", "layer-2", "layer-2-v2", "layer-3", "layer-4", "layer-5", "videos", "watermark", "schedule", "usage", "providers"]);
 const ROUTE_ALIAS = {story: "layer-1", voice: "layer-2", visuals: "layer-3", thumbnail: "layer-4", seo: "layer-5", publish: "layer-5"};
 
 function resolveRoute(pathname) {
@@ -242,7 +242,15 @@ const S = {
   usageDetail: null,
   draft: {topic: "", aspect: "9:16", duration: 60, scenes: "", visual_engine: "auto", visual_style: "horror_cutout_studio", video_skill: "horror_cutout_studio", ai_model: "", custom_voice: "", chosen_hook: "", notes: "", voiceover: true, voice: "", voice_style: "storyteller", sfx_preset: "cinematic_sfx", style: "bounce", captions: true, hook_banner: false, thumbnail_overlay: true, lang: "en", post_accounts: []},
   l1: {hooks: [], model: "", chosen_hook: "", script: null, savedId: "", savedAt: 0, _hydrated: false, busy: false, status: ""},
+  l1v2: {platform: "yt", lang: "en", set_id: "town_river", duration: 60, skills: ["ig-reel","youtube-shorts","storytelling","cartoon-3d","ig-human"], hooks: [], selectedHook: "", cast: [{id:"narrator",name:"Narrator",voice:"en-US-AndrewNeural",color:"#3b5b9a",hat:"none"},{id:"hero",name:"Lead Character",voice:"en-GB-RyanNeural",color:"#357650",hat:"cap"}], scenes: [], busy: false, _hydrated: false},
   l2: {text: "Wait until you see what happens in the next 10 seconds.", tts_provider: "", voice: "", voice_style: "storyteller", sfx_preset: "cinematic_sfx", lang: "en", autoPlaySample: true, preview: null, selectedJobId: "", busy: false},
+  l2v2: {mode: "final", voices: {}, scenes: [], busy: false, syncedVoices: [], keysConfigured: 0,
+    presets: [
+      {name: "Narrator", voice_id: "evQzTzga6HvqLviqWOo6"},
+      {name: "Bunty", voice_id: "ibbx9zDYGvLgtYzRbqqG"},
+      {name: "Character 2", voice_id: "FmBhnvP58BK0vz65OOj7"},
+      {name: "Female Character", voice_id: "m8xuPUrPnV7Qel198nAA"},
+    ]},
   l3: {preview: null, selectedJobId: "", scenes: [], busy: false, uploadedSkills: []},
   l4: {mode: "job", selectedJobId: "", _loadedJobId: "", topic: "", prompt: "Dramatic 3D glowing cube opening in dark space studio", headline: "NO WAY OUT", aspect: "16:9", engine: "auto", overlay_text: true, accent_color: "amber", text_pos: "bottom", font_scale: "large", previewUrl: "", lastModel: "", busy: false},
   l5: {selectedJobId: "", when: "now", schedDate: "", schedTime: "18:00", privacy: "public", busy: false, uploading: false, upTopic: "", upLang: "en", wmOn: false, wmPreset: "genie_br", wmMethod: "smart"},
@@ -304,6 +312,24 @@ function applyState(d, resetDrafts = false) {
       if (src.script && typeof src.script === "object") S.l1.script = src.script;
       if (src.saved_id) S.l1.savedId = src.saved_id;
       if (src.updated_at) S.l1.savedAt = Number(src.updated_at) || 0;
+    }
+  }
+  if (!S.l1v2._hydrated) {
+    S.l1v2._hydrated = true;
+    let l1v2src = d.l1v2_draft ? d.l1v2_draft : null;
+    if (!l1v2src) {
+      try { const raw = localStorage.getItem("lev_l1v2_draft"); if (raw) l1v2src = JSON.parse(raw); } catch {}
+    }
+    if (l1v2src && typeof l1v2src === "object") {
+      if (l1v2src.platform) S.l1v2.platform = l1v2src.platform;
+      if (l1v2src.lang) S.l1v2.lang = l1v2src.lang;
+      if (l1v2src.set_id) S.l1v2.set_id = l1v2src.set_id;
+      if (l1v2src.duration) S.l1v2.duration = Number(l1v2src.duration) || 60;
+      if (Array.isArray(l1v2src.skills)) S.l1v2.skills = l1v2src.skills;
+      if (Array.isArray(l1v2src.hooks)) S.l1v2.hooks = l1v2src.hooks;
+      if (l1v2src.selectedHook !== undefined) S.l1v2.selectedHook = l1v2src.selectedHook || "";
+      if (Array.isArray(l1v2src.cast)) S.l1v2.cast = l1v2src.cast;
+      if (Array.isArray(l1v2src.scenes)) S.l1v2.scenes = l1v2src.scenes;
     }
   }
   const firstDone = doneJobs()[0]?.id || "";
@@ -396,7 +422,9 @@ function renderNav() {
   ];
   const layerNav = [
     ["layer-1", "Story & Hooks", "01", S.l1.script ? "1" : ""],
+    ["layer-1-v2", "Layer 01 v2.0", "1.2", "NEW"],
     ["layer-2", "Voiceover", "02", ""],
+    ["layer-2-v2", "Layer 02 v2.0", "2.2", "NEW"],
     ["layer-3", "3D & Visuals", "03", ""],
     ["layer-4", "Thumbnail Studio", "04", ""],
     ["layer-5", "YT Upload & SEO", "05", ""],
@@ -424,7 +452,9 @@ function renderNav() {
   const titles = {
     studio: ["Studio Overview", "Run all 5 layers at once or jump into any dedicated layer workspace"],
     "layer-1": ["Layer 01 · Story Idea & 10 Viral Hooks", "Generate 10 ranked viral hooks and build an editable scene-by-scene storyboard"],
+    "layer-1-v2": ["Layer 01 v2.0 · Story, Cast & Skill Engine", "26-formula Hook Lab, Multi-Character Cast Roster, Beat Pacing & 5-Check Humanizer Gate"],
     "layer-2": ["Layer 02 · Expressive Voiceover Studio", "Audition neural & AI voices with exact word timing or upgrade an existing video's voice"],
+    "layer-2-v2": ["Layer 02 v2.0 · Multi-Character Voice Cast", "ElevenLabs backup-key failover, cast-to-voice mapper, Free Draft Mode, per-scene voice table"],
     "layer-3": ["Layer 03 · 2D Skill Studio (Create in One Go)", "Pick a studio video skill to turn your Layer 01 script & Layer 02 voice into a finished video"],
     "layer-4": ["Layer 04 · High-CTR Thumbnail Studio", "Design clickable thumbnails with custom headline placement, colors, and AI key art"],
     "layer-5": ["Layer 05 · YT & Social Upload + SEO", "Optimize titles, 00:00 chapters & tags, then publish directly or schedule"],
@@ -446,7 +476,9 @@ function render() {
   const page = $("#page");
   if (S.view === "studio") page.innerHTML = viewStudio();
   else if (S.view === "layer-1") page.innerHTML = viewLayer1();
+  else if (S.view === "layer-1-v2") page.innerHTML = viewLayer1V2();
   else if (S.view === "layer-2") page.innerHTML = viewLayer2();
+  else if (S.view === "layer-2-v2") page.innerHTML = viewLayer2V2();
   else if (S.view === "layer-3") page.innerHTML = viewLayer3();
   else if (S.view === "layer-4") page.innerHTML = viewLayer4();
   else if (S.view === "layer-5") page.innerHTML = viewLayer5();
@@ -718,6 +750,151 @@ function viewLayer1() {
   `;
 }
 
+// ========================================================================= Layer 01 v2.0: Story, Cast & Skill Engine
+const SETS = ["town_river","city_street","park_hill","lab_interior","stage_plaza","indian_bazaar"];
+const LANG_OPTS = [["en","English"],["hi-en","Hinglish"],["hi","Hindi"]];
+const PRESETS = {
+  "3D History (EN)": {topic:"The fall of the Berlin Wall, told through a forgotten lamplighter who watched it all", lang:"en", set_id:"city_street", duration:60,
+    cast:[{id:"narrator",name:"Elias the Lamplighter",voice:"en-US-AndrewNeural",color:"#3b5b9a",hat:"cap"},{id:"hero",name:"Young Berliner",voice:"en-GB-RyanNeural",color:"#357650",hat:"none"}],
+    hooks:["On November 9, 1989, one man with a ladder changed history — and no one knew his name.","A forgotten lamplighter saw the Wall fall before the cameras did.","He lit the same streetlamp for 28 years, then watched the world tear down his border."],
+    scenes:[{beat:"HOOK",speaker:"narrator",expression:"solemn",action:"stands on cobblestone street at dusk, lamp in hand",day_golden:false,dialogue:"November 9th, 1989. The city holds its breath.",stage:"Lamplighter stands center bridge; DOF lens blur on distant Wall",words:13,sec:3},{beat:"BEAT",speaker:"hero",expression:"curious",action:"runs toward the Wall, backpack slung",day_golden:true,dialogue:"They said it would never come down.",stage:"Hero glides toward camera; golden-hour rim light",words:8,sec:3}]},
+  "Vyapar Ki Kahani (Hinglish)": {topic:"A small-town chai seller who outlasted a mall, one cup at a time", lang:"hi-en", set_id:"indian_bazaar", duration:70,
+    cast:[{id:"narrator",name:"Chaiwala Uncle",voice:"hi-IN-MadhurNeural",color:"#b45309",hat:"none"},{id:"hero",name:"College Student",voice:"en-GB-RyanNeural",color:"#357650",hat:"cap"}],
+    hooks:["Mall aaya, sab kuch le gaya — lekin chai wala uncle ne haar nahi maani.","Ek chai ki dukaan, ek mall, aur desi jugaad ki jeet.","Chai, chalte log, aur ek kahani jo mall nahi bech sakta."],
+    scenes:[{beat:"HOOK",speaker:"narrator",expression:"warm",action:"stirs a clay kulhad beside a steel shuttered mall",day_golden:true,dialogue:"Mall aaya. Sab kuch le gaya. Lekin chai wala uncle ne haar nahi maani.",stage:"Chaiwala Uncle frames center, bazaar crowd bokeh behind",words:15,sec:4},{beat:"BEAT",speaker:"hero",expression:"surprised",action:"sips chai, checks phone",day_golden:false,dialogue:"Uncle, kaise chala rahe ho?",stage:"Student close-up; steam curls into lens",words:6,sec:2}]}
+};
+
+function viewLayer1V2() {
+  const s = S.l1v2;
+  // Auto-sync from Layer 01 script if Layer 01 v2 scenes are empty
+  if ((!s.scenes || s.scenes.length === 0) && S.l1.script?.scenes?.length) {
+    s.scenes = S.l1.script.scenes.map(sc => ({
+      beat: sc.beat || sc.chapter || "BEAT",
+      speaker: sc.speaker || (S.l1v2.cast?.[0]?.id || "narrator"),
+      expr: sc.expr || "neutral",
+      action: sc.action || "talk",
+      light: sc.light || "day",
+      dialogue: sc.dialogue || sc.voiceover || "",
+      stage: sc.stage || sc.visual || sc.prompt || "",
+      duration: sc.duration || 6,
+      words: sc.words || 0,
+      sec: sc.sec || 0,
+    }));
+    persistL1v2Draft(true);
+  }
+  const modSummary = `Hook Lab: ${s.hooks.length} · Cast: ${s.cast.length} · Scenes: ${s.scenes.length}`;
+  return `
+    ${layerBanner("story", "Layer 01 v2.0", "Story, Cast & Skill Engine", "26-formula Hook Lab, Multi-Character Cast Roster, Beat Pacing & 5-Check Humanizer Gate", modSummary,
+      `<a class="btn sm primary" href="/app/layer-2" data-go="layer-2">Next: Layer 02 Voiceover →</a>`)}
+    <div class="card" style="margin-bottom:14px">
+      <div class="row" style="margin-bottom:8px"><h3>Quick Presets</h3><span class="grow"></span></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        ${Object.entries(PRESETS).map(([name,p]) => `<button type="button" class="btn sm ${s._preset===name?"primary":""}" data-l1v2-preset="${esc(name)}">${esc(name)}</button>`).join("")}
+      </div>
+    </div>
+
+    <div class="split2">
+      <div class="card" style="flex:1.15">
+        <div class="row" style="margin-bottom:10px"><h3>1A · Topic Brief &amp; Set</h3><span class="grow"></span></div>
+        <div class="prompt-box">
+          <textarea id="l1v2_topic" placeholder="e.g. The fall of the Berlin Wall, told by a forgotten lamplighter">${esc(s.topic || "")}</textarea>
+          <div class="grid">
+            <label class="f">Platform<select id="l1v2_platform">
+              ${[["yt","YouTube"],["ig","Instagram Reels"],["shorts","YouTube Shorts"]].map(([v,l]) => `<option value="${v}"${s.platform===v?" selected":""}>${l}</option>`).join("")}</select></label>
+            <label class="f">Language<select id="l1v2_lang">
+              ${LANG_OPTS.map(([v,l]) => `<option value="${v}"${s.lang===v?" selected":""}>${l}</option>`).join("")}</select></label>
+            <label class="f">Default 3D Set<select id="l1v2_set">
+              ${SETS.map(v => `<option value="${v}"${s.set_id===v?" selected":""}>${esc(v.replace(/_/g," ").replace(/\b\w/g,c=>c.toUpperCase()))}</option>`).join("")}</select></label>
+            <label class="f">Duration<select id="l1v2_dur">
+              ${[30,60,70].map(v => `<option value="${v}"${s.duration===v?" selected":""}>${v}s</option>`).join("")}</select></label>
+          </div>
+          <div style="font-size:11px;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:.04em;margin:10px 0 6px">Skill Chips</div>
+          <div class="seg" style="margin-bottom:10px">
+            ${s.skills.map(sk => `<button type="button" class="seg-btn" data-l1v2-skill="${esc(sk)}" aria-pressed="${s.skills.includes(sk)}">${esc(sk)}</button>`).join("")}
+          </div>
+          <div class="row" style="padding-top:8px;border-top:1px solid var(--line)">
+            <button class="btn primary" id="l1v2_genHooks" ${s.busy?"disabled":""}>1B · Generate Hooks</button>
+            <button class="btn" id="l1v2_genScript" ${s.busy?"disabled":""}>1D · Generate Script</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="flex:0.85">
+        <div class="row" style="margin-bottom:10px"><h3>1E · Live Quality Gate</h3><span class="grow"></span></div>
+        <div class="card" style="background:var(--muted);padding:12px">
+          <div id="l1v2_gate" style="font-size:12px">
+            <div class="row" style="gap:8px;margin-bottom:8px"><span class="pill ok" id="l1v2_gate_badge">REVIEW</span><span class="grow"></span><span id="l1v2_gate_score" class="pill">—/100</span></div>
+            <div style="font-size:11px;color:var(--dim);line-height:1.5;min-height:120px" id="l1v2_gate_details">Type dialogue in Scene 1 to see live checks.</div>
+            <div class="row" style="margin-top:10px;gap:8px">
+              <button type="button" class="btn sm" id="l1v2_stripSlop">Auto-Strip AI Slop &amp; Em Dashes</button>
+              <button type="button" class="btn sm primary" id="l1v2_lock">Lock Script &amp; Send to Layer 02 →</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="row" style="margin-bottom:10px"><h3>1B · Scored Hook Lab</h3><span class="grow"></span></div>
+      <div class="row" style="gap:8px;align-items:flex-end;margin-bottom:10px">
+        <label class="f" style="flex:1"><input id="l1v2_customHook" type="text" placeholder="Or paste your own hook…"></label>
+        <button type="button" class="btn sm" id="l1v2_scoreCustom">Score &amp; Apply</button>
+      </div>
+      <div id="l1v2_hooks" style="display:flex;flex-direction:column;gap:8px">
+        ${s.hooks.map((h,i) => `<div class="hook-item ${s.selectedHook===h?"sel":""}" data-l1v2-hk="${i}">
+          <span class="pill ok" style="flex:none">${esc(h.score||"")}</span>
+          <div style="min-width:0"><b style="font-size:13px">${esc(h.text)}</b><div style="font-size:11px;color:var(--dim)">${esc(h.reason||"")}</div></div>
+        </div>`).join("") || `<div class="note">Click "1B · Generate Hooks" to brainstorm.</div>`}
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="row" style="margin-bottom:10px"><h3>1C · Cast Roster</h3><span class="grow"></span></div>
+      <div id="l1v2_cast" style="display:flex;flex-direction:column;gap:8px">
+        ${s.cast.map(c => `<div class="row" style="gap:8px;align-items:center;border:1px solid var(--line-2);border-radius:8px;padding:8px 10px;background:var(--bg)">
+          <div style="min-width:0;flex:1"><input class="l1v2-cast-name" data-l1v2-cast="${c.id}" value="${esc(c.name)}" placeholder="Name"></div>
+          <input class="l1v2-cast-voice" data-l1v2-cast="${c.id}" value="${esc(c.voice)}" placeholder="Voice ID">
+          <input class="l1v2-cast-color" type="color" data-l1v2-cast="${c.id}" value="${esc(c.color)}">
+          <select class="l1v2-cast-hat" data-l1v2-cast="${c.id}">
+            ${["none","cap","fedora","beret","beanie"].map(h => `<option value="${h}"${c.hat===h?" selected":""}>${h}</option>`).join("")}
+          </select>
+          <button type="button" class="btn sm danger" data-l1v2-delcast="${c.id}">×</button>
+        </div>`).join("")}
+      </div>
+      <div class="row" style="margin-top:8px;gap:6px">
+        <input type="text" id="l1v2_newCastName" placeholder="Name" style="flex:1;padding:8px 10px;border:1px solid var(--line-2);border-radius:6px">
+        <input type="text" id="l1v2_newCastVoice" placeholder="Voice ID" style="flex:1;padding:8px 10px;border:1px solid var(--line-2);border-radius:6px">
+        <button type="button" class="btn sm" id="l1v2_addCast">+ Add Character</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="row" style="margin-bottom:10px"><h3>1D · Scene-by-Scene Character Script</h3><span class="grow"></span><button type="button" class="btn sm" id="l1v2_addScene">+ Add Scene</button></div>
+      <div id="l1v2_scenes" style="display:flex;flex-direction:column;gap:10px">
+        ${(s.scenes || []).filter(sc => sc && typeof sc === "object").map((sc,i) => {
+          const line = String(sc.dialogue || sc.voiceover || "").trim();
+          const beat = sc.beat || sc.chapter || "BEAT";
+          const speaker = sc.speaker || "narrator";
+          const dur = sc.duration || Math.max(2, Math.round(line.split(/\s+/).filter(Boolean).length / 3.2));
+          return `<div class="card row" style="padding:10px 12px;gap:10px;align-items:center;margin-bottom:8px">
+            <div class="row" style="gap:6px;align-items:center">
+              <span class="pill ok" style="flex:none">${esc(beat)}</span>
+              <select class="l1v2-sc-speaker" data-l1v2-scene="${i}">${s.cast.map(c => `<option value="${c.id}"${sc.speaker===c.id?" selected":""}>${esc(c.name)}</option>`).join("")}</select>
+              <select class="l1v2-sc-expr" data-l1v2-scene="${i}">${["neutral","curious","solemn","warm","surprised","dramatic","deadpan"].map(e => `<option value="${e}"${sc.expr===e?" selected":""}>${e}</option>`).join("")}</select>
+              <select class="l1v2-sc-action" data-l1v2-scene="${i}">${["stands center","walks to camera","gestures open","sits, leans in","looks away","turns, smiles","runs forward","raises hand"].map(a => `<option value="${a}"${sc.action===a?" selected":""}>${a}</option>`).join("")}</select>
+              <label class="flbl" style="font-size:11px"><input type="checkbox" class="l1v2-sc-day" data-l1v2-scene="${i}"${sc.light === "golden"?" checked":""}> Day/Golden</label>
+              <button type="button" class="btn sm danger" data-l1v2-delscene="${i}">×</button>
+            </div>
+            <label class="f" style="margin-bottom:4px">Spoken Dialogue<textarea class="l1v2-sc-dialogue" data-l1v2-scene="${i}" rows="1">${esc(sc.dialogue || sc.voiceover || "")}</textarea></label>
+            <label class="f" style="margin-bottom:4px">3D Stage Action<textarea class="l1v2-sc-stage" data-l1v2-scene="${i}" rows="1">${esc(sc.stage || sc.visual || sc.prompt || "")}</textarea></label>
+            <div class="row" style="gap:8px;font-size:11px;color:var(--dim)"><span class="pill">Words: <b>${esc(sc.words||0)}</b></span><span class="pill">~<b>${esc(sc.sec||0)}s</b></span></div>
+          </div>`;
+        }).join("") || `<div class="note">Click "1D · Generate Script" to build scenes.</div>`}
+      </div>
+    </div>
+  `;
+}
+
 // ========================================================================= Layer 2: Voiceover Studio
 function voiceSampleUrl(voiceId, lang = "en", voiceStyle = "", ttsProvider = "") {
   const v = voiceId || "auto";
@@ -854,6 +1031,98 @@ function viewLayer2() {
   `;
 }
 
+// ========================================================================= Layer 02 v2.0: Multi-Character Voice Cast
+function viewLayer2V2() {
+  const s = S.l2v2, d = S.draft, l2 = S.l2;
+  const cast = (S.l1.script?.cast || S.l1v2?.cast || s.cast || []).filter(Boolean);
+  const scenes = (S.l1.script?.scenes?.length ? S.l1.script.scenes : Array.isArray(S.l1v2?.scenes) ? S.l1v2.scenes : []);
+  const engines = [{id:"elevenlabs",label:"ElevenLabs (eleven_multilingual_v2)"},{id:"edge",label:"Edge TTS (Free · word-synced)"},{id:"voicestudio",label:"VoiceStudio (:3900)"}];
+  const modSummary = `Cast: ${cast.length} · Scenes: ${scenes.length} · Keys: ${s.keysConfigured}`;
+  return `
+    ${layerBanner("voice", "Layer 02 v2.0", "Multi-Character Voice Cast & Backup-Key Failover", "Per-character ElevenLabs voices, Free Draft Mode, 5-key TTS failover, per-scene voice table", modSummary,
+      `<a class="btn sm primary" href="/app/layer-3" data-go="layer-3">Next: Layer 03 Visuals →</a>`)}
+
+    <div class="split2">
+      <div class="card" style="flex:1.2">
+        <div class="row" style="margin-bottom:10px"><h3>2A · TTS Mode &amp; ElevenLabs Sync</h3><span class="grow"></span></div>
+        <div class="prompt-box">
+          <div class="seg" style="margin-bottom:10px">
+            ${engines.map(e => `<button type="button" class="seg-btn" data-l2v2-eng="${esc(e.id)}" aria-pressed="${s.mode===e.id&&e.id==='elevenlabs'?'true':s.mode==='final'&&e.id==='elevenlabs'?'true':'false'}">${esc(e.label)}</button>`).join("")}
+          </div>
+          <div class="row" style="gap:8px;align-items:flex-end;margin-bottom:10px">
+            <label class="f" style="flex:1"><input id="l2v2_customVoice" type="text" placeholder="Custom ElevenLabs Voice ID (e.g. 21m00Tcm4TlvDQ83t6gA)"></label>
+            <button type="button" class="btn sm" id="l2v2_syncVoices">Sync ElevenLabs Voices</button>
+            <span class="grow"></span>
+            <span class="pill ${s.keysConfigured>0?'ok':'bad'}">${s.keysConfigured} key${s.keysConfigured!==1?'s':' configured'}</span>
+          </div>
+          <div id="l2v2_voiceList" style="font-size:11px;color:var(--dim);margin-top:6px;min-height:40px">${s.syncedVoices.length ? s.syncedVoices.map(v => `<span class="word-chip">${esc(v.name)} · ${esc(v.voice_id)}</span>`).join("") : `<span style="font-style:italic">Click "Sync ElevenLabs Voices" to load available voices.</span>`}</div>
+        </div>
+      </div>
+
+      <div class="card" style="flex:0.8">
+        <div class="row" style="margin-bottom:10px"><h3>Draft Mode</h3><span class="grow"></span></div>
+        <div class="card" style="background:var(--muted);padding:12px">
+          <div class="row" style="margin-bottom:8px">
+            <label class="flbl" style="font-size:11px"><input type="checkbox" id="l2v2_freeDraft"${s.mode==="draft"?" checked":""}> Free Draft (Edge TTS / Local VoiceStudio · no key needed)</label>
+          </div>
+          <div style="font-size:11px;color:var(--dim);line-height:1.4">Final Mode uses ElevenLabs eleven_multilingual_v2 with per-character voices. Draft Mode renders instantly with Edge TTS or your local VoiceStudio — no API key, no quota burn.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="row" style="margin-bottom:10px"><h3>2B · Cast-to-Voice Mapper</h3><span class="grow"></span></div>
+      <div id="l2v2_castMap" style="display:flex;flex-direction:column;gap:8px">
+        ${cast.map(c => {
+          const assigned = s.voices[c.id] || (c.voice && s.presets.find(p => p.voice_id===c.voice) ? c.voice : s.presets[0]?.voice_id || "");
+          const preset = s.presets.find(p => p.voice_id===assigned);
+          const isPreset = preset ? ` · ${esc(preset.name)}` : "";
+          return `<div class="row" style="gap:8px;align-items:center;border:1px solid var(--line-2);border-radius:8px;padding:8px 10px;background:var(--bg)">
+            <div style="min-width:0;flex:1"><b style="font-size:12.5px">${esc(c.name)}</b><div style="font-size:11px;color:var(--dim)">Speaker: ${esc(c.id)} · Voice ID: ${esc(assigned || "none")}${isPreset}</div></div>
+            <select class="l2v2-cast-voice" data-l2v2-cast="${esc(c.id)}" style="flex:1;padding:6px 8px;border:1px solid var(--line-2);border-radius:6px">
+              <option value="">Auto / Default</option>
+              ${s.presets.map(p => `<option value="${esc(p.voice_id)}"${assigned===p.voice_id?" selected":""}>${esc(p.name)} (${esc(p.voice_id)})</option>`).join("")}
+              ${s.syncedVoices.map(v => `<option value="${esc(v.voice_id)}"${assigned===v.voice_id?" selected":""}>${esc(v.name)} · ElevenLabs (${esc(v.voice_id)})</option>`).join("")}
+              <option value="__custom__">Custom Voice ID…</option>
+            </select>
+            <input class="l2v2-cast-custom" type="text" data-l2v2-cast="${esc(c.id)}" placeholder="Custom ElevenLabs Voice ID" style="flex:1;padding:6px 8px;border:1px solid var(--line-2);border-radius:6px;display:none">
+            <button type="button" class="btn sm danger" data-l2v2-delcast="${esc(c.id)}">×</button>
+          </div>`;
+        }).join("") || `<div class="note">No cast found. Generate a script in Layer 01 v2.0 first.</div>`}
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="row" style="margin-bottom:10px"><h3>2C · Scene-by-Scene Voice Table</h3><span class="grow"></span></div>
+      <div id="l2v2_scenesTable" style="display:flex;flex-direction:column;gap:6px">
+        ${scenes.map((sc, i) => {
+          const line = String(sc?.dialogue || sc?.voiceover || "").trim();
+          const beat = sc.beat || sc.chapter || "BEAT";
+          const spk = sc.speaker || "narrator";
+          const c = S.l1v2.cast.find(c => c.id === spk);
+          const spkName = c ? c.name : sc.speaker || "narrator";
+          const assigned = s.voices[spk] || (sc.voice || s.presets[0]?.voice_id || "");
+          const preset = s.presets.find(p => p.voice_id===assigned);
+          const dur = sc.duration || Math.max(2, Math.round(line.split(/\s+/).filter(Boolean).length / 3.2));
+          return `<div class="card row" style="padding:10px 12px;gap:10px;align-items:center;margin-bottom:8px">
+            <span class="pill ok" style="flex:none">${esc(beat)}</span>
+            <b>${esc(spkName)}</b>
+            <span class="pill">${esc(assigned || "default")}${preset ? ` · ${esc(preset.name)}` : ""}</span>
+            <span class="grow" style="font-size:13px">${esc(line || "(no line)")}</span>
+            <span class="pill">${esc(dur)}s est</span>
+          </div>`;
+        }).join("") || `<div class="note">No scenes found. Generate a script in Layer 01 v2.0 first.</div>`}
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:14px;gap:10px">
+      <button type="button" class="btn" id="l2v2_backL1">← Back to Layer 01 v2.0</button>
+      <span class="grow"></span>
+      <button type="button" class="btn primary" id="l2v2_lock">Lock Cast Voices &amp; Send to Layer 03 →</button>
+    </div>
+  `;
+}
+
 // ========================================================================= Layer 3: Video Studio (Script + Voice → Output)
 function viewLayer3() {
   const l3 = S.l3, d = S.draft, l2 = S.l2, m = S.media || {}, sc = S.l1.script;
@@ -951,9 +1220,9 @@ function viewLayer3() {
       <div class="style-grid">
         ${skillsList.map(sk => {
           const isUploaded = uploaded.some(u => u.id === sk.id);
-          const previewSrc = isUploaded ? "" : `/api/styles/sample/${esc(sk.id)}`;
+          const previewSrc = isUploaded || sk.visual_engine === "remotion_3d" ? "" : `/api/styles/sample/${esc(sk.id)}`;
           return `<button type="button" class="style-card ${activeSkillId===sk.id?"on":""} ${isUploaded?"uploaded":""}" data-l3-skill="${esc(sk.id)}" data-l3-uploaded="${isUploaded}">
-            ${previewSrc ? `<video class="style-vid" autoplay loop muted playsinline preload="metadata" src="${previewSrc}"></video>` : `<div class="style-vid-placeholder">⚙</div>`}
+            ${previewSrc ? `<video class="style-vid" autoplay loop muted playsinline preload="metadata" src="${previewSrc}"></video>` : `<div class="style-vid-placeholder">${sk.visual_engine === "remotion_3d" ? "🎬" : "⚙"}</div>`}
             <div style="min-width:0">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px">
                 <span style="font-size:13px;font-weight:700;color:var(--text)">${esc(sk.name)}</span>
@@ -976,6 +1245,7 @@ function viewLayer3() {
       <div class="row" style="gap:10px">
         <label class="f" style="min-width:170px;flex:1">
           <select id="l3_engine">
+            <option value="remotion_3d"${d.visual_engine==="remotion_3d"?" selected":""}>Cartoon 3D World (Three.js + Remotion · 2K)</option>
             <option value="skill_2d"${d.visual_engine==="skill_2d"?" selected":""}>2D Studio Skill (30fps lip-sync)</option>
             <option value="hyperframes"${d.visual_engine==="hyperframes"?" selected":""}>HyperFrames GSAP (24fps motion)</option>
             <option value="pollinations"${d.visual_engine==="pollinations"?" selected":""}>Pollinations AI (free images/video)</option>
@@ -1741,7 +2011,7 @@ function viewProviders() {
         <label class="f">Voiceover (TTS)<select id="mg_tp">${selOpts(m.tts_providers, tp)}</select></label>
         ${tNeedUrl ? `<label class="f">Voice Server URL<input id="mg_turl" value="${esc(md.tts_base_url || "")}"></label>` : `<input id="mg_turl" type="hidden" value="${esc(md.tts_base_url || "")}">`}
         <label class="f">Default Voice${tp === "edge" ? `<div class="row" style="gap:6px;flex-wrap:nowrap"><select id="mg_tvoice" style="flex:1;min-width:0"><option value="">Auto</option>${S.voices.map(v => `<option value="${esc(v.id)}"${md.tts_voice===v.id?" selected":""}>${esc(v.label)}</option>`).join("")}</select><button type="button" class="btn sm" id="mg_playSample" style="flex:none">▶ Hear</button></div>` : `<input id="mg_tvoice" value="${esc(md.tts_voice || "")}">`}</label>
-        ${tNeedKey ? `<label class="f">TTS Key ${m.tts_has_key?"(saved)":""}<input id="mg_tkey" type="password" value="${esc(md.tts_key || "")}"></label>` : `<input id="mg_tkey" type="hidden" value="">`}
+        ${tNeedKey ? `<label class="f">TTS Key ${m.tts_has_key?"(saved)":""}<input id="mg_tkey" type="password" value="${esc(md.tts_key || "")}" placeholder="${m.tts_has_key?"••••••••":"API key (or comma-separated backup keys for quota failover)"}"></label>` : `<input id="mg_tkey" type="hidden" value="">`}
       </div>
       <div class="row" style="margin-top:14px"><button type="button" class="btn" id="btnTestMedia">Test Generators</button><span class="grow"></span><button type="button" class="btn primary" id="btnSaveMedia">Save Generator Settings</button></div>
     </div>
@@ -2061,6 +2331,494 @@ function wirePage() {
     };
   }
 
+  if (S.view === "layer-1-v2") {
+    const s = S.l1v2;
+    const presetDefaults = {
+      topic: s.topic || "", lang: s.lang, set_id: s.set_id, duration: s.duration,
+      skills: [...s.skills], cast: JSON.parse(JSON.stringify(s.cast)),
+      hooks: [...s.hooks], selectedHook: s.selectedHook,
+      scenes: JSON.parse(JSON.stringify(s.scenes)),
+    };
+    const applyPreset = (name) => {
+      const p = PRESETS[name];
+      if (!p) return;
+      $("#l1v2_topic").value = p.topic;
+      $("#l1v2_lang").value = p.lang;
+      $("#l1v2_set").value = p.set_id;
+      $("#l1v2_dur").value = String(p.duration);
+      s.platform = s.platform; s.lang = p.lang; s.set_id = p.set_id; s.duration = p.duration;
+      s.skills = [...(p.skills || s.skills)];
+      s.cast = JSON.parse(JSON.stringify(p.cast));
+      s.hooks = [...(p.hooks || [])];
+      s.selectedHook = "";
+      s.scenes = JSON.parse(JSON.stringify(p.scenes || []));
+      s._preset = name;
+      render();
+    };
+    $$("[data-l1v2-preset]").forEach(b => b.onclick = () => applyPreset(b.dataset.l1v2Preset));
+    ["#l1v2_topic","#l1v2_platform","#l1v2_lang","#l1v2_set","#l1v2_dur"].forEach(id => {
+      const el = $(id);
+      if (el) el.onchange = el.oninput = () => {
+        s.topic = $("#l1v2_topic").value; s.platform = $("#l1v2_platform").value;
+        s.lang = $("#l1v2_lang").value; s.set_id = $("#l1v2_set").value;
+        s.duration = Number($("#l1v2_dur").value || 60);
+      };
+    });
+    $$("[data-l1v2-skill]").forEach(b => b.onclick = () => {
+      const sk = b.dataset.l1v2Skill;
+      if (s.skills.includes(sk)) s.skills = s.skills.filter(x => x !== sk);
+      else s.skills.push(sk);
+      b.setAttribute("aria-pressed", s.skills.includes(sk));
+    });
+
+    const scoreHook = (text) => {
+      let score = 50;
+      const flags = [];
+      if (!text) return {score:0, flags:["Empty hook"]};
+      if (text.length < 15) { score -= 20; flags.push("Too short"); }
+      if (text.length > 120) { score -= 10; flags.push("Too long"); }
+      if (/[—––]/.test(text)) { score -= 15; flags.push("Em dash (AI cliché)"); }
+      if (/\b(game changer|revolutionize|unlock|secret|never before|mind-blowing)\b/i.test(text)) { score -= 10; flags.push("AI cliché"); }
+      if (text.match(/[.!?]/g) && text.match(/[.!?]/g).length > 2) { score -= 5; flags.push("Too many sentences"); }
+      if (/\d/.test(text)) score += 10;
+      if (/you|your\b/i.test(text)) score += 10;
+      return {score: Math.max(0, Math.min(100, Math.round(score))), flags};
+    };
+
+    const renderGate = () => {
+      const dialogues = s.scenes.map(x => x.dialogue || "").filter(Boolean);
+      const text = dialogues.join(" ");
+      let checks = 0, total = 5, details = [];
+      let emDash = 0, cliche = 0, longBeat = 0;
+      dialogues.forEach((d, i) => {
+        if (/[—––]/.test(d)) { emDash++; details.push(`Scene ${i+1}: em dash`); }
+        if (/\b(game changer|revolutionize|unlock|secret|never before|mind-blowing)\b/i.test(d)) { cliche++; details.push(`Scene ${i+1}: AI cliché`); }
+        if (d.length > 90) { longBeat++; details.push(`Scene ${i+1}: long beat (>90 chars)`); }
+      });
+      const bur = dialogues.length ? dialogues.some(d => d.length > 40 && d.length < 100) : false;
+      const spec = dialogues.length ? dialogues.every(d => /\d|you|your\b/i.test(d) || d.length > 20) : false;
+      const slop = emDash === 0 && cliche === 0;
+      const fp = s.cast.length >= 2;
+      const voice = dialogues.length ? dialogues.every(d => d.length > 0) : false;
+      checks = (bur?1:0)+(spec?1:0)+(slop?1:0)+(fp?1:0)+(voice?1:0);
+      const score = Math.round(checks/total*100);
+      const badge = checks >= 4 ? "PASS" : "REVIEW";
+      $("#l1v2_gate_badge").className = "pill " + (checks >= 4 ? "ok" : "warn");
+      $("#l1v2_gate_badge").textContent = badge;
+      $("#l1v2_gate_score").textContent = `${score}/100`;
+      const list = [];
+      if (!bur) list.push("Burstiness: vary sentence length");
+      if (!spec) list.push("Specificity: add names/numbers/you");
+      if (!slop) list.push(`Slop density: ${emDash} em dash${emDash!==1?"es":""}, ${cliche} AI cliché${cliche!==1?"s":""}`);
+      if (!fp) list.push("Fingerprint: add 2+ cast members");
+      if (!voice) list.push("Voice: write dialogue for every scene");
+      if (emDash) list.push(`⚠ ${emDash} em dash(es) detected`);
+      if (cliche) list.push(`⚠ ${cliche} AI cliché(s) detected`);
+      if (longBeat) list.push(`⚠ ${longBeat} long beat(s) (>90 chars)`);
+      $("#l1v2_gate_details").innerHTML = (list.length ? list.map(x => `<div style="margin:2px 0">• ${esc(x)}</div>`).join("") : "All 5 checks passing.");
+    };
+    renderGate();
+
+    const readScenesFromDOM = () => {
+      const newScenes = [];
+      $$("[data-l1v2-scene]").forEach(el => {
+        const i = Number(el.dataset.l1v2Scene);
+        const dialogueEl = el.querySelector(".l1v2-sc-dialogue");
+        const stageEl = el.querySelector(".l1v2-sc-stage");
+        const dialogue = dialogueEl ? dialogueEl.value || "" : (s.scenes[i]?.dialogue || "");
+        const stage = stageEl ? stageEl.value || "" : (s.scenes[i]?.stage || "");
+        const words = dialogue.split(/\s+/).filter(Boolean).length;
+        const sec = Math.max(1, Math.round(words / 3));
+        newScenes[i] = {...(s.scenes[i] || {}), dialogue, voiceover: dialogue, stage, words, sec};
+      });
+      s.scenes = newScenes;
+      renderGate();
+      persistL1v2Draft(false);
+    };
+
+    $$("[data-l1v2-hk]").forEach(el => el.onclick = () => {
+      s.selectedHook = s.hooks[Number(el.dataset.l1v2Hk)] || "";
+      render();
+    });
+    if ($("#l1v2_scoreCustom")) $("#l1v2_scoreCustom").onclick = () => {
+      const text = ($("#l1v2_customHook")?.value || "").trim();
+      if (!text) return toast("Enter a hook first.", "bad");
+      const {score, flags} = scoreHook(text);
+      s.hooks.unshift({text, score, reason: flags.join("; ") || "Scored"});
+      s.selectedHook = text;
+      $("#l1v2_customHook").value = "";
+      render();
+      renderGate();
+    };
+    $("#l1v2_genHooks").onclick = async () => {
+      s.topic = $("#l1v2_topic").value;
+      if (!s.topic.trim()) return toast("Enter a topic first.", "bad");
+      s.busy = true; render();
+      try {
+        const res = await api("/api/layers/hooks", {method: "POST", body: JSON.stringify({
+          topic: s.topic, aspect: "9:16", lang: s.lang, count: 10, video_skill: "cartoon_3d_short",
+        })});
+        const incoming = (res.hooks || []).map(h => ({text: h.hook || h, score: h.score != null ? h.score : 70, reason: h.reason || ""}));
+        s.hooks = incoming; s.selectedHook = incoming[0]?.text || "";
+        toast(`Generated ${incoming.length} hooks!`, "ok");
+        persistL1v2Draft(true);
+      } catch (e) { toast(e.message, "bad"); }
+      finally { s.busy = false; render(); renderGate(); }
+    };
+    $("#l1v2_genScript").onclick = async () => {
+      s.topic = $("#l1v2_topic").value;
+      if (!s.topic.trim()) return toast("Enter a topic first.", "bad");
+      s.busy = true; render();
+      try {
+        const scenes_count = Math.max(5, Math.round((Number(s.duration) || 30) / 6));
+        const res = await api("/api/script", {method: "POST", body: JSON.stringify({
+          topic: s.topic, duration: s.duration, aspect: "9:16", lang: s.lang,
+          chosen_hook: s.selectedHook, visual_style: "cartoon_3d_short",
+          cast: s.cast, scenes: scenes_count,
+        })});
+        const incoming = res.script || res.scenes || [];
+        if (Array.isArray(incoming)) {
+          s.scenes = incoming.map(sc => ({
+            beat: sc.beat || sc.chapter || "BEAT",
+            speaker: sc.speaker || (S.l1v2.cast?.[0]?.id || "narrator"),
+            expr: sc.expr || "neutral",
+            action: sc.action || "talk",
+            light: sc.light || "day",
+            dialogue: sc.dialogue || sc.voiceover || "",
+            stage: sc.stage || sc.visual || sc.prompt || "",
+            duration: sc.duration || 6,
+            words: sc.words || 0,
+            sec: sc.sec || 0,
+          }));
+        } else if (incoming && incoming.scenes) {
+          s.scenes = incoming.scenes.map(sc => ({
+            beat: sc.beat || sc.chapter || "BEAT",
+            speaker: sc.speaker || (S.l1v2.cast?.[0]?.id || "narrator"),
+            expr: sc.expr || "neutral",
+            action: sc.action || "talk",
+            light: sc.light || "day",
+            dialogue: sc.dialogue || sc.voiceover || "",
+            stage: sc.stage || sc.visual || sc.prompt || "",
+            duration: sc.duration || 6,
+            words: sc.words || 0,
+            sec: sc.sec || 0,
+          }));
+        }
+        render();
+        renderGate();
+        persistL1v2Draft(true);
+        toast("Script generated — edit scenes below.", "ok");
+      } catch (e) { toast(e.message, "bad"); }
+      finally { s.busy = false; render(); }
+    };
+    const HAT_OPTIONS = ["none", "shako", "shako_tall", "cap", "tophat", "bonnet", "hair"];
+    const CAST_PALETTE = ["#3b5b9a", "#357650", "#b45309", "#8c3b4a", "#7b5ac9", "#2f5f6a"];
+
+    const safePersistCast = () => {
+      if (typeof persistL1v2Draft === "function") persistL1v2Draft(true);
+    };
+
+    const syncSceneSpeakerDropdowns = () => {
+      $$("#l1v2_scenes select[data-sc-speaker]").forEach((sel) => {
+        const cur = sel.value;
+        sel.innerHTML = (S.l1v2.cast || [])
+          .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`)
+          .join("");
+        if ((S.l1v2.cast || []).some((c) => c.id === cur)) sel.value = cur;
+      });
+    };
+
+    const buildCastRow = (member) => {
+      const row = document.createElement("div");
+      row.className = "card row";
+      row.style.cssText = "padding:8px 10px;gap:8px;align-items:center;margin-bottom:6px";
+      row.dataset.castId = member.id;
+
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.value = member.name || "";
+      nameInput.placeholder = "Character Name";
+      nameInput.style.cssText = "flex:1;min-width:130px;padding:6px 8px;border:1px solid var(--line-2);border-radius:var(--r-sm)";
+      nameInput.addEventListener("input", () => {
+        member.name = nameInput.value.trim() || member.id;
+        safePersistCast();
+        syncSceneSpeakerDropdowns();
+      });
+
+      const voiceInput = document.createElement("input");
+      voiceInput.type = "text";
+      voiceInput.value = member.voice || "";
+      voiceInput.placeholder = "Voice ID";
+      voiceInput.style.cssText = "flex:1;min-width:150px;padding:6px 8px;border:1px solid var(--line-2);border-radius:var(--r-sm)";
+      voiceInput.addEventListener("input", () => {
+        member.voice = voiceInput.value.trim();
+        safePersistCast();
+      });
+
+      const colorInput = document.createElement("input");
+      colorInput.type = "color";
+      colorInput.value = /^#[0-9a-f]{6}$/i.test(member.color || "") ? member.color : "#3b5b9a";
+      colorInput.title = "Outfit color";
+      colorInput.style.cssText = "width:38px;height:30px;padding:2px;border:1px solid var(--line-2);border-radius:var(--r-sm);cursor:pointer";
+      colorInput.addEventListener("input", () => {
+        member.color = colorInput.value;
+        safePersistCast();
+      });
+
+      const hatSelect = document.createElement("select");
+      hatSelect.style.cssText = "padding:6px 8px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--bg)";
+      HAT_OPTIONS.forEach((h) => {
+        const opt = document.createElement("option");
+        opt.value = h;
+        opt.textContent = h;
+        if ((member.hat || "none") === h) opt.selected = true;
+        hatSelect.appendChild(opt);
+      });
+      hatSelect.addEventListener("change", () => {
+        member.hat = hatSelect.value;
+        safePersistCast();
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn sm danger";
+      delBtn.textContent = "×";
+      delBtn.title = "Remove character";
+      delBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        if ((S.l1v2.cast || []).length <= 1) {
+          return toast("Keep at least one character in the cast.", "bad");
+        }
+        S.l1v2.cast = S.l1v2.cast.filter((c) => c.id !== member.id);
+        row.remove();
+        safePersistCast();
+        syncSceneSpeakerDropdowns();
+      });
+
+      row.append(nameInput, voiceInput, colorInput, hatSelect, delBtn);
+      return row;
+    };
+
+    const renderCastList = () => {
+      const box = $("#l1v2_cast");
+      if (!box) return;
+      box.innerHTML = "";
+      (S.l1v2.cast || []).forEach((member) => box.appendChild(buildCastRow(member)));
+      syncSceneSpeakerDropdowns();
+    };
+
+    renderCastList();
+
+    const moveScene = (fromIdx, toIdx) => {
+      if (fromIdx < 0 || toIdx < 0 || fromIdx >= s.scenes.length || toIdx >= s.scenes.length) return;
+      const [moved] = s.scenes.splice(fromIdx, 1);
+      s.scenes.splice(toIdx, 0, moved);
+      render();
+      persistL1v2Draft(true);
+    };
+
+    let dragSrcIdx = null;
+    const scenesBox = $("#l1v2_scenes");
+    scenesBox.addEventListener("dragstart", (e) => {
+      const card = e.target.closest("[data-l1v2-scene]");
+      if (card) {
+        dragSrcIdx = Number(card.dataset.l1v2Scene);
+        e.dataTransfer.effectAllowed = "move";
+      }
+    });
+    scenesBox.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+    });
+    scenesBox.addEventListener("dragend", (e) => {
+      dragSrcIdx = null;
+    });
+    scenesBox.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const card = e.target.closest("[data-l1v2-scene]");
+      if (!card || dragSrcIdx === null) return;
+      const toIdx = Number(card.dataset.l1v2Scene);
+      if (dragSrcIdx !== toIdx) {
+        moveScene(dragSrcIdx, toIdx);
+      }
+      dragSrcIdx = null;
+    });
+
+    const addCastBtn = $("#l1v2_addCast");
+    if (addCastBtn) {
+      addCastBtn.onclick = (e) => {
+        e.preventDefault();
+        const nameEl = $("#l1v2_newCastName");
+        const voiceEl = $("#l1v2_newCastVoice");
+        const name = (nameEl?.value || "").trim();
+        const voice = (voiceEl?.value || "evQzTzga6HvqLviqWOo6").trim();
+        if (!name) return toast("Enter a character name.", "bad");
+        const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || `char_${Date.now()}`;
+        S.l1v2.cast = S.l1v2.cast || [];
+        if (S.l1v2.cast.some((c) => c.id === id)) {
+          return toast("Character with this name already exists.", "bad");
+        }
+        const color = CAST_PALETTE[S.l1v2.cast.length % CAST_PALETTE.length];
+        const newCast = { id, name, voice, color, hat: "none" };
+        S.l1v2.cast.push(newCast);
+        if (nameEl) nameEl.value = "";
+        if (voiceEl) voiceEl.value = "";
+        safePersistCast();
+        renderCastList();
+        toast(`Added ${name} to Cast Roster`, "ok");
+      };
+    }
+    $$(".l1v2-sc-speaker").forEach(el => el.onchange = () => {
+      const i = Number(el.dataset.l1v2Scene);
+      if (s.scenes[i]) s.scenes[i].speaker = el.value;
+    });
+    $$(".l1v2-sc-expr").forEach(el => el.onchange = () => {
+      const i = Number(el.dataset.l1v2Scene);
+      if (s.scenes[i]) s.scenes[i].expression = el.value;
+    });
+    $$(".l1v2-sc-action").forEach(el => el.onchange = () => {
+      const i = Number(el.dataset.l1v2Scene);
+      if (s.scenes[i]) s.scenes[i].action = el.value;
+    });
+    $$(".l1v2-sc-day").forEach(el => el.onchange = () => {
+      const i = Number(el.dataset.l1v2Scene);
+      if (s.scenes[i]) s.scenes[i].light = el.checked ? "golden" : "day";
+    });
+    $$(".l1v2-sc-dialogue").forEach(el => el.oninput = () => {
+      const i = Number(el.dataset.l1v2Scene);
+      readScenesFromDOM();
+    });
+    $$(".l1v2-sc-stage").forEach(el => el.oninput = () => {
+      const i = Number(el.dataset.l1v2Scene);
+      readScenesFromDOM();
+    });
+    $$("[data-l1v2-delscene]").forEach(b => b.onclick = () => {
+      const i = Number(b.dataset.l1v2Delscene);
+      if (s.scenes.length > 1) { s.scenes.splice(i, 1); render(); renderGate(); persistL1v2Draft(true); }
+    });
+    if ($("#l1v2_stripSlop")) $("#l1v2_stripSlop").onclick = () => {
+      let changed = 0;
+      const dashRe = /\s*[—–]\s*/g;
+      const curlyRe = /[“”‘’]/g;
+      const clicheRe = /\b(delve|leverage|crucial|robust|seamless|testament to|in today's fast-paced world|stop scrolling|let's dive in|in today's video)\b/gi;
+      s.scenes.forEach(sc => {
+        for (const key of ["dialogue", "voiceover"]) {
+          let d = sc[key] || "";
+          const before = d;
+          d = d.replace(dashRe, ", ").replace(curlyRe, "'").replace(clicheRe, "").replace(/\s+/g, " ").trim();
+          if (d !== before) { sc[key] = d; changed++; }
+        }
+        sc.voiceover = sc.dialogue;
+      });
+      if (S.l1.script?.description) {
+        let d = S.l1.script.description;
+        const before = d;
+        d = d.replace(dashRe, ", ").replace(curlyRe, "'").replace(clicheRe, "").replace(/\s+/g, " ").trim();
+        if (d !== before) { S.l1.script.description = d; changed++; }
+      }
+      render(); renderGate();
+      persistL1v2Draft(true);
+      toast(`Stripped slop from ${changed} scene${changed!==1?"s":""}.`, "ok");
+    };
+    if ($("#l1v2_lock")) $("#l1v2_lock").onclick = async () => {
+      readScenesFromDOM();
+      S.l1.script = {
+        title: s.topic || "Untitled",
+        scenes: s.scenes.map(sc => ({
+          voiceover: sc.dialogue,
+          dialogue: sc.dialogue,
+          prompt: sc.stage,
+          stage: sc.stage,
+          chapter: sc.beat,
+          beat: sc.beat,
+          speaker: sc.speaker,
+          expr: sc.expr,
+          action: sc.action,
+          light: sc.light,
+          duration: sc.duration,
+        })),
+        aspect: "9:16",
+        thumbnail_text: s.topic || "",
+        thumbnail_prompt: "",
+        description: "",
+        hashtags: [],
+      };
+      S.l1.chosen_hook = s.selectedHook || "";
+      S.draft.topic = s.topic;
+      S.draft.lang = s.lang;
+      S.draft.video_skill = "cartoon_3d_short";
+      S.draft.visual_engine = "remotion_3d";
+      S.draft.captions = false;
+      S.draft.aspect = "9:16";
+      S.draft.duration = s.duration;
+      try {
+        await api("/api/storyboards/draft", {method: "PUT", body: JSON.stringify({
+          topic: S.draft.topic, aspect: S.draft.aspect, duration: S.draft.duration,
+          video_skill: S.draft.video_skill, visual_style: "cartoon_3d_short",
+          lang: S.draft.lang, chosen_hook: S.l1.chosen_hook, script: S.l1.script,
+        })});
+      } catch {}
+      toast("Script locked — sending to Layer 02 v2.0.", "ok");
+      go("layer-2-v2");
+    };
+
+    if ($("#l1v2_addScene")) $("#l1v2_addScene").onclick = () => {
+      s.scenes.push({
+        beat: "BEAT",
+        chapter: "BEAT",
+        speaker: S.l1v2.cast?.[0]?.id || "narrator",
+        expr: "neutral",
+        action: "talk",
+        light: "day",
+        dialogue: "",
+        voiceover: "",
+        stage: "",
+        prompt: "",
+        duration: 5,
+      });
+      render();
+      persistL1v2Draft(true);
+      toast("Added scene", "ok");
+    };
+
+    // ---- Draft persistence (localStorage + server, debounced) ----
+    let _l1v2SaveTimer = null;
+    const persistL1v2Draft = (immediate = false) => {
+      const snap = {
+        topic: $("#l1v2_topic")?.value || "",
+        platform: $("#l1v2_platform")?.value || "yt",
+        lang: $("#l1v2_lang")?.value || "en",
+        set_id: $("#l1v2_set")?.value || "town_river",
+        duration: Number($("#l1v2_dur")?.value || 60),
+        skills: s.skills,
+        hooks: s.hooks,
+        selectedHook: s.selectedHook,
+        cast: s.cast,
+        scenes: s.scenes,
+      };
+      try { localStorage.setItem("lev_l1v2_draft", JSON.stringify(snap)); } catch {}
+      clearTimeout(_l1v2SaveTimer);
+      const send = () => api("/api/storyboards/draft", {method: "PUT", body: JSON.stringify(snap)}).catch(() => {});
+      if (immediate) send();
+      else _l1v2SaveTimer = setTimeout(send, 450);
+    };
+    ["#l1v2_topic","#l1v2_platform","#l1v2_lang","#l1v2_set","#l1v2_dur"].forEach(id => {
+      const el = $(id); if (el) el.oninput = el.onchange = () => persistL1v2Draft(false);
+    });
+    $$("[data-l1v2-skill]").forEach(b => { /* already wired above */ });
+    $$("[data-l1v2-hk]").forEach(el => { /* already wired above */ });
+    $$(".l2v2-cast-voice, .l2v2-cast-custom").forEach(el => { /* already wired above */ });
+    $$(".l1v2-cast-name, .l1v2-cast-voice, .l1v2-cast-color, .l1v2-cast-hat").forEach(el => {
+      el.oninput = el.onchange = () => persistL1v2Draft(false);
+    });
+    $$(".l1v2-sc-speaker, .l1v2-sc-expr, .l1v2-sc-action, .l1v2-sc-dialogue, .l1v2-sc-stage").forEach(el => {
+      el.oninput = el.onchange = () => persistL1v2Draft(false);
+    });
+    $$(".l1v2-sc-day").forEach(el => el.onchange = () => persistL1v2Draft(false));
+    $$("[data-l1v2-delscene]").forEach(b => { /* already calls render() */ });
+    $$("[data-l1v2-delcast]").forEach(b => { /* already calls render() */ });
+  }
+
   if (S.view === "layer-2") {
     const cap2 = () => {
       S.l2.tts_provider = $("#l2_eng")?.value || "";
@@ -2136,6 +2894,81 @@ function wirePage() {
     };
   }
 
+  if (S.view === "layer-2-v2") {
+    const s = S.l2v2;
+    const cap2v2 = () => {
+      s.mode = $("#l2v2_freeDraft")?.checked ? "draft" : "final";
+      s.voices = s.voices || {};
+      $$(".l2v2-cast-voice").forEach(el => {
+        const cid = el.dataset.l2v2Cast;
+        const val = el.value;
+        if (val === "__custom__") {
+          const customEl = document.querySelector(`.l2v2-cast-custom[data-l2v2-cast="${esc(cid)}"]`);
+          s.voices[cid] = customEl ? customEl.value.trim() : "";
+        } else {
+          s.voices[cid] = val || "";
+        }
+      });
+      s.scenes = [];
+      $$("[data-l2v2-scene]").forEach(el => {
+        const i = Number(el.dataset.l2v2Scene);
+        s.scenes[i] = {...(s.scenes[i] || {}), dialogue: el.querySelector(".l2v2-sc-dialogue")?.value || ""};
+      });
+    };
+    $$("[data-l2v2-eng]").forEach(b => b.onclick = () => {
+      const eng = b.dataset.l2v2Eng;
+      s.mode = eng === "elevenlabs" ? "final" : "draft";
+      render();
+    });
+    if ($("#l2v2_freeDraft")) $("#l2v2_freeDraft").onchange = cap2v2;
+    if ($("#l2v2_syncVoices")) $("#l2v2_syncVoices").onclick = async () => {
+      s.busy = true; render();
+      try {
+        const res = await api("/api/voices/elevenlabs");
+        s.syncedVoices = res.voices || [];
+        s.keysConfigured = res.keys_configured || 0;
+        var vCount = s.syncedVoices.length;
+        var vSuffix = vCount !== 1 ? "s" : "";
+        var kSuffix = s.keysConfigured !== 1 ? "s" : "";
+        toast("Synced " + vCount + " ElevenLabs voice" + vSuffix + " (" + s.keysConfigured + " key" + kSuffix + ").", "ok");
+      } catch (e) { toast(e.message, "bad"); }
+      finally { s.busy = false; render(); }
+    };
+    $$(".l2v2-cast-voice").forEach(el => {
+      el.onchange = () => {
+        const cid = el.dataset.l2v2Cast;
+        const customEl = document.querySelector(`.l2v2-cast-custom[data-l2v2-cast="${esc(cid)}"]`);
+        if (el.value === "__custom__") { customEl.style.display = ""; }
+        else { customEl.style.display = "none"; s.voices[cid] = el.value; }
+        render();
+      };
+    });
+    $$(".l2v2-cast-custom").forEach(el => el.oninput = () => {
+      const cid = el.dataset.l2v2Cast;
+      s.voices[cid] = el.value.trim();
+    });
+    $$("[data-l2v2-delcast]").forEach(b => b.onclick = () => {
+      const cid = b.dataset.l2v2Delcast;
+      delete s.voices[cid];
+      render();
+    });
+    if ($("#l2v2_backL1")) $("#l2v2_backL1").onclick = () => go("layer-1-v2");
+    if ($("#l2v2_lock")) $("#l2v2_lock").onclick = async () => {
+      cap2v2();
+      S.draft.cast_voices = s.voices;
+      S.draft.tts_provider = s.mode === "final" ? "elevenlabs" : (s.mode === "draft" ? "edge" : "");
+      try {
+        await api("/api/storyboards/draft", {method: "PUT", body: JSON.stringify({
+          topic: S.draft.topic, aspect: S.draft.aspect, duration: S.draft.duration,
+          video_skill: S.draft.video_skill, visual_style: S.draft.visual_style,
+          lang: S.draft.lang, cast_voices: S.draft.cast_voices, tts_provider: S.draft.tts_provider,
+        })});
+      } catch {}
+      toast("Cast voices locked — sending to Layer 03.", "ok");
+      go("layer-3");
+    };
+  }
+
   if (S.view === "layer-3") {
     const cap3 = () => {
       if ($("#l3_topic")) S.draft.topic = $("#l3_topic").value;
@@ -2150,9 +2983,11 @@ function wirePage() {
     $$("[data-l3-skill]").forEach(b => b.onclick = () => {
       cap3();
       const sid = b.dataset.l3Skill;
+      const sk = (S.video_skills || []).find(x => x.id === sid) || (S.l3.uploadedSkills || []).find(x => x.id === sid);
       S.draft.video_skill = sid;
       S.draft.visual_style = sid;
-      S.draft.visual_engine = "skill_2d";
+      S.draft.visual_engine = sk?.visual_engine || "skill_2d";
+      if (typeof sk?.captions === "boolean") S.draft.captions = sk.captions;
       render();
     });
     const activeSkill = () => {

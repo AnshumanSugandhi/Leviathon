@@ -12,6 +12,7 @@ LAYER_DEFS = [
     ("hooks", "01A · 10 Viral Hooks", "text", "Creative retention hooks, psychological angles & viral scoring"),
     ("story", "01B · Full Script & Storyboard", "text", "Structured JSON scene breakdown, voiceover & thumbnail prompts"),
     ("voice", "02 · Voiceover Synthesis", "tts", "Expressive narration + word-level timing for synced captions"),
+    ("director", "03A · 3D Shot Director (JSON)", "text", "Converts script + words.json into a validated Remotion 3D episode blueprint"),
     ("visuals", "03 · Visuals & 3D/AI Animation", "visual", "3D animation, AI video clips, or stylized motion scenes"),
     ("thumbnail", "04 · Thumbnail Art Studio", "image", "Bold high-contrast key art & hook typography for clicks"),
     ("seo", "05 · YT Titles & SEO Optimizer", "text", "Fast, quota-friendly titles, YouTube chapters, descriptions & tags"),
@@ -147,9 +148,12 @@ def call_provider_direct(entry: dict, model: str, prompt: str, schema: dict,
 
     # OpenAI-compatible (OpenRouter, Groq, OpenAI, DeepSeek, Ollama, LM Studio, Custom, etc.)
     headers = {"Authorization": f"Bearer {key}"} if key else {}
+    if p == "openrouter" or "openrouter.ai" in base:
+        headers["HTTP-Referer"] = "https://github.com/AnshumanSugandhi/Leviathon"
+        headers["X-Title"] = "Leviathon Studio"
     content = studio_ai._wrapped(prompt, schema)
     body = {"model": model, "messages": [{"role": "user", "content": content}], "stream": False}
-    mtok = max(512, min(8192, int(max_tokens or 2600)))
+    mtok = max(512, min(16384, int(max_tokens or 2600)))
     extras = [
         {"temperature": temperature, "max_tokens": mtok, "response_format": {"type": "json_object"}},
         {"max_tokens": mtok, "response_format": {"type": "json_object"}},
@@ -158,7 +162,7 @@ def call_provider_direct(entry: dict, model: str, prompt: str, schema: dict,
     ]
     r = None
     for extra in extras:
-        r = httpx.post(f"{base}/chat/completions", json={**body, **extra}, headers=headers, timeout=timeout or 90)
+        r = httpx.post(f"{base}/chat/completions", json={**body, **extra}, headers=headers, timeout=timeout or 180)
         if r.status_code == 402:
             m_aff = re.search(r"can only afford\s+(\d+)", r.text, re.I)
             cap = 0
@@ -170,7 +174,7 @@ def call_provider_direct(entry: dict, model: str, prompt: str, schema: dict,
                 r = httpx.post(
                     f"{base}/chat/completions",
                     json={**body, **{k: v for k, v in extra.items() if k != "max_tokens"}, "max_tokens": cap},
-                    headers=headers, timeout=timeout or 90,
+                    headers=headers, timeout=timeout or 180,
                 )
         if r.status_code not in (400, 422):
             break
@@ -209,7 +213,7 @@ def score_text_model(provider_id: str, model_id: str, layer_id: str) -> tuple[in
         return 55 + direct_bonus + free_penalty, "Available text model"
 
     if layer_id == "hooks":
-        if any(t in low for t in ("claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-fable-5", "gemini-4-neon", "claude-3.7", "claude-sonnet-4", "claude-4", "gpt-5")):
+        if any(t in low for t in ("claude-opus-4", "claude-opus-5", "claude-opus-5.5", "claude-sonnet-4", "claude-sonnet-5", "claude-sonnet-5.5", "claude-3.7", "gemini-2.5-pro", "gemini-4-neon", "gpt-5", "gpt-4.1")):
             return 100 + direct_bonus + free_penalty, "Top persuasive copy & viral retention scoring"
         if any(t in low for t in ("claude-haiku-5", "gpt-4o", "gpt-4.1", "grok-4", "gemini-4-carbon", "gemini-4-hydrogen")):
             return 94 + direct_bonus + free_penalty, "Creative punchy hook writer"
@@ -220,9 +224,9 @@ def score_text_model(provider_id: str, model_id: str, layer_id: str) -> tuple[in
         return 68 + direct_bonus + free_penalty, "Connected text model"
 
     # Layer 01B: Full Script & Scene Breakdown — prioritize structured JSON & narrative coherence
-    if any(t in low for t in ("claude-opus-5.5", "claude-sonnet-5.5", "claude-opus-5", "claude-sonnet-5", "gemini-4-neon", "gpt-5")):
+    if any(t in low for t in ("claude-opus-4", "claude-opus-5", "claude-opus-5.5", "claude-sonnet-4", "claude-sonnet-5", "claude-sonnet-5.5", "gemini-2.5-pro", "gemini-4-neon", "gpt-5", "gpt-4.1", "o3")):
         return 100 + direct_bonus + free_penalty, "Frontier narrative craft & structured scene precision"
-    if any(t in low for t in ("claude-fable-5", "claude-4", "claude-3.7", "claude-sonnet-4", "gemini-4-carbon")):
+    if any(t in low for t in ("claude-3.7", "claude-3.5-sonnet", "deepseek-r1", "deepseek-chat-v3", "qwen3-coder", "gemini-2.5-flash")):
         return 97 + direct_bonus + free_penalty, "Top-tier narrative coherence & JSON scenes"
     if any(t in low for t in ("claude-haiku-5", "gemini-4-hydrogen", "gpt-4.1", "gpt-4o", "o3", "o4", "deepseek-r1", "grok-4")):
         return 92 + direct_bonus + free_penalty, "Strong creative scriptwriter & structured JSON"
@@ -333,6 +337,9 @@ def _visual_candidates(pool: list, media: dict) -> list[dict]:
         "Free AI image scenes with Ken Burns 3D camera zoom — zero key needed")
     if cur_vp not in ("none", "gemini_omni", "openhiggsfield"):
         add(cur_vp, media.get("video_model") or cur_vp, f"{cur_vp} (Configured Video)", 94, "User-configured video generator")
+    add("remotion_3d", "remotion-three-2k", "Cartoon 3D World Engine (Three.js + Remotion · 2K)",
+        98 if cur_vp == "remotion_3d" else 93,
+        "2D bean-head characters in a painted 3D world with ink pass, DOF, and word-synced cameras")
     add("skill_2d", "skill-2d-cairo", "2D Studio Skill Engine (PyCairo 30fps Lip-Sync)", 96 if cur_ip == "skill_2d" else 90,
         "Full-body 2D animated puppets, unique Cast DNA & 30fps voiceover lip-sync (zero API keys needed)")
     add("hyperframes", "hyperframes-gsap", "HyperFrames HTML/GSAP Engine (24fps MP4)", 88 if cur_ip in ("hyperframes", "motion") else 85,
@@ -375,7 +382,7 @@ def recommend_for_layer(layer_id: str, pool: list | None = None, media: dict | N
     cfg = get_layers_config().get(layer_id) or {}
     mode = cfg.get("mode") if cfg.get("mode") in ("auto", "manual") else "auto"
 
-    if layer_id in ("hooks", "story", "seo"):
+    if layer_id in ("hooks", "story", "director", "seo"):
         cands = _pool_text_candidates(layer_id, pool)
     elif layer_id == "voice":
         cands = _voice_candidates(pool, media)
@@ -508,7 +515,7 @@ def test_layer(layer_id: str) -> dict:
     from pathlib import Path
     rec = recommend_for_layer(layer_id)
     sel = rec.get("selected") or {}
-    if layer_id in ("hooks", "story", "seo"):
+    if layer_id in ("hooks", "story", "director", "seo"):
         out, model, prov, tokens = call_layer_text(
             layer_id,
             'Return ONE JSON object {"ok": true}.',
@@ -541,3 +548,43 @@ def test_layer(layer_id: str) -> dict:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     raise ValueError(f"Unsupported layer test: {layer_id}")
+
+
+def call_vision_direct(prompt: str, image_path, model_override: str = "", timeout: float = 90.0) -> dict:
+    """Inspect a rendered QA contact sheet PNG using an OpenRouter/OpenAI-compatible vision model."""
+    import base64
+    from pathlib import Path
+    from . import providers
+
+    img_bytes = Path(image_path).read_bytes()
+    b64 = base64.b64encode(img_bytes).decode("ascii")
+    pool = [r for r in providers.ai_pool_raw() if r.get("enabled", True)]
+    entry = next((r for r in pool if r.get("provider") in ("openrouter", "openai")), None)
+    if not entry:
+        raise RuntimeError("No OpenRouter or OpenAI provider configured for vision QA.")
+    p = str(entry.get("provider") or "openrouter").lower()
+    _, default_base, _, _, default_model = studio_ai.PROVIDERS[p]
+    base = str(entry.get("base_url") or default_base).strip().rstrip("/")
+    key = str(entry.get("key") or "").strip()
+    model = str(model_override or (entry.get("models") or [default_model])[0] or "anthropic/claude-sonnet-4").strip()
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    if p == "openrouter" or "openrouter.ai" in base:
+        headers["HTTP-Referer"] = "https://github.com/AnshumanSugandhi/Leviathon"
+        headers["X-Title"] = "Leviathon Studio QA"
+    body = {
+        "model": model,
+        "max_tokens": 1200,
+        "temperature": 0.2,
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+            ],
+        }],
+    }
+    r = httpx.post(f"{base}/chat/completions", json=body, headers=headers, timeout=timeout)
+    if r.status_code != 200:
+        studio_ai._fail(r, model)
+    data = studio_ai._openai_body(r)
+    return studio_ai._parse(data["choices"][0]["message"].get("content"))

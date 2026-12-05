@@ -43,10 +43,12 @@ def create_video_job(options: dict) -> dict:
     chosen_hook = str(options.get("chosen_hook") or "").strip()[:160]
     notes = str(options.get("notes") or "").strip()[:300]
     style = str(options.get("style") or (sk["caption_style"] if sk else "bounce"))
-    captions = bool(options.get("captions", True))
+    default_caps = bool(sk.get("captions", True)) if sk else True
+    captions = bool(options.get("captions", default_caps))
     hook_text = str(options.get("hook_text") or "").strip()[:80]
     custom_voice = str(options.get("custom_voice") or "").strip()[:260]
-    default_hb = sk["hook_banner"] if sk else (visual_style not in ("explainer_hud", "cartoon_2d", "anime", "comic_noir"))
+    cast_voices = options.get("cast_voices") or {}
+    default_hb = sk["hook_banner"] if sk else (visual_style not in ("cartoon_3d", "flat_vector", "cartoon", "anime", "comic_book", "explainer_hud", "cartoon_2d", "comic_noir"))
     hook_banner = bool(options.get("hook_banner", default_hb))
     thumb_text = str(options.get("thumbnail_text") or "").strip()[:60]
     thumb_overlay = bool(options.get("thumbnail_overlay", True))
@@ -63,6 +65,7 @@ def create_video_job(options: dict) -> dict:
         "thumbnail_text": thumb_text, "thumbnail_overlay": thumb_overlay, "ai_model": ai_model,
         "post_accounts": post_accounts, "post_now": post_now,
         "custom_voice": custom_voice,
+        "cast_voices": cast_voices,
     }
     if script:
         opts["script"] = script
@@ -214,6 +217,7 @@ def run_video_job(job: dict):
             voice_style=voice_style,
             enabled=use_vo,
             custom_voice=str(o.get("custom_voice") or "").strip(),
+            cast_voices=o.get("cast_voices") or {},
             on_progress=lambda f: _set(stage="Layer 2 · Synthesizing Expressive Voiceover", progress=0.18 + 0.22 * f),
         )
         voiceovers = vo_res["voiceovers"]
@@ -234,20 +238,28 @@ def run_video_job(job: dict):
             voiceovers=voiceovers,
             video_skill=str(o.get("video_skill") or ""),
             story_seed=topic or (script.get("title") or "") or job["id"],
+            script=script,
+            words=words,
+            master_wav=str(vo_res.get("master_wav") or ""),
+            model_override=ai_model,
             on_progress=lambda f: _set(stage="Layer 3 · Generating Visuals & Animation", progress=0.42 + 0.34 * f),
         )
         assets = vis_res["assets"]
         layers_meta["visuals"].update(engine=vis_res["engine"], model=vis_res["model"], style_preset=vis_res["style_preset"])
 
-        _set(stage="Layer 3 · Rendering Video & Captions", progress=0.78)
         out = d / "clips" / "final.mp4"
         hook_txt = (str(o.get("hook_text") or "").strip() or chosen_hook or (script.get("title") or topic)) if o.get("hook_banner", True) else ""
-        visuals.render_video(
-            assets, voiceovers, words, out,
-            style=str(o.get("style", "bounce")),
-            hook=hook_txt, duration=total_dur, aspect=aspect, captions=bool(o.get("captions", True)),
-            sfx_preset=str(o.get("sfx_preset") or "cinematic_sfx"),
-        )
+        if vis_res.get("final_mp4") and Path(vis_res["final_mp4"]).is_file():
+            # Direct-final engines (e.g., remotion_3d) already output muxed final.mp4; do NOT overwrite via assemble_short()
+            _set(stage="Layer 3 · Final 3D Render Complete", progress=0.84)
+        else:
+            _set(stage="Layer 3 · Rendering Video & Captions", progress=0.78)
+            visuals.render_video(
+                assets, voiceovers, words, out,
+                style=str(o.get("style", "bounce")),
+                hook=hook_txt, duration=total_dur, aspect=aspect, captions=bool(o.get("captions", True)),
+                sfx_preset=str(o.get("sfx_preset") or "cinematic_sfx"),
+            )
         layers_meta["visuals"]["status"] = "done"
 
         _finish_layers_4_and_5(job, script, script_scenes, voiceovers, total_dur, hook_txt, _set)

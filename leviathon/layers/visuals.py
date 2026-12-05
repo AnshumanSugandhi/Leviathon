@@ -116,20 +116,42 @@ def styled_scenes(scenes: list, style_preset: str = "3d_animation") -> list:
 
 def generate_assets(scenes: list, job_dir: Path, aspect: str = "9:16", engine: str = "auto",
                     style_preset: str = "", on_progress=None, voiceovers: list | None = None,
-                    video_skill: str = "", story_seed: str = "") -> dict:
-    """Layer 3A: Render full 2D Skill scenes (with 30fps audio lip-sync) or AI key-art/video."""
+                    video_skill: str = "", story_seed: str = "", script: dict | None = None,
+                    words: list | None = None, master_wav: str = "", model_override: str = "") -> dict:
+    """Layer 3A: Route to Remotion 3D Cartoon World, PyCairo 2D Skills, or AI key-art/video.
+
+    Fixes vs original Leviathon:
+    - Respects each skill's declared `visual_engine` instead of hijacking every skill into PyCairo `skill_2d`.
+    - Adds first-class `remotion_3d` routing returning a ready-to-publish `final_mp4`.
+    """
     rec = router.recommend_for_layer("visuals")
     sel = rec.get("selected") or {}
     cfg = rec.get("override") or {}
     caller_auto = (not engine or engine == "auto")
-    resolved_engine = engine if not caller_auto else (sel.get("engine") or "auto")
+    raw_preset = style_preset if style_preset != "" else (cfg.get("style_preset") or "3d_animation")
+    norm_skill = skills.normalize_skill_id(video_skill or raw_preset)
+    sk = skills.get_skill(norm_skill) if norm_skill else None
+    skill_engine = str(sk.get("visual_engine") or "").strip() if sk else ""
+
+    resolved_engine = engine if not caller_auto else (skill_engine or sel.get("engine") or "auto")
     if resolved_engine == "motion":
         resolved_engine = "hyperframes"
     resolved_model = sel.get("model") or "" if resolved_engine == sel.get("engine") else ""
-    raw_preset = style_preset if style_preset != "" else (cfg.get("style_preset") or "3d_animation")
-    norm_skill = skills.normalize_skill_id(video_skill or raw_preset)
 
-    if resolved_engine == "skill_2d" or (caller_auto and norm_skill):
+    if resolved_engine == "remotion_3d":
+        from ..remotion_3d import renderer as remotion_renderer
+        return remotion_renderer.render_episode(
+            script=script or {"title": story_seed or "Cartoon 3D Short", "scenes": scenes},
+            words=words or [],
+            voiceovers=voiceovers or [],
+            job_dir=job_dir,
+            aspect=aspect,
+            model_override=model_override,
+            master_wav=master_wav,
+            on_progress=on_progress,
+        )
+
+    if resolved_engine == "skill_2d":
         sid = norm_skill or "horror_cutout_studio"
         assets = skill_director.render_all(
             scenes,
