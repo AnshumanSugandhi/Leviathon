@@ -1,8 +1,10 @@
 """Stateless multi-provider LLM client (Groq, Gemini, OpenRouter) with strict JSON output."""
 from __future__ import annotations
 
+import base64
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -111,6 +113,79 @@ def _call_openrouter(prompt: str, model: str, temperature: float, max_tokens: in
     content = body["choices"][0]["message"]["content"]
     tokens = int((body.get("usage") or {}).get("total_tokens") or 0)
     return parse_json_payload(content), tokens
+
+
+def call_vision_direct(
+    prompt: str,
+    image_path: Path,
+    model_override: str = "",
+) -> dict[str, Any]:
+    """Multimodal JSON call for QA: sends a rendered contact sheet to OpenRouter or Gemini."""
+    image_path = Path(image_path)
+    if not image_path.is_file():
+        raise LLMError(f"Image not found: {image_path}")
+    b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    model = model_override or "google/gemini-2.5-flash"
+
+    if settings.openrouter_api_key:
+        r = httpx.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {settings.openrouter_api_key}",
+                "HTTP-Referer": "https://github.com/AnshumanSugandhi/Leviathon",
+                "X-Title": "Leviathon Studio",
+            },
+            json={
+                "model": model,
+                "temperature": 0.2,
+                "max_tokens": 1024,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": f"data:image/png;base64,{b64}"},
+                            },
+                        ],
+                    }
+                ],
+            },
+            timeout=150,
+        )
+        if r.status_code != 200:
+            raise LLMError(f"OpenRouter vision HTTP {r.status_code}: {r.text[:300]}")
+        content = r.json()["choices"][0]["message"]["content"]
+        return parse_json_payload(content)
+
+    if settings.gemini_api_key:
+        gemini_model = model if model.startswith("gemini") else "gemini-2.5-flash"
+        r = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent",
+            headers={"x-goog-api-key": settings.gemini_api_key},
+            json={
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"text": prompt},
+                            {"inline_data": {"mime_type": "image/png", "data": b64}},
+                        ],
+                    }
+                ],
+                "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+            },
+            timeout=150,
+        )
+        if r.status_code != 200:
+            raise LLMError(f"Gemini vision HTTP {r.status_code}: {r.text[:300]}")
+        body = r.json()
+        text = "".join(p.get("text", "") for p in body["candidates"][0]["content"]["parts"])
+        return parse_json_payload(text)
+
+    raise LLMError("No vision-capable provider configured (set OPENROUTER_API_KEY or GEMINI_API_KEY).")
 
 
 def call_json_llm(

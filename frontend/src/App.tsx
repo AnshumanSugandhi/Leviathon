@@ -249,10 +249,10 @@ export const App: React.FC = () => {
 
       {tab === "colab" && (
         <div style={cardStyle}>
-          <h2 style={{ marginTop: 0, fontSize: 17 }}>Google Colab T4 GPU Layer 3 Worker</h2>
+          <h2 style={{ marginTop: 0, fontSize: 17 }}>Google Colab T4 GPU Worker (TTS + Remotion 3D)</h2>
           <p style={{ fontSize: 13, color: "#94a3b8", marginTop: 0 }}>
-            Run <code>colab/leviathon_layer3_gpu_worker.ipynb</code> on Google Colab with a free T4 GPU, then paste the
-            Cloudflare Tunnel HTTPS URL below to offload Remotion 3D rendering off your laptop.
+            Run <code>colab/leviathon_unified_colab_gpu_worker.ipynb</code> on Google Colab with a free T4 GPU, then paste the
+            Cloudflare Tunnel HTTPS URL below to offload XTTS-v2 voice cloning and Remotion 3D rendering off your laptop.
           </p>
           <div style={{ display: "flex", gap: 10, marginBottom: 12 }}>
             <input

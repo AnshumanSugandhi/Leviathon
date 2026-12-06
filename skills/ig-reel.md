@@ -3,7 +3,7 @@ id: ig_reel
 name: Instagram Reels & Caption Engine
 category: social
 badge: IG Hooks · Caption · Retention
-desc: High-retention Instagram Reels hook craft, anti-slop human voice, and ...more-surviving captions with 3 focused hashtags.
+desc: High-retention Instagram Reels hook craft, anti-slop human voice, and first-line captions that survive the "...more" cut with 3 focused hashtags.
 layers: [story, publish]
 visual_engine: remotion_3d
 visual_style: cartoon_3d

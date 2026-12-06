@@ -274,6 +274,17 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         })
 
     # Enforce strict monotonic contiguous frame boundaries [0 .. total_frames]
+    if not cleaned_shots:
+        cleaned_shots = [{
+            "id": "shot_01", "a": 0, "b": total_frames,
+            "set_id": default_set, "light": "day", "camera_preset": "establishing_wide",
+            "camera_roll_deg": 0.0, "dof_blur_px": 0.0, "xfade": False,
+            "flash_at_start": False, "impact_kick": False, "foreground_prop": "",
+            "crowd_mode": "none",
+            "actors": [{"cast_id": cast[0]["id"], "anchor": ASSET_CATALOG["sets"][default_set]["anchors"][0],
+                        "expression": "neutral", "action": "talk", "facing": "camera"}],
+            "sfx": [], "beat_note": "Fallback shot",
+        }]
     cleaned_shots.sort(key=lambda x: x["a"])
     cleaned_shots[0]["a"] = 0
     for i in range(1, len(cleaned_shots)):

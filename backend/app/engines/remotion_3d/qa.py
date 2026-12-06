@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from .. import router
+from ...core import llm
 
 
 def build_contact_sheet(still_paths: list[Path], out_path: Path, cols: int = 3) -> Path | None:
@@ -42,7 +42,7 @@ def run_vision_qa(contact_sheet: Path, blueprint: dict, model_override: str = ""
         'Return JSON: {"ok": true/false, "score": 1-10, "issues": ["shot_XX: concise fix"]}.'
     )
     try:
-        res = router.call_vision_direct(
+        res = llm.call_vision_direct(
             prompt=prompt,
             image_path=contact_sheet,
             model_override=model_override,

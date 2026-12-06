@@ -49,7 +49,9 @@ export interface EpisodeBlueprint {
   shots: ShotSpec[];
 }
 
-export interface EpisodeProps {
+// Type alias (not interface) so Remotion's `Composition` generic constraint
+// `Record<string, unknown>` is satisfied without losing prop typing.
+export type EpisodeProps = {
   blueprint: EpisodeBlueprint;
   words: WordTiming[];
-}
+};
