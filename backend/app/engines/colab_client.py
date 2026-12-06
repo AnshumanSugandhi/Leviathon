@@ -22,6 +22,19 @@ def _base_url(url: str | None = None) -> str:
     return (url or get_colab_url()).strip().rstrip("/")
 
 
+def _ping_alive(base: str, timeout_s: float = 6.0) -> bool | None:
+    """True/False if the worker's trivial `/ping` answers, None if it does not exist (old worker)."""
+    try:
+        r = httpx.get(f"{base}/ping", timeout=httpx.Timeout(timeout_s, connect=min(6.0, timeout_s)))
+        if r.status_code == 200:
+            return True
+        if r.status_code == 404:
+            return None
+        return False
+    except Exception:
+        return False
+
+
 def probe_colab(url: str | None = None, timeout_s: float = 6.0) -> dict[str, Any]:
     """Single `/health` probe with timing + a human-readable reason on failure."""
     base = _base_url(url)
@@ -44,10 +57,22 @@ def probe_colab(url: str | None = None, timeout_s: float = 6.0) -> dict[str, Any
                 return info
             info.update({k: v for k, v in data.items() if k not in ("connected", "url")})
             info["connected"] = True
+            if data.get("ok") is False:
+                info["connected"] = False
+                info["reason"] = f"Worker /health reported a degraded state: {data.get('error') or 'unknown'}"
         elif resp.status_code in (502, 503, 504, 530):
             info["reason"] = f"HTTP {resp.status_code} - the tunnel is up but no worker is listening (Colab cell 5 crashed or the runtime restarted)."
         else:
-            info["reason"] = f"HTTP {resp.status_code}"
+            alive = _ping_alive(base, timeout_s)
+            if alive is True:
+                info["reason"] = (
+                    f"HTTP {resp.status_code} from /health, but the worker process is alive. "
+                    "Re-run Cell 4 then Cell 5 in Colab to load the hardened health check."
+                )
+            elif alive is False:
+                info["reason"] = f"HTTP {resp.status_code} from /health (worker not responding on /ping either)."
+            else:
+                info["reason"] = f"HTTP {resp.status_code}"
     except httpx.ConnectTimeout:
         info["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
         info["reason"] = (
