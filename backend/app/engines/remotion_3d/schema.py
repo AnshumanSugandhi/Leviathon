@@ -250,6 +250,25 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                 "cast_id": cid, "anchor": anc, "expression": expr,
                 "action": act, "facing": str(a.get("facing") or "camera")[:16],
             })
+
+        # Two actors on one anchor (or one cast member listed twice) render as overlapping bodies.
+        # Rather than trusting the prompt, move the duplicate to the next free anchor of this set.
+        used_anchors: set[str] = set()
+        used_cast: set[str] = set()
+        staged = []
+        for a in actors:
+            if a["cast_id"] in used_cast:
+                continue
+            anchor = a["anchor"] if a["anchor"] not in used_anchors else next(
+                (cand for cand in anchors if cand not in used_anchors), ""
+            )
+            if not anchor:
+                continue
+            used_anchors.add(anchor)
+            used_cast.add(a["cast_id"])
+            staged.append({**a, "anchor": anchor})
+        actors = staged
+
         if not actors:
             actors = [{"cast_id": cast[0]["id"], "anchor": anchors[0], "expression": "neutral", "action": "talk", "facing": "camera"}]
 
