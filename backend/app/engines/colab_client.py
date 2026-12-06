@@ -22,10 +22,23 @@ def _base_url(url: str | None = None) -> str:
     return (url or get_colab_url()).strip().rstrip("/")
 
 
+def _tunnel_headers(base: str) -> dict[str, str]:
+    """ngrok's free tier serves an HTML warning page unless this header is present."""
+    try:
+        host = httpx.URL(base).host or ""
+    except Exception:
+        host = ""
+    return {"ngrok-skip-browser-warning": "true"} if "ngrok" in str(host) else {}
+
+
 def _ping_alive(base: str, timeout_s: float = 6.0) -> bool | None:
     """True/False if the worker's trivial `/ping` answers, None if it does not exist (old worker)."""
     try:
-        r = httpx.get(f"{base}/ping", timeout=httpx.Timeout(timeout_s, connect=min(6.0, timeout_s)))
+        r = httpx.get(
+            f"{base}/ping",
+            headers=_tunnel_headers(base),
+            timeout=httpx.Timeout(timeout_s, connect=min(6.0, timeout_s)),
+        )
         if r.status_code == 200:
             return True
         if r.status_code == 404:
@@ -46,7 +59,7 @@ def probe_colab(url: str | None = None, timeout_s: float = 6.0) -> dict[str, Any
     try:
         timeout = httpx.Timeout(timeout_s, connect=min(6.0, timeout_s))
         with httpx.Client(timeout=timeout) as client:
-            resp = client.get(f"{base}/health")
+            resp = client.get(f"{base}/health", headers=_tunnel_headers(base))
         info["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
         info["status_code"] = resp.status_code
         if resp.status_code == 200:
@@ -211,6 +224,7 @@ def synthesize_tts_on_colab(
                 "engine": engine,
             },
             # First call loads the XTTS-v2 checkpoint (~2 GB) on a cold worker.
+            headers=_tunnel_headers(base),
             timeout=600,
         )
         if r.status_code == 200 and len(r.content) > 1000:
@@ -255,7 +269,9 @@ def render_on_colab(
             "audio": ("mix.wav", af, "audio/wav"),
         }
         data = {"scale": str(scale)}
-        start = httpx.post(f"{base}/render", files=files, data=data, timeout=300)
+        start = httpx.post(
+            f"{base}/render", files=files, data=data, headers=_tunnel_headers(base), timeout=300
+        )
 
     if start.status_code != 200:
         detail = start.text[:500]
@@ -277,7 +293,7 @@ def render_on_colab(
 
     while time.time() < deadline:
         try:
-            st = httpx.get(f"{base}/render/{job_id}", timeout=30)
+            st = httpx.get(f"{base}/render/{job_id}", headers=_tunnel_headers(base), timeout=30)
         except Exception as e:  # transient tunnel/network blip; keep polling
             consecutive_errors += 1
             last_status = f"poll error: {e}"
@@ -313,7 +329,12 @@ def render_on_colab(
         raise RuntimeError(f"Colab GPU render timed out after {timeout_s}s (last status: {last_status}).")
 
     _stage("Downloading the rendered MP4 from Colab", 0.98)
-    with httpx.stream("GET", f"{base}/render/{job_id}/result", timeout=timeout_s) as resp:
+    with httpx.stream(
+        "GET",
+        f"{base}/render/{job_id}/result",
+        headers=_tunnel_headers(base),
+        timeout=timeout_s,
+    ) as resp:
         if resp.status_code != 200:
             detail = resp.read().decode("utf-8", errors="ignore")[:400]
             raise RuntimeError(f"Colab GPU result download failed (HTTP {resp.status_code}): {detail}")

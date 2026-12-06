@@ -39,7 +39,8 @@ Leviathon/
    npm run dev
    ```
 3. **Layer 2 & 3 GPU offload (free Colab T4)**:
-   - Open `colab/leviathon_unified_colab_gpu_worker.ipynb` in Google Colab (T4 GPU), run all cells, paste the `https://*.trycloudflare.com` URL into the **Colab GPU** tab.
+   - Open `colab/leviathon_unified_colab_gpu_worker.ipynb` in Google Colab (T4 GPU), run Cells 1→6, paste the printed tunnel URL into the **Colab GPU** tab. The URL is remembered in `data/colab_worker_url.txt`, so a backend restart keeps it.
+   - Cell 6 uses a **cloudflared quick tunnel** and falls back to **ngrok** when Cloudflare rate-limits it (HTTP 429). Add a `NGROK_AUTHTOKEN` Colab secret to enable the fallback, and `NGROK_DOMAIN` (free static `*.ngrok-free.app` domain) to get a URL that survives runtime restarts.
    - The unified worker serves **`POST /tts`** (XTTS-v2 voice cloning / optional Indic-Parler-TTS) and **`POST /render`** (Remotion 3D) on one tunnel.
    - **Local fallback**: Run `npm install` inside `engines/remotion-3d`.
 
