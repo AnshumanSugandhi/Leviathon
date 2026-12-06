@@ -7,6 +7,22 @@ import { grassHD, cobbleHD, stoneHD, planksHD, roofHD, facadeHD, cloudHD, CLOUD_
 export type Vec3 = [number, number, number];
 
 export const SET_ANCHORS: Record<string, Record<string, Vec3>> = {
+  office_interior: {
+    bunty_desk: [-3.2, 0, 1.2],
+    boss_cabin: [4.2, 0, -3.5],
+    conference_table: [0, 0, -1.2],
+    cubicle_aisle: [0, 0, 3.2],
+    watercooler: [-6.5, 0, -2.5],
+    whiteboard_front: [-4.0, 0, -4.4],
+  },
+  indian_street_view: {
+    sidewalk_left: [-6.0, 0.22, 1.5],
+    crosswalk_center: [0, 0.02, 0],
+    chai_stall: [-5.8, 0.22, -4.2],
+    bus_stop: [6.0, 0.22, 2.2],
+    shopfront_right: [5.8, 0.22, -3.5],
+    alley_entrance: [-2.5, 0.02, -7.0],
+  },
   town_river: {
     bridge_west: [-6, 1.8, 0],
     bridge_center: [0, 1.8, 0],
@@ -67,6 +83,148 @@ function addHouse(root: THREE.Group, x: number, z: number, w: number, h: number,
   root.add(g);
 }
 
+function addOfficeDesk(root: THREE.Group, x: number, z: number, rotY: number, woodMat: THREE.Material) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = rotY;
+
+  const top = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.1, 1.05), woodMat);
+  top.position.set(0, 0.78, 0);
+  top.castShadow = true;
+  top.receiveShadow = true;
+  g.add(top);
+
+  const legMat = lam(null, "#2e3545");
+  for (const lx of [-0.95, 0.95]) {
+    for (const lz of [-0.42, 0.42]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.76, 0.08), legMat);
+      leg.position.set(lx, 0.38, lz);
+      leg.castShadow = true;
+      g.add(leg);
+    }
+  }
+
+  // Monitor + glowing screen
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.12), legMat);
+  stand.position.set(0, 0.94, -0.22);
+  g.add(stand);
+
+  const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.52, 0.06), legMat);
+  bezel.position.set(0, 1.24, -0.24);
+  bezel.castShadow = true;
+  g.add(bezel);
+
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.78, 0.44),
+    new THREE.MeshBasicMaterial({ color: "#7cc8ff" }),
+  );
+  screen.position.set(0, 1.24, -0.205);
+  g.add(screen);
+
+  // Cubicle divider panel
+  const divider = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.45, 0.09), lam(null, "#60708a"));
+  divider.position.set(0, 0.725, -0.56);
+  divider.castShadow = true;
+  divider.receiveShadow = true;
+  g.add(divider);
+
+  // Office swivel chair
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.1, 0.58), lam(null, "#293244"));
+  seat.position.set(0, 0.48, 0.75);
+  g.add(seat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.65, 0.09), lam(null, "#293244"));
+  back.position.set(0, 0.82, 1.02);
+  g.add(back);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.46, 8), legMat);
+  stem.position.set(0, 0.23, 0.75);
+  g.add(stem);
+
+  root.add(g);
+}
+
+function addPottedPlant(root: THREE.Group, x: number, z: number, scale = 1.0) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.scale.setScalar(scale);
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.55, 10), lam(null, "#b86342"));
+  pot.position.y = 0.275;
+  pot.castShadow = true;
+  g.add(pot);
+  const leafMat = lam(null, "#2f7d4a");
+  for (let i = 0; i < 4; i++) {
+    const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36 - i * 0.04, 0), leafMat);
+    bush.position.set(Math.cos(i * 1.6) * 0.14, 0.72 + i * 0.18, Math.sin(i * 1.6) * 0.14);
+    bush.castShadow = true;
+    g.add(bush);
+  }
+  root.add(g);
+}
+
+function addStreetLamp(root: THREE.Group, x: number, z: number, light: "day" | "golden") {
+  const g = new THREE.Group();
+  g.position.set(x, 0.2, z);
+  const poleMat = lam(null, "#2c3340");
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 5.2, 8), poleMat);
+  pole.position.y = 2.6;
+  pole.castShadow = true;
+  g.add(pole);
+
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.1, 0.1), poleMat);
+  arm.position.set(x < 0 ? 0.5 : -0.5, 5.15, 0);
+  g.add(arm);
+
+  const bulbCol = light === "golden" ? "#ffd27a" : "#fff8e8";
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshBasicMaterial({ color: bulbCol }));
+  lamp.position.set(x < 0 ? 0.95 : -0.95, 4.98, 0);
+  lamp.layers.set(NOINK);
+  g.add(lamp);
+  root.add(g);
+}
+
+function addShopBuilding(
+  root: THREE.Group,
+  x: number,
+  z: number,
+  w: number,
+  h: number,
+  d: number,
+  rotY: number,
+  wall: string,
+  awningCol: string,
+  signCol: string,
+  idx: number,
+) {
+  const g = new THREE.Group();
+  g.position.set(x, 0.2, z);
+  g.rotation.y = rotY;
+
+  const fac = facadeHD(`shop_${idx}_${w}_${h}`, w, h, { wall, shutter: "#374f6b", door: true, timber: false, brick: idx % 2 === 0 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lam(fac));
+  body.position.y = h / 2;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  // Parapet roofline
+  const parapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, 0.55, d + 0.3), lam(null, "#d9cbb5"));
+  parapet.position.y = h + 0.25;
+  g.add(parapet);
+
+  // Slanted striped shop awning
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.16, 1.5), lam(null, awningCol));
+  awning.position.set(0, 3.05, d / 2 + 0.65);
+  awning.rotation.x = 0.26;
+  awning.castShadow = true;
+  g.add(awning);
+
+  // Glowing shop signboard
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.72, 0.18), new THREE.MeshBasicMaterial({ color: signCol }));
+  sign.position.set(0, 3.72, d / 2 + 0.12);
+  g.add(sign);
+
+  root.add(g);
+}
+
 /** Build a stylized 5-stop sky dome on the NOINK layer using untone() so Neutral tone-mapping hits exact target colours. */
 export function buildSkyDome(light: "day" | "golden"): THREE.Mesh {
   const look = LOOK[light];
@@ -115,7 +273,7 @@ function addClouds(root: THREE.Group, light: "day" | "golden") {
   });
 }
 
-/** Build one of the 5 modular Cartoon 3D sets with painted textures and two-tone shading. */
+/** Build one of the 7 modular Cartoon 3D sets with painted textures and two-tone shading. */
 export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
   const root = new THREE.Group();
   root.add(buildSkyDome(light));
@@ -126,8 +284,153 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
   const stoneMat = lam(rep(stoneHD("stoneHD"), 3, 2));
   const plankMat = lam(rep(planksHD(), 6, 2));
 
-  if (setId === "town_river") {
-    // River + embankments + wooden bridge + European brick/cream town
+  if (setId === "office_interior") {
+    // Corporate / Startup Office Interior (ChupChaap & Bunty episodes)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(26, 22), lam(rep(planksHD(), 8, 6), "#d6c3a5"));
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    root.add(floor);
+
+    // Back wall + side walls
+    const wallMat = lam(null, "#e8e3d8");
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(24, 7.5, 0.5), wallMat);
+    backWall.position.set(0, 3.75, -6.5);
+    backWall.receiveShadow = true;
+    root.add(backWall);
+
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 7.5, 18), wallMat);
+    leftWall.position.set(-10.5, 3.75, 1.5);
+    leftWall.receiveShadow = true;
+    root.add(leftWall);
+
+    // Panoramic window pane on back-left showing sky + distant office towers
+    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.4, 0.25), lam(null, "#2e3646"));
+    winFrame.position.set(-4.2, 3.6, -6.2);
+    root.add(winFrame);
+    const winGlass = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.2, 3.0),
+      new THREE.MeshBasicMaterial({ color: light === "golden" ? "#ffb978" : "#9fd0f5" }),
+    );
+    winGlass.position.set(-4.2, 3.6, -6.06);
+    root.add(winGlass);
+
+    // Glass-walled Boss Cabin on back-right
+    const glassMat = new THREE.MeshLambertMaterial({ color: "#b6dce8", transparent: true, opacity: 0.32 });
+    const cabinFront = new THREE.Mesh(new THREE.BoxGeometry(6.2, 4.4, 0.12), glassMat);
+    cabinFront.position.set(4.5, 2.2, -1.6);
+    root.add(cabinFront);
+    const cabinFrameTop = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.18, 0.22), lam(null, "#2c3442"));
+    cabinFrameTop.position.set(4.5, 4.4, -1.6);
+    root.add(cabinFrameTop);
+    const bossDesk = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 1.2), lam(null, "#5e3d2a"));
+    bossDesk.position.set(4.5, 0.425, -3.9);
+    bossDesk.castShadow = true;
+    bossDesk.receiveShadow = true;
+    root.add(bossDesk);
+
+    // Conference table center
+    const confTop = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, 1.5), lam(null, "#7c5439"));
+    confTop.position.set(0, 0.82, -1.2);
+    confTop.castShadow = true;
+    confTop.receiveShadow = true;
+    root.add(confTop);
+    const confBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.76, 0.55), lam(null, "#2f3645"));
+    confBase.position.set(0, 0.38, -1.2);
+    root.add(confBase);
+
+    // Cubicle desks (Bunty + coworkers)
+    addOfficeDesk(root, -3.2, 1.4, 0, plankMat);
+    addOfficeDesk(root, -6.2, 1.4, 0, plankMat);
+    addOfficeDesk(root, 3.4, 2.2, Math.PI, plankMat);
+
+    // Whiteboard with bright unlit surface
+    const wbFrame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.9, 0.12), lam(null, "#334155"));
+    wbFrame.position.set(-4.0, 2.6, -6.15);
+    root.add(wbFrame);
+    const wbFace = new THREE.Mesh(new THREE.PlaneGeometry(3.15, 1.68), new THREE.MeshBasicMaterial({ color: "#f8fafc" }));
+    wbFace.position.set(-4.0, 2.6, -6.08);
+    root.add(wbFace);
+
+    // Watercooler + indoor potted plants
+    const coolerBase = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.15, 0.62), lam(null, "#e2e8f0"));
+    coolerBase.position.set(-7.2, 0.575, -3.2);
+    coolerBase.castShadow = true;
+    root.add(coolerBase);
+    const jug = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.55, 10), new THREE.MeshBasicMaterial({ color: "#7dd3fc" }));
+    jug.position.set(-7.2, 1.42, -3.2);
+    root.add(jug);
+
+    addPottedPlant(root, -8.5, -5.0, 1.1);
+    addPottedPlant(root, 8.2, -5.0, 1.15);
+    addPottedPlant(root, 1.2, -5.5, 0.9);
+  } else if (setId === "indian_street_view") {
+    // Rich Multi-Layered Street View (asphalt road, crosswalk, raised sidewalks, shops, chai stall, streetlamps)
+    const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(14, 140), lam(null, "#393e4a"));
+    asphalt.rotation.x = -Math.PI / 2;
+    asphalt.receiveShadow = true;
+    root.add(asphalt);
+
+    // White dashed center line + zebra crosswalk stripes
+    const paintMat = new THREE.MeshBasicMaterial({ color: "#f1f5f9" });
+    for (let z = -36; z <= 36; z += 5.5) {
+      if (Math.abs(z) < 4) continue;
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 2.4), paintMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.position.set(0, 0.015, z);
+      root.add(dash);
+    }
+    for (let cx = -4.2; cx <= 4.2; cx += 1.4) {
+      const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 3.2), paintMat);
+      stripe.rotation.x = -Math.PI / 2;
+      stripe.position.set(cx, 0.018, 0);
+      root.add(stripe);
+    }
+
+    // Raised tiled sidewalks on both sides
+    for (const side of [-1, 1]) {
+      const walk = new THREE.Mesh(new THREE.BoxGeometry(10, 0.22, 140), cobbleMat);
+      walk.position.set(side * 11.2, 0.11, 0);
+      walk.receiveShadow = true;
+      root.add(walk);
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.24, 140), stoneMat);
+      curb.position.set(side * 6.3, 0.12, 0);
+      root.add(curb);
+    }
+
+    // Left-side shops + Chai Stall awning
+    addShopBuilding(root, -11.8, -5.5, 7.6, 8.2, 6.2, Math.PI / 2, "#e5c89e", "#d94e34", "#fbbf24", 41);
+    addShopBuilding(root, -11.8, 5.2, 7.2, 9.4, 6.2, Math.PI / 2, "#d49a79", "#2a7b6f", "#38bdf8", 42);
+    addShopBuilding(root, -11.8, -16.0, 8.0, 8.8, 6.2, Math.PI / 2, "#dfd2ba", "#b8563c", "#f97316", 43);
+
+    // Right-side shops + Bus Stop shelter
+    addShopBuilding(root, 11.8, -4.5, 7.8, 8.6, 6.2, -Math.PI / 2, "#e0ccb0", "#2f6b9a", "#facc15", 44);
+    addShopBuilding(root, 11.8, 6.5, 7.4, 9.8, 6.2, -Math.PI / 2, "#c87454", "#9a3412", "#4ade80", 45);
+    addShopBuilding(root, 11.8, -15.5, 7.8, 7.8, 6.2, -Math.PI / 2, "#e8dcc4", "#4f46e5", "#fb7185", 46);
+
+    // Chai Stall counter on left sidewalk
+    const stallCounter = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.05, 2.4), plankMat);
+    stallCounter.position.set(-7.1, 0.72, -4.2);
+    stallCounter.castShadow = true;
+    root.add(stallCounter);
+
+    // Bus stop bench + roof on right sidewalk
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.45, 2.4), plankMat);
+    bench.position.set(7.2, 0.44, 2.2);
+    bench.castShadow = true;
+    root.add(bench);
+    const shelterRoof = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 3.2), lam(null, "#2f5d8c"));
+    shelterRoof.position.set(7.3, 2.75, 2.2);
+    shelterRoof.castShadow = true;
+    root.add(shelterRoof);
+
+    // Streetlamps & roadside potted trees
+    addStreetLamp(root, -6.5, -10, light);
+    addStreetLamp(root, -6.5, 4, light);
+    addStreetLamp(root, 6.5, -6, light);
+    addStreetLamp(root, 6.5, 8, light);
+    addPottedPlant(root, -7.2, 1.2, 1.2);
+    addPottedPlant(root, 7.2, -1.6, 1.2);
+  } else if (setId === "town_river") {
     const river = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 240),
       new THREE.MeshBasicMaterial({ color: untone(LOOK[light].water.mid) }),
@@ -183,7 +486,6 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
     pathMesh.position.set(0, 0.02, 0);
     pathMesh.receiveShadow = true;
     root.add(pathMesh);
-    // Swing A-frame (two legs at each end, wide crossbar)
     const beamMat = lam(rep(planksHD(), 2, 1));
     const bar = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.24, 0.24), beamMat);
     bar.position.set(0, 4.2, 0);
@@ -214,7 +516,6 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
     bench.castShadow = true;
     bench.receiveShadow = true;
     root.add(bench);
-    // Unlit chalkboard so side sunlight never washes it out
     const board = new THREE.Mesh(
       new THREE.BoxGeometry(3.6, 2.0, 0.12),
       new THREE.MeshBasicMaterial({ color: "#273b32" }),
@@ -222,7 +523,6 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
     board.position.set(-3.5, 2.8, -5.6);
     root.add(board);
   } else {
-    // stage_plaza
     const plaza = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), cobbleMat);
     plaza.rotation.x = -Math.PI / 2;
     plaza.receiveShadow = true;

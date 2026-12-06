@@ -1,4 +1,4 @@
-"""HTTP bridge to offload Layer 3 Remotion 3D rendering to a Google Colab T4 GPU Worker."""
+"""HTTP bridge to offload Layer 2 (Free GPU TTS: XTTS-v2 / Indic-Parler-TTS) and Layer 3 (Remotion 3D) to Google Colab T4 GPU."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -21,6 +21,40 @@ def check_colab_health(url: str | None = None) -> dict[str, Any]:
         return {"connected": False, "url": base, "reason": f"HTTP {r.status_code}"}
     except Exception as e:
         return {"connected": False, "url": base, "reason": str(e)}
+
+
+def synthesize_tts_on_colab(
+    text: str,
+    out_wav: Path,
+    speaker: str = "narrator",
+    emotion: str = "neutral",
+    lang: str = "hinglish",
+    engine: str = "xtts_v2",
+    url: str | None = None,
+) -> bool:
+    """Generate free GPU voice-cloned/emotion-styled speech on Colab (XTTS-v2 or Indic-Parler-TTS)."""
+    base = (url or get_colab_url()).strip().rstrip("/")
+    if not base or not text.strip():
+        return False
+    try:
+        r = httpx.post(
+            f"{base}/tts",
+            json={
+                "text": text,
+                "speaker": speaker,
+                "emotion": emotion,
+                "lang": lang,
+                "engine": engine,
+            },
+            timeout=120,
+        )
+        if r.status_code == 200 and len(r.content) > 1000:
+            out_wav.parent.mkdir(parents=True, exist_ok=True)
+            out_wav.write_bytes(r.content)
+            return True
+    except Exception:
+        return False
+    return False
 
 
 def render_on_colab(

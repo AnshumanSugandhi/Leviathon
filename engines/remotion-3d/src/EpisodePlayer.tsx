@@ -15,7 +15,7 @@ import {
 } from "./actors";
 import { LIGHTS, LOOK } from "./lights";
 import { TONE, CHAR } from "./shade";
-import type { EpisodeProps, ShotSpec, CastMember, ShotActor } from "./types";
+import type { EpisodeProps, ShotSpec, CastMember, ShotActor, WordTiming } from "./types";
 
 function smootherstep(t: number): number {
   const x = Math.max(0, Math.min(1, t));
@@ -51,7 +51,7 @@ function syncLightingUniforms(light: "day" | "golden") {
 }
 
 function resolveAnchor(setId: string, anchorName: string, idx: number, total: number): Vec3 {
-  const setAnchors = SET_ANCHORS[setId] || SET_ANCHORS.town_river;
+  const setAnchors = SET_ANCHORS[setId] || SET_ANCHORS.office_interior;
   const base = setAnchors[anchorName] || Object.values(setAnchors)[0] || [0, 0, 0];
   const spread = (idx - (total - 1) / 2) * 1.8;
   return [base[0] + spread, base[1], base[2]];
@@ -149,21 +149,19 @@ const ActorCard: React.FC<ActorCardProps> = ({
     [member?.outfit_color, member?.hat, seed],
   );
 
-  // Quantize to 15fps for crisp stepped cartoon cadence while keeping renders fast
-  const animTick = Math.floor(frame / 2) * 2;
-
+  // Full smooth 30fps motion (no jittery low-fps stepping)
   const { cardMat, tex } = useMemo(() => {
     const t = drawActorTexture(
       outfit,
       mapExpr(actor.expression),
       actor.action,
       actor.facing || "camera",
-      animTick,
+      frame,
       seed,
     );
     const m = createActorMaterial(t, renderHeight);
     return { cardMat: m, tex: t };
-  }, [outfit, actor.expression, actor.action, actor.facing, animTick, seed, renderHeight]);
+  }, [outfit, actor.expression, actor.action, actor.facing, frame, seed, renderHeight]);
 
   const blobMat = useMemo(() => createContactBlobMaterial(light), [light]);
 
@@ -182,20 +180,16 @@ const ActorCard: React.FC<ActorCardProps> = ({
   }, [blobMat]);
 
   const isMoving = actor.action === "walk" || actor.action === "march" || actor.action === "run";
-  const bob = isMoving ? Math.abs(Math.sin(localFrame * 0.35)) * 0.12 : Math.sin(localFrame * 0.08 + seed) * 0.02;
+  const bob = isMoving ? Math.abs(Math.sin(localFrame * 0.28)) * 0.1 : Math.sin(localFrame * 0.08 + seed) * 0.015;
   const cardH = 2.65 * scale;
   const cardW = cardH * 0.6;
-
-  // Yaw billboard toward camera so flat 2D card never turns edge-on
   const yaw = Math.atan2(cameraPos[0] - position[0], cameraPos[2] - position[2]);
 
   return (
     <group position={[position[0], position[1], position[2]]}>
-      {/* Grounded contact shadow blob */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]} material={blobMat}>
         <planeGeometry args={[1.35 * scale, 0.65 * scale]} />
       </mesh>
-      {/* 2D Canvas-drawn bean-head cartoon character card */}
       <mesh
         position={[0, cardH / 2 + bob, 0]}
         rotation={[0, yaw, 0]}
@@ -206,6 +200,62 @@ const ActorCard: React.FC<ActorCardProps> = ({
         <planeGeometry args={[cardW, cardH]} />
       </mesh>
     </group>
+  );
+};
+
+/** Mandatory burned-in word-synced kinetic caption overlay (safe lower-third for 9:16 Shorts/Reels). */
+const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number }> = ({ words, nowSec }) => {
+  if (!words || words.length === 0) return null;
+
+  let activeIdx = -1;
+  for (let i = 0; i < words.length; i++) {
+    if (nowSec >= words[i].s - 0.04 && nowSec <= words[i].e + 0.12) {
+      activeIdx = i;
+      break;
+    }
+  }
+  if (activeIdx < 0) return null;
+
+  const chunkSize = 4;
+  const chunkStart = Math.floor(activeIdx / chunkSize) * chunkSize;
+  const chunk = words.slice(chunkStart, chunkStart + chunkSize);
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: "7%",
+        right: "7%",
+        bottom: "15%",
+        display: "flex",
+        flexWrap: "wrap",
+        justifyContent: "center",
+        gap: "12px",
+        pointerEvents: "none",
+      }}
+    >
+      {chunk.map((w, idx) => {
+        const isCurrent = chunkStart + idx === activeIdx;
+        return (
+          <span
+            key={`${chunkStart + idx}-${w.w}`}
+            style={{
+              fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+              fontWeight: 900,
+              fontSize: isCurrent ? 64 : 56,
+              lineHeight: 1.15,
+              textTransform: "uppercase",
+              color: isCurrent ? "#FACC15" : "#FFFFFF",
+              WebkitTextStroke: "3px #0B0D14",
+              textShadow: "0 6px 18px rgba(0,0,0,0.85)",
+              transform: isCurrent ? "scale(1.06)" : "scale(1.0)",
+            }}
+          >
+            {w.w}
+          </span>
+        );
+      })}
+    </div>
   );
 };
 
@@ -230,9 +280,8 @@ const WorldStage: React.FC<WorldStageProps> = ({
 }) => {
   const { scene, camera, gl } = useThree();
   const light = shot.light === "golden" ? "golden" : "day";
-  const setId = shot.set_id || "town_river";
+  const setId = shot.set_id || "office_interior";
 
-  // Sync tone-mapping & camera layer visibility (layer 0 = world, NOINK = sky/clouds/actors)
   useEffect(() => {
     gl.toneMapping = THREE.NeutralToneMapping;
     gl.toneMappingExposure = 1.0;
@@ -241,14 +290,11 @@ const WorldStage: React.FC<WorldStageProps> = ({
     camera.layers.enable(NOINK);
   }, [gl, camera]);
 
-  // Build painted 3D set (cached per setId + light)
   const setGroup = useMemo(() => buildSet(setId, light), [setId, light]);
 
-  // Sync shader uniforms & fog per frame
   syncLightingUniforms(light);
   applyLightPreset(scene, light);
 
-  // Compute actor positions at real set anchors
   const actorPlacements = useMemo(() => {
     return shot.actors.map((actor, idx) => ({
       actor,
@@ -322,9 +368,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
   );
 };
 
-export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint }) => {
+export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words }) => {
   const frame = useCurrentFrame();
-  const { width, height } = useVideoConfig();
+  const { width, height, fps } = useVideoConfig();
 
   const activeShot: ShotSpec = useMemo(() => {
     const found = blueprint.shots.find((s) => frame >= s.a && frame < s.b);
@@ -334,6 +380,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint }) => {
   const localFrame = Math.max(0, frame - activeShot.a);
   const shotLen = Math.max(1, activeShot.b - activeShot.a);
   const t = localFrame / shotLen;
+  const nowSec = frame / (fps || 30);
 
   const skyBg =
     activeShot.light === "golden"
@@ -343,7 +390,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint }) => {
   const showFlash = activeShot.flash_at_start && localFrame < 2;
   const kickX =
     activeShot.impact_kick && localFrame < 7
-      ? (localFrame % 2 === 0 ? 1 : -1) * (1 - localFrame / 7) * 0.28
+      ? (localFrame % 2 === 0 ? 1 : -1) * (1 - localFrame / 7) * 0.24
       : 0;
 
   return (
@@ -364,6 +411,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint }) => {
           renderHeight={height}
         />
       </ThreeCanvas>
+      <CaptionBar words={words} nowSec={nowSec} />
       {showFlash && <AbsoluteFill style={{ backgroundColor: "#ffffff", opacity: 0.92 }} />}
     </AbsoluteFill>
   );

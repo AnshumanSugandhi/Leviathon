@@ -10,6 +10,16 @@ from dataclasses import dataclass, field
 
 ASSET_CATALOG = {
     "sets": {
+        "office_interior": {
+            "desc": "Modern corporate/startup office interior with cubicle desks, glowing monitors, glass-walled Boss Cabin, conference table, whiteboard, watercooler, and panoramic city window.",
+            "anchors": ["bunty_desk", "boss_cabin", "conference_table", "cubicle_aisle", "watercooler", "whiteboard_front"],
+            "default_light": "day",
+        },
+        "indian_street_view": {
+            "desc": "Vibrant multi-layered urban street view with asphalt road, zebra crosswalk, raised tiled sidewalks, striped shop awnings, glowing signboards, chai stall, bus stop, and warm streetlamps.",
+            "anchors": ["sidewalk_left", "crosswalk_center", "chai_stall", "bus_stop", "shopfront_right", "alley_entrance"],
+            "default_light": "golden",
+        },
         "town_river": {
             "desc": "Painted European/Victorian brick & cream town beside a river with stone embankments and a crossing bridge.",
             "anchors": ["bridge_west", "bridge_center", "bridge_east", "riverbank", "town_square", "balcony_lookout"],

@@ -1,4 +1,4 @@
-"""Layer 2: Multi-Cast Voiceover Synthesis (ElevenLabs / Edge-TTS) + Word-Level Timing."""
+"""Layer 2: Multi-Cast Voiceover Synthesis (Colab Free GPU XTTS-v2/Indic-Parler-TTS -> ElevenLabs -> Edge-TTS) + Word Timing."""
 from __future__ import annotations
 
 import asyncio
@@ -9,8 +9,9 @@ from typing import Any, Callable
 
 import httpx
 
-from ..core.config import settings
+from ..core.config import get_colab_url, settings
 from ..core.media import probe, run_ffmpeg
+from ..engines import colab_client
 
 DEFAULT_CAST_VOICES = {
     "narrator": "evQzTzga6HvqLviqWOo6",
@@ -69,12 +70,21 @@ def synthesize(
     job_dir: Path,
     lang: str = "hinglish",
     cast_voices: dict[str, str] | None = None,
+    tts_engine: str = "auto",
     on_progress: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
+    """Synthesize per-scene character audio.
+
+    Priority when `tts_engine == "auto"`:
+    1. Free Google Colab T4 GPU TTS (XTTS-v2 voice cloning / Indic-Parler-TTS Hinglish) if Colab worker is connected.
+    2. ElevenLabs multilingual v2 (if API key configured).
+    3. Free Edge-TTS fallback (hi-IN-MadhurNeural / en-US-AndrewNeural).
+    """
     assets_dir = Path(job_dir) / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
     voice_map = {**DEFAULT_CAST_VOICES, **(cast_voices or {})}
     edge_voice = "hi-IN-MadhurNeural" if lang in ("hi", "hinglish", "hi-en") else "en-US-AndrewNeural"
+    colab_url = get_colab_url()
 
     voiceovers: list[dict[str, Any]] = []
     words: list[dict[str, Any]] = []
@@ -86,34 +96,52 @@ def synthesize(
     for i, sc in enumerate(scenes):
         text = str(sc.get("voiceover") or "").strip()
         speaker = str(sc.get("speaker") or "narrator").strip().lower()
+        emotion = str(sc.get("expr") or "neutral").strip().lower()
         vid = voice_map.get(speaker, voice_map["narrator"])
+        out_wav = assets_dir / f"scene_{i+1:02d}.wav"
         out_mp3 = assets_dir / f"scene_{i+1:02d}.mp3"
 
         ok = False
+        chosen_path = out_mp3
         if text:
-            if _elevenlabs_tts(text, vid, out_mp3):
+            if colab_url and tts_engine in ("auto", "xtts_v2", "indic_parler"):
+                eng_name = "indic_parler" if tts_engine == "indic_parler" else "xtts_v2"
+                if colab_client.synthesize_tts_on_colab(
+                    text=text, out_wav=out_wav, speaker=speaker, emotion=emotion,
+                    lang=lang, engine=eng_name, url=colab_url,
+                ):
+                    used_engine = f"colab:{eng_name}"
+                    chosen_path = out_wav
+                    ok = True
+            if not ok and tts_engine in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, out_mp3):
                 used_engine = "elevenlabs"
+                chosen_path = out_mp3
                 ok = True
-            elif _edge_tts(text, edge_voice, out_mp3):
+            if not ok and _edge_tts(text, edge_voice, out_mp3):
+                used_engine = "edge-tts"
+                chosen_path = out_mp3
                 ok = True
 
         if not ok:
             dur_fb = max(2.0, float(sc.get("duration") or 5.0))
             run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", f"{dur_fb:.2f}", "-b:a", "192k", str(out_mp3)])
+            chosen_path = out_mp3
 
-        dur = max(1.0, float(probe(out_mp3).get("duration") or sc.get("duration") or 4.0))
+        # Normalize every scene clip to 48kHz stereo WAV so concat never mismatches codecs
+        norm_wav = assets_dir / f"scene_{i+1:02d}_norm.wav"
+        run_ffmpeg(["-i", str(chosen_path), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(norm_wav)])
+        dur = max(1.0, float(probe(norm_wav).get("duration") or sc.get("duration") or 4.0))
         words.extend(_estimate_words(text, cursor, dur))
-        voiceovers.append({"scene": i + 1, "speaker": speaker, "path": str(out_mp3), "duration": dur})
-        concat_parts.append(out_mp3)
+        voiceovers.append({"scene": i + 1, "speaker": speaker, "emotion": emotion, "path": str(norm_wav), "duration": dur})
+        concat_parts.append(norm_wav)
         cursor += dur
         if on_progress:
             on_progress((i + 1) / total)
 
-    # Concatenate into master 48kHz WAV for Remotion / Colab muxing
     concat_list = assets_dir / "concat.txt"
     concat_list.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in concat_parts), encoding="utf-8")
     master_wav = assets_dir / "voice_master.wav"
-    run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(concat_list), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav)])
+    run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(master_wav)])
 
     (Path(job_dir) / "words.json").write_text(json.dumps(words, indent=2), encoding="utf-8")
     return {
