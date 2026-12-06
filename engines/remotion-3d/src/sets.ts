@@ -8,12 +8,12 @@ export type Vec3 = [number, number, number];
 
 export const SET_ANCHORS: Record<string, Record<string, Vec3>> = {
   office_interior: {
-    bunty_desk: [-3.2, 0, 1.2],
-    boss_cabin: [4.2, 0, -3.5],
-    conference_table: [0, 0, -1.2],
-    cubicle_aisle: [0, 0, 3.2],
-    watercooler: [-6.5, 0, -2.5],
-    whiteboard_front: [-4.0, 0, -4.4],
+    bunty_desk: [-3.2, 0, 2.55],
+    boss_cabin: [4.5, 0, -2.5],
+    conference_table: [0, 0, 0.35],
+    cubicle_aisle: [0.2, 0, 3.4],
+    watercooler: [-6.2, 0, -2.6],
+    whiteboard_front: [-4.2, 0, -4.6],
   },
   indian_street_view: {
     sidewalk_left: [-6.0, 0.22, 1.5],
@@ -303,15 +303,34 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
     leftWall.receiveShadow = true;
     root.add(leftWall);
 
-    // Panoramic window pane on back-left showing sky + distant office towers
+    // Indoor ceiling slab: interior shots must never leak blue sky above the walls.
+    // Self-lit (MeshBasic) because a downward-facing Lambert face would render as a dark slab.
+    const ceiling = new THREE.Mesh(
+      new THREE.BoxGeometry(24, 0.3, 18),
+      new THREE.MeshBasicMaterial({ color: untone("#d9d3c7") }),
+    );
+    ceiling.position.set(0, 6.2, 1.5);
+    ceiling.layers.set(NOINK);
+    root.add(ceiling);
+
+    // Three warm recessed LED ceiling panels
+    const ledMat = new THREE.MeshBasicMaterial({ color: untone("#fff1cc") });
+    for (const lx of [-5.4, 0, 5.4]) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.08, 1.15), ledMat);
+      panel.position.set(lx, 6.03, 1.2);
+      panel.layers.set(NOINK);
+      root.add(panel);
+    }
+
+    // Panoramic window pane on the boss-cabin wall showing sky + distant office towers
     const winFrame = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.4, 0.25), lam(null, "#2e3646"));
-    winFrame.position.set(-4.2, 3.6, -6.2);
+    winFrame.position.set(5.2, 3.6, -6.2);
     root.add(winFrame);
     const winGlass = new THREE.Mesh(
       new THREE.PlaneGeometry(5.2, 3.0),
       new THREE.MeshBasicMaterial({ color: light === "golden" ? "#ffb978" : "#9fd0f5" }),
     );
-    winGlass.position.set(-4.2, 3.6, -6.06);
+    winGlass.position.set(5.2, 3.6, -6.06);
     root.add(winGlass);
 
     // Glass-walled Boss Cabin on back-right
@@ -343,13 +362,39 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
     addOfficeDesk(root, -6.2, 1.4, 0, plankMat);
     addOfficeDesk(root, 3.4, 2.2, Math.PI, plankMat);
 
-    // Whiteboard with bright unlit surface
+    // Whiteboard moved to the back-left wall (no overlap with the boss-cabin window)
     const wbFrame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.9, 0.12), lam(null, "#334155"));
-    wbFrame.position.set(-4.0, 2.6, -6.15);
+    wbFrame.position.set(-4.2, 2.6, -6.15);
     root.add(wbFrame);
     const wbFace = new THREE.Mesh(new THREE.PlaneGeometry(3.15, 1.68), new THREE.MeshBasicMaterial({ color: "#f8fafc" }));
-    wbFace.position.set(-4.0, 2.6, -6.08);
+    wbFace.position.set(-4.2, 2.6, -6.08);
     root.add(wbFace);
+
+    // Simple KPI bar chart drawn on the whiteboard surface
+    const chartAxis = new THREE.Mesh(
+      new THREE.BoxGeometry(1.22, 0.03, 0.01),
+      new THREE.MeshBasicMaterial({ color: "#475569" }),
+    );
+    chartAxis.position.set(-4.95, 2.03, -6.06);
+    root.add(chartAxis);
+    const barCols = ["#38bdf8", "#22c55e", "#f97316", "#6366f1"];
+    barCols.forEach((col, i) => {
+      const h = [0.3, 0.52, 0.4, 0.68][i];
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, h, 0.01),
+        new THREE.MeshBasicMaterial({ color: col }),
+      );
+      bar.position.set(-5.42 + i * 0.3, 2.045 + h / 2, -6.06);
+      root.add(bar);
+    });
+    // Trend line across the top of the bars
+    const trend = new THREE.Mesh(
+      new THREE.BoxGeometry(1.05, 0.025, 0.01),
+      new THREE.MeshBasicMaterial({ color: "#0f172a" }),
+    );
+    trend.position.set(-4.95, 2.95, -6.06);
+    trend.rotation.z = 0.1;
+    root.add(trend);
 
     // Watercooler + indoor potted plants
     const coolerBase = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.15, 0.62), lam(null, "#e2e8f0"));

@@ -220,41 +220,60 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number }> = ({ words, 
   const chunkStart = Math.floor(activeIdx / chunkSize) * chunkSize;
   const chunk = words.slice(chunkStart, chunkStart + chunkSize);
 
+  // Scripts sometimes wrap a word in stray quotes ("'card'"), which look like noise burned in.
+  const stripQuotes = (w: string) => w.replace(/^["'\u2018\u2019\u201c\u201d]+|["'\u2018\u2019\u201c\u201d]+$/g, "");
+  const visible = chunk
+    .map((w, idx) => ({ w, idx, text: stripQuotes(w.w) }))
+    .filter((item) => item.text.length > 0);
+
   return (
     <div
       style={{
         position: "absolute",
-        left: "7%",
-        right: "7%",
+        left: 0,
+        right: 0,
         bottom: "15%",
         display: "flex",
-        flexWrap: "wrap",
         justifyContent: "center",
-        gap: "12px",
+        padding: "0 6%",
         pointerEvents: "none",
       }}
     >
-      {chunk.map((w, idx) => {
-        const isCurrent = chunkStart + idx === activeIdx;
-        return (
-          <span
-            key={`${chunkStart + idx}-${w.w}`}
-            style={{
-              fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
-              fontWeight: 900,
-              fontSize: isCurrent ? 64 : 56,
-              lineHeight: 1.15,
-              textTransform: "uppercase",
-              color: isCurrent ? "#FACC15" : "#FFFFFF",
-              WebkitTextStroke: "3px #0B0D14",
-              textShadow: "0 6px 18px rgba(0,0,0,0.85)",
-              transform: isCurrent ? "scale(1.06)" : "scale(1.0)",
-            }}
-          >
-            {w.w}
-          </span>
-        );
-      })}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "center",
+          columnGap: "18px",
+          rowGap: "8px",
+          maxWidth: "100%",
+          background: "rgba(11, 13, 20, 0.68)",
+          padding: "10px 22px",
+          borderRadius: 16,
+        }}
+      >
+        {visible.map(({ w, idx, text }) => {
+          const isCurrent = chunkStart + idx === activeIdx;
+          return (
+            <span
+              key={`${chunkStart + idx}-${w.w}`}
+              style={{
+                fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+                fontWeight: 900,
+                fontSize: isCurrent ? 56 : 52,
+                lineHeight: 1.15,
+                textTransform: "uppercase",
+                color: isCurrent ? "#FACC15" : "#FFFFFF",
+                padding: isCurrent ? "0 4px" : 0,
+                WebkitTextStroke: "3px #0B0D14",
+                textShadow: "0 6px 18px rgba(0,0,0,0.85)",
+              }}
+            >
+              {text}
+            </span>
+          );
+        })}
+      </div>
     </div>
   );
 };

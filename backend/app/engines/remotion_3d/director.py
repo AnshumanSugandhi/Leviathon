@@ -68,6 +68,22 @@ MANDATORY DIRECTION RULES:
 3. Vary camera presets (`establishing_wide` -> `medium_two_shot` -> `closeup_eyes` -> `tracking_side` -> `low_hero`) and use `impact_kick: true` on dramatic reveals.
 4. Set `trigger_word_index` to the exact word index where each shot lands.
 5. Return ONLY ONE valid JSON object with keys: title, set_id, cast, shots.
+
+CAST RULES:
+6. Define 2 to 3 DISTINCT cast members (never a single actor for the whole episode). Every cast member needs a different `outfit_color` so they are readable at a glance:
+   - bunty = protagonist, outfit_color "#C84B31" (rust)
+   - boss = authority figure, outfit_color "#2B4C7E" (navy)
+   - coworker = side character, outfit_color "#2F7D57" (green)
+   Give each a short role string ("irresponsible employee", "strict manager", ...) and keep the same id across every shot.
+
+STAGING RULES:
+7. Move the story around the set: across the episode use AT LEAST 3 different anchors from the catalog (e.g. bunty_desk, conference_table, boss_cabin, cubicle_aisle). Never park one actor at the same anchor for more than 2 consecutive shots.
+8. Never place two actors on the same anchor in the same shot, and never reuse an anchor inside one shot.
+9. When two characters interact (boss scolding bunty, two coworkers talking), use a two-shot camera (`medium_two_shot` or `over_shoulder`) with both actors in that shot's `actors` array.
+
+ACTING RULES:
+10. Change `expression` on every narrative beat. `deadpan` may appear at most twice in the whole episode. Pick from smug, shocked, angry, worried, proud, panicked, confused, determined, relieved, awkward, curious, happy, neutral.
+11. Give each actor a fitting `action` per beat (talk, point, wave, march, sit, jump, idle) and set `facing` to the person they speak to ("camera", "left", "right") — the engine yaw-billboards each actor toward that side.
 """
     raw, model, provider, tokens = call_json_llm(
         layer="director",
