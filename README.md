@@ -57,8 +57,9 @@ Leviathon/
 | GET | `/api/skills` | List repo + uploaded skills |
 | POST | `/api/skills/upload` | Upload a `.md` skill |
 | DELETE | `/api/skills/{id}` | Delete an uploaded skill |
-| GET | `/api/colab/status` | Colab worker health |
-| POST | `/api/colab/config` | Save + test the tunnel URL |
+| GET | `/api/colab/status` | Colab worker health (cached 15s, never blocks the UI; `?fresh=1` forces a probe) |
+| GET | `/api/colab/diagnose` | DNS / TCP / `/health` timings for a slow or dead tunnel |
+| POST | `/api/colab/config` | Save + test the tunnel URL (persisted to `data/colab_worker_url.txt`) |
 
 ## Verification
 

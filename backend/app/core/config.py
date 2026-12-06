@@ -41,7 +41,7 @@ class Settings(BaseSettings):
 
     # Layer 3 Remote GPU Worker (Google Colab T4 tunnel URL)
     colab_worker_url: str = ""
-    colab_render_timeout: int = 1200
+    colab_render_timeout: int = 3600
 
     # Preferred ElevenLabs Voice IDs
     default_narrator_voice: str = "evQzTzga6HvqLviqWOo6"
@@ -67,8 +67,22 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
+# The Colab quick-tunnel URL changes every session, so it is saved to the (gitignored) data
+# directory instead of .env. That way a backend restart does not silently lose the worker.
+COLAB_URL_FILE = settings.data_dir / "colab_worker_url.txt"
+
+
+def _read_saved_colab_url() -> str:
+    try:
+        if COLAB_URL_FILE.is_file():
+            return COLAB_URL_FILE.read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
+    return ""
+
+
 # Allow runtime override of Colab worker URL without restarting server
-_RUNTIME_COLAB_URL: str = settings.colab_worker_url
+_RUNTIME_COLAB_URL: str = _read_saved_colab_url() or settings.colab_worker_url
 
 
 def get_colab_url() -> str:
@@ -78,4 +92,12 @@ def get_colab_url() -> str:
 def set_colab_url(url: str) -> str:
     global _RUNTIME_COLAB_URL
     _RUNTIME_COLAB_URL = str(url or "").strip().rstrip("/")
+    try:
+        if _RUNTIME_COLAB_URL:
+            COLAB_URL_FILE.parent.mkdir(parents=True, exist_ok=True)
+            COLAB_URL_FILE.write_text(_RUNTIME_COLAB_URL, encoding="utf-8")
+        elif COLAB_URL_FILE.is_file():
+            COLAB_URL_FILE.unlink()
+    except Exception:
+        pass
     return _RUNTIME_COLAB_URL

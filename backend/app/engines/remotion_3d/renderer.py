@@ -36,6 +36,7 @@ def render_episode(
     model_override: str = "",
     master_wav: str = "",
     on_progress: Callable[[float], None] | None = None,
+    on_stage: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     job_dir = Path(job_dir).resolve()
     clips_dir = job_dir / "clips"
@@ -73,7 +74,15 @@ def render_episode(
     if use_colab:
         if on_progress:
             on_progress(0.40)
-        colab_client.render_on_colab(props_file=props_file, audio_wav=mix_wav, out_mp4=final_mp4, scale=1.0, url=colab_url)
+        colab_client.render_on_colab(
+            props_file=props_file,
+            audio_wav=mix_wav,
+            out_mp4=final_mp4,
+            scale=1.0,
+            url=colab_url,
+            on_progress=on_progress,
+            on_stage=on_stage,
+        )
         if on_progress:
             on_progress(1.0)
         return {

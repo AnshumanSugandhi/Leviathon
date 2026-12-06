@@ -29,6 +29,13 @@ export interface ColabStatus {
   url?: string;
   gpu?: string;
   reason?: string;
+  checking?: boolean;
+  age_s?: number;
+  elapsed_ms?: number;
+  status_code?: number;
+  engines?: string[];
+  voices?: string[];
+  active_renders?: number;
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -55,6 +62,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   colabStatus: () => req<ColabStatus>("/api/colab/status"),
+  colabStatusFresh: () => req<ColabStatus>("/api/colab/status?fresh=1"),
+  colabDiagnose: () =>
+    req<{ configured: boolean; url: string; host_kind?: string; timings?: Record<string, unknown>; health?: ColabStatus }>(
+      "/api/colab/diagnose",
+    ),
   saveColabUrl: (worker_url: string) =>
     req<{ ok: boolean; worker_url: string; health: ColabStatus }>("/api/colab/config", {
       method: "POST",

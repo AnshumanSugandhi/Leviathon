@@ -26,6 +26,7 @@ export const App: React.FC = () => {
   const [jobs, setJobs] = useState<StudioJob[]>([]);
   const [colab, setColab] = useState<ColabStatus>({ connected: false });
   const [colabInput, setColabInput] = useState("");
+  const [diag, setDiag] = useState<Record<string, unknown> | null>(null);
 
   const [topic, setTopic] = useState("");
   const [lang, setLang] = useState("hinglish");
@@ -40,7 +41,8 @@ export const App: React.FC = () => {
       setSkills(sk.skills);
       setJobs(jb.jobs);
       setColab(cb);
-      if (cb.url && !colabInput) setColabInput(cb.url);
+      // Only seed the field once; never overwrite what the user is typing.
+      if (cb.url) setColabInput((prev) => prev || cb.url || "");
     } catch {
       /* backend offline */
     }
@@ -93,9 +95,14 @@ export const App: React.FC = () => {
   };
 
   const saveColab = async () => {
-    const res = await api.saveColabUrl(colabInput);
+    setColab((c) => ({ ...c, checking: true, reason: "" }));
+    const res = await api.saveColabUrl(colabInput.trim());
     setColab(res.health);
-    setNotice(res.health.connected ? `Connected to Colab GPU: ${res.health.gpu || "Ready"}` : `Colab: ${res.health.reason}`);
+    setNotice(
+      res.health.connected
+        ? `Connected to Colab GPU: ${res.health.gpu || "Ready"}`
+        : `Colab: ${res.health.reason || "not connected"}`,
+    );
   };
 
   return (
@@ -265,13 +272,57 @@ export const App: React.FC = () => {
             <button onClick={saveColab} style={btnStyle}>
               Save & Test GPU
             </button>
+            <button
+              onClick={async () => {
+                setColab((c) => ({ ...c, checking: true }));
+                try {
+                  const d = await api.colabDiagnose();
+                  setDiag(d);
+                  if (d.health) setColab(d.health);
+                } catch (e) {
+                  setNotice(String(e));
+                }
+              }}
+              style={{ ...btnStyle, background: "#1e2436" }}
+            >
+              Diagnose
+            </button>
           </div>
           <div style={{ fontSize: 13 }}>
             Status:{" "}
-            <strong style={{ color: colab.connected ? "#34d399" : "#f87171" }}>
-              {colab.connected ? `Connected (${colab.gpu || "T4 GPU"})` : `Offline (${colab.reason || "Not configured"})`}
+            <strong
+              style={{ color: colab.checking ? "#fbbf24" : colab.connected ? "#34d399" : "#f87171" }}
+            >
+              {colab.checking
+                ? "Connecting…"
+                : colab.connected
+                  ? `Connected (${colab.gpu || "T4 GPU"})`
+                  : `Offline (${colab.reason || "Not configured"})`}
             </strong>
+            {colab.elapsed_ms !== undefined && (
+              <span style={{ color: "#64748b" }}> · {colab.elapsed_ms} ms</span>
+            )}
+            {colab.connected && colab.voices && (
+              <span style={{ color: "#64748b" }}> · {colab.voices.length} voice refs</span>
+            )}
           </div>
+          {diag && (
+            <pre
+              style={{
+                marginTop: 12,
+                marginBottom: 0,
+                fontSize: 11,
+                color: "#94a3b8",
+                background: "#0b0d14",
+                border: "1px solid #242b3d",
+                borderRadius: 8,
+                padding: 10,
+                overflow: "auto",
+              }}
+            >
+              {JSON.stringify(diag, null, 2)}
+            </pre>
+          )}
         </div>
       )}
 

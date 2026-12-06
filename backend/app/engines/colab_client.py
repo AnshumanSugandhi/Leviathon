@@ -1,27 +1,165 @@
 """HTTP bridge to offload Layer 2 (Free GPU TTS: XTTS-v2 / Indic-Parler-TTS) and Layer 3 (Remotion 3D) to Google Colab T4 GPU."""
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
 from ..core.config import get_colab_url, settings
 
+# Health probes hit a Cloudflare quick tunnel, which can take several seconds on a cold
+# connection. Cache the result so the UI polls stay instant instead of queueing requests.
+_STATUS_TTL_S = 15.0
+_status_lock = threading.Lock()
+_status_cache: dict[str, Any] = {"data": {}, "ts": 0.0, "url": ""}
+_status_inflight = False
 
-def check_colab_health(url: str | None = None) -> dict[str, Any]:
-    base = (url or get_colab_url()).strip().rstrip("/")
+
+def _base_url(url: str | None = None) -> str:
+    return (url or get_colab_url()).strip().rstrip("/")
+
+
+def probe_colab(url: str | None = None, timeout_s: float = 6.0) -> dict[str, Any]:
+    """Single `/health` probe with timing + a human-readable reason on failure."""
+    base = _base_url(url)
     if not base:
         return {"connected": False, "reason": "No Colab worker URL configured."}
+
+    info: dict[str, Any] = {"url": base, "connected": False}
+    started = time.perf_counter()
     try:
-        r = httpx.get(f"{base}/health", timeout=10)
-        if r.status_code == 200:
-            data = r.json()
-            return {"connected": True, "url": base, **data}
-        return {"connected": False, "url": base, "reason": f"HTTP {r.status_code}"}
+        timeout = httpx.Timeout(timeout_s, connect=min(6.0, timeout_s))
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.get(f"{base}/health")
+        info["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
+        info["status_code"] = resp.status_code
+        if resp.status_code == 200:
+            try:
+                data = resp.json()
+            except Exception:
+                info["reason"] = "Worker returned 200 but the body was not JSON (is the tunnel URL a webpage?)."
+                return info
+            info.update({k: v for k, v in data.items() if k not in ("connected", "url")})
+            info["connected"] = True
+        elif resp.status_code in (502, 503, 504, 530):
+            info["reason"] = f"HTTP {resp.status_code} - the tunnel is up but no worker is listening (Colab cell 5 crashed or the runtime restarted)."
+        else:
+            info["reason"] = f"HTTP {resp.status_code}"
+    except httpx.ConnectTimeout:
+        info["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
+        info["reason"] = (
+            "Connect timeout - the tunnel host is not reachable. cloudflared quick tunnels die "
+            "when the Colab runtime stops; re-run Cell 5 and paste the new URL."
+        )
+    except httpx.ReadTimeout:
+        info["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
+        info["reason"] = "Read timeout - the worker accepted the connection but did not answer /health."
+    except Exception as e:  # DNS failure, TLS, tunnel gone, etc.
+        info["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
+        info["reason"] = f"{type(e).__name__}: {str(e)[:240]}"
+    return info
+
+
+def check_colab_health(url: str | None = None, timeout_s: float = 6.0) -> dict[str, Any]:
+    """Direct (blocking) health check. Prefer `colab_status()` for API routes."""
+    return probe_colab(url, timeout_s=timeout_s)
+
+
+def _refresh_status(url: str) -> None:
+    global _status_inflight
+    data = probe_colab(url)
+    with _status_lock:
+        _status_cache.update(data=data, ts=time.time(), url=url)
+        _status_inflight = False
+
+
+def colab_status(url: str | None = None, wait_s: float = 2.5, force: bool = False) -> dict[str, Any]:
+    """Non-blocking status: returns the cached probe (<= 15s old) or waits briefly for a fresh one.
+
+    `checking: True` means a probe is still running in the background and the payload is stale.
+    """
+    global _status_inflight
+    base = _base_url(url)
+    if not base:
+        return {"connected": False, "reason": "No Colab worker URL configured.", "checking": False}
+
+    now = time.time()
+    with _status_lock:
+        fresh = (
+            _status_cache["data"]
+            and _status_cache["url"] == base
+            and (now - _status_cache["ts"]) < _STATUS_TTL_S
+        )
+        if fresh and not force:
+            cached = dict(_status_cache["data"])
+            cached["age_s"] = round(now - _status_cache["ts"], 1)
+            cached["checking"] = False
+            return cached
+        stale = dict(_status_cache["data"]) if _status_cache["url"] == base else {}
+        started_here = not _status_inflight
+        if started_here:
+            _status_inflight = True
+
+    if started_here:
+        worker = threading.Thread(target=_refresh_status, args=(base,), daemon=True, name="colab-probe")
+        worker.start()
+        worker.join(max(0.0, wait_s))
+        with _status_lock:
+            if _status_cache["data"] and _status_cache["url"] == base and _status_cache["ts"] >= now:
+                cached = dict(_status_cache["data"])
+                cached["checking"] = False
+                cached["age_s"] = round(time.time() - _status_cache["ts"], 1)
+                return cached
+
+    with _status_lock:
+        checking = _status_inflight
+    payload = stale or {"connected": False, "url": base, "reason": "Probing the Colab worker..."}
+    payload["url"] = payload.get("url") or base
+    payload["checking"] = checking
+    return payload
+
+
+def diagnose_colab(url: str | None = None) -> dict[str, Any]:
+    """Per-phase timings so a slow/failed tunnel can be told apart from a slow backend."""
+    base = _base_url(url)
+    out: dict[str, Any] = {"configured": bool(base), "url": base}
+    if not base:
+        out["reason"] = "No Colab worker URL configured."
+        return out
+
+    timings: dict[str, Any] = {}
+    host = httpx.URL(base).host
+    out["host_kind"] = "cloudflare_quick_tunnel" if str(host).endswith("trycloudflare.com") else "other"
+
+    import socket
+
+    t0 = time.perf_counter()
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+        timings["dns_ms"] = int((time.perf_counter() - t0) * 1000)
+        timings["ip_families"] = sorted({("IPv6" if i[0] == socket.AF_INET6 else "IPv4") for i in infos})
     except Exception as e:
-        return {"connected": False, "url": base, "reason": str(e)}
+        timings["dns_ms"] = int((time.perf_counter() - t0) * 1000)
+        timings["dns_error"] = f"{type(e).__name__}: {e}"
+
+    for family, label in ((socket.AF_INET, "IPv4"), (socket.AF_INET6, "IPv6")):
+        t0 = time.perf_counter()
+        try:
+            sock = socket.socket(family, socket.SOCK_STREAM)
+            sock.settimeout(6)
+            sock.connect((host, 443))
+            sock.close()
+            timings[f"tcp_{label}_ms"] = int((time.perf_counter() - t0) * 1000)
+        except Exception as e:
+            timings[f"tcp_{label}_ms"] = int((time.perf_counter() - t0) * 1000)
+            timings[f"tcp_{label}_error"] = f"{type(e).__name__}: {str(e)[:120]}"
+
+    out["timings"] = timings
+    out["health"] = probe_colab(base, timeout_s=10.0)
+    return out
 
 
 def synthesize_tts_on_colab(
@@ -34,7 +172,7 @@ def synthesize_tts_on_colab(
     url: str | None = None,
 ) -> bool:
     """Generate free GPU voice-cloned/emotion-styled speech on Colab (XTTS-v2 or Indic-Parler-TTS)."""
-    base = (url or get_colab_url()).strip().rstrip("/")
+    base = _base_url(url)
     if not base or not text.strip():
         return False
     try:
@@ -47,7 +185,8 @@ def synthesize_tts_on_colab(
                 "lang": lang,
                 "engine": engine,
             },
-            timeout=120,
+            # First call loads the XTTS-v2 checkpoint (~2 GB) on a cold worker.
+            timeout=600,
         )
         if r.status_code == 200 and len(r.content) > 1000:
             out_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -64,24 +203,34 @@ def render_on_colab(
     out_mp4: Path,
     scale: float = 1.0,
     url: str | None = None,
+    on_progress: Callable[[float], None] | None = None,
+    on_stage: Callable[[str], None] | None = None,
 ) -> Path:
     """Upload props + audio to the Colab T4 worker, poll the async render job, then download the MP4.
 
     Cloudflare quick tunnels return HTTP 524 if an origin request runs longer than ~100s, so the
     worker intentionally responds to `POST /render` immediately and renders in a background thread.
     """
-    base = (url or get_colab_url()).strip().rstrip("/")
+    base = _base_url(url)
     if not base:
         raise RuntimeError("Colab GPU worker URL is not set. Configure it in the Colab GPU panel.")
 
+    def _stage(text: str, fraction: float | None = None) -> None:
+        if on_stage:
+            on_stage(text)
+        if on_progress and fraction is not None:
+            on_progress(fraction)
+
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    size_mb = round((props_file.stat().st_size + audio_wav.stat().st_size) / (1024 * 1024), 1)
+    _stage(f"Uploading props + audio to the Colab GPU ({size_mb} MB)", 0.05)
     with props_file.open("rb") as pf, audio_wav.open("rb") as af:
         files = {
             "props": ("remotion_props.json", pf, "application/json"),
             "audio": ("mix.wav", af, "audio/wav"),
         }
         data = {"scale": str(scale)}
-        start = httpx.post(f"{base}/render", files=files, data=data, timeout=180)
+        start = httpx.post(f"{base}/render", files=files, data=data, timeout=300)
 
     if start.status_code != 200:
         detail = start.text[:500]
@@ -92,9 +241,13 @@ def render_on_colab(
     if not job_id:
         raise RuntimeError("Colab GPU worker did not return a render job id.")
 
+    _stage(f"Queued on the Colab GPU worker (job {job_id[:8]})", 0.15)
+
     timeout_s = max(60, int(settings.colab_render_timeout))
     deadline = time.time() + timeout_s
+    started = time.time()
     last_status = "queued"
+    last_stage = ""
     consecutive_errors = 0
 
     while time.time() < deadline:
@@ -119,15 +272,22 @@ def render_on_colab(
         info = st.json()
         status = str(info.get("status") or "")
         stage = str(info.get("stage") or "")
-        last_status = f"{status} · {stage}".strip(" ·")
+        last_status = f"{status} - {stage}".strip(" -")
         if status == "done":
             break
         if status == "error":
             raise RuntimeError(f"Colab GPU render failed: {info.get('error') or 'unknown error'}")
+
+        elapsed = int(time.time() - started)
+        label = f"GPU {stage or status} ({elapsed // 60}m {elapsed % 60:02d}s elapsed)"
+        if label != last_stage:
+            last_stage = label
+            _stage(label, 0.2 if status in ("queued", "running") else None)
         time.sleep(3)
     else:
         raise RuntimeError(f"Colab GPU render timed out after {timeout_s}s (last status: {last_status}).")
 
+    _stage("Downloading the rendered MP4 from Colab", 0.98)
     with httpx.stream("GET", f"{base}/render/{job_id}/result", timeout=timeout_s) as resp:
         if resp.status_code != 200:
             detail = resp.read().decode("utf-8", errors="ignore")[:400]
