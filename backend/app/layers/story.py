@@ -75,7 +75,7 @@ def generate_storyboard(
             for c in cast
         )
 
-    prompt = f"""Write a high-retention {aspect} vertical short script targeting ~{duration}s across {scenes} punchy scenes.
+    prompt = f"""Write a sharp, dialogue-driven ChupChaap / 48-Laws-of-Power style {aspect} vertical short script targeting ~{duration}s across {scenes} punchy scenes.
 Language for title, description, hashtags, and voiceover: {_lang_label(lang)}.
 Write prompt & image_prompt in crisp English.
 Topic: {topic}
@@ -86,8 +86,19 @@ Creator Notes: {notes}
 ACTIVE SKILLS:
 {skill_block}
 
-STORYTELLING RULES:
-- CALLBACK TWIST RULE: The final scene's voiceover must reframe or twist the opening Scene 1 hook with fresh wording and a punchy payoff. NEVER copy-paste or repeat Scene 1's voiceover verbatim.
+STRICT CRAFT RULES:
+1. REAL CHARACTER BANTER (NOT PURE SUMMARY): At least 50% of scenes MUST be direct spoken dialogue between `bunty`, `boss`, and `coworker` (first/second person banter like "Sir, woh Excel sheet maine..." or "Bunty, ye kya bakwaas hai?!"), NOT third-person narration summarizing what happened.
+2. CONCRETE SPECIFICS: NEVER use vague placeholders like "secret cards", "magic trick", "data", or "things". Ground every beat in relatable Indian office/street details (Excel sheet, appraisal mail, 11 PM Slack ping, credit-stealing colleague, chai tapri, client call, PPT deck, CC'd HR email).
+3. STRICT 8-BEAT DRAMATIC ARC (for ~40-55s Shorts; scale seamlessly if {scenes} differs):
+   - Scene 1 (0-4s): MID-ACTION HOOK — drop straight into an absurd, risky, or tense office/street move.
+   - Scenes 2-3: PUBLIC ESCALATION — Boss or Coworker reacts publicly with anger, ego, or panic.
+   - Scene 4: DEADPAN BAIT — Bunty stays ice-calm and drops a subtle verbal trap.
+   - Scene 5: THE EXPOSE / SHOCK — The rival or boss gets caught off-guard in front of everyone.
+   - Scene 6: THE RECEIPT / PROOF — Concrete proof (a timestamped mail, Excel formula, or client CC) flips the room.
+   - Scene 7: WHY IT WORKED — 1 crisp psychological line from `narrator` explaining the power dynamic.
+   - Scene 8: SAVAGE LAW PAYOFF — 1-sentence twist reframing Scene 1 with fresh wording. NEVER copy-paste or repeat Scene 1's voiceover verbatim.
+4. TIGHT PACING: Every scene's `voiceover` MUST be 8-14 words max (~3.5-5.5s), natural spoken Hinglish (no stiff textbook Hindi, no AI clichés, no em-dashes).
+5. CAST & ACTING ALIGNMENT: Every scene MUST pick the exact `speaker` (`narrator` | `bunty` | `boss` | `coworker`), matching `expr` (`smug`, `angry`, `worried`, `deadpan`, `shocked`, `proud`), and `action` (`talk`, `point`, `idle`, `wave`), plus a concrete English `prompt` stating who is talking to whom and where.
 
 Return ONE JSON object:
 {{
@@ -95,18 +106,18 @@ Return ONE JSON object:
   "description": "...",
   "hashtags": ["..."],
   "thumbnail_prompt": "...",
-  "thumbnail_text": "...",
+  "thumbnail_text": "3-5 UPPERCASE PUNCHY WORDS",
   "scenes": [
     {{
       "chapter": "2-3 UPPERCASE WORDS",
-      "prompt": "15-25 word English visual action",
+      "prompt": "15-25 word English visual action naming who is talking to whom",
       "image_prompt": "15-25 word English key art",
-      "voiceover": "spoken line (<16 words, no em-dashes)",
-      "speaker": "narrator or cast id",
-      "expr": "neutral|proud|shocked|angry|deadpan|worried|smug",
-      "action": "talk|march|walk|point|fall|idle|sit|wave",
+      "voiceover": "8-14 word spoken line (no em-dashes)",
+      "speaker": "narrator|bunty|boss|coworker",
+      "expr": "smug|angry|worried|deadpan|shocked|proud",
+      "action": "talk|point|idle|wave",
       "light": "day|golden",
-      "duration": 6.5
+      "duration": 5.0
     }}
   ]
 }}

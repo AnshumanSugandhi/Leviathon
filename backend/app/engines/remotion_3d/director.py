@@ -78,12 +78,12 @@ CAST RULES:
 
 STAGING RULES:
 7. Move the story around the set: across the episode use AT LEAST 3 different anchors from the catalog (e.g. bunty_desk, conference_table, boss_cabin, cubicle_aisle). Never park one actor at the same anchor for more than 2 consecutive shots.
-8. Never place two actors on the same anchor in the same shot, and never reuse an anchor inside one shot.
-9. When two characters interact (boss scolding bunty, two coworkers talking), use a two-shot camera (`medium_two_shot` or `over_shoulder`) with both actors in that shot's `actors` array.
+8. SPEAKER-TO-SCREEN ALIGNMENT: Preserve each Layer 1 scene's exact `speaker` and `expr`! When a scene's `speaker` is `boss`, `boss` MUST be on screen with `action: "talk"` and that scene's exact `expr` (never replace `boss` with `bunty`!). When `speaker` is `coworker`, `coworker` must be talking on screen with that scene's `expr`.
+9. TWO-SHOT BANTER & 180-DEGREE CONTINUITY: When characters converse (e.g. `bunty` replies to `boss`, or `boss` scolds `bunty`), stage a `medium_two_shot` or `over_shoulder` with BOTH actors sharing the same primary anchor (`bunty` first / screen-left with `facing: "right"`, `boss` second / screen-right with `facing: "left"`). Never swap their left/right sides across cuts.
 
 ACTING RULES:
-10. Change `expression` on every narrative beat. `deadpan` may appear at most twice in the whole episode. Pick from smug, shocked, angry, worried, proud, panicked, confused, determined, relieved, awkward, curious, happy, neutral.
-11. Give each actor a fitting `action` per beat (talk, point, wave, march, sit, jump, idle) and set `facing` to the person they speak to ("camera", "left", "right") — the engine yaw-billboards each actor toward that side.
+10. Carry over every scene's `expr` faithfully onto the speaking actor, and vary reactions on the listening partner (`smug`, `shocked`, `angry`, `worried`, `proud`, `panicked`, `confused`, `determined`, `relieved`, `awkward`, `curious`, `happy`, `deadpan`). Keep `deadpan` to at most twice in the whole episode.
+11. Give each actor a fitting `action` per beat (`talk`, `point`, `wave`, `idle`, `sit`; reserve `walk`/`march` for open aisle/street anchors only) and keep `facing` consistent with screen direction (`"right"` for left actor, `"left"` for right actor, `"camera"` for solo narrator/monologue).
 """
     raw, model, provider, tokens = call_json_llm(
         layer="director",
