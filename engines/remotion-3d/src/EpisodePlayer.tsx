@@ -15,7 +15,16 @@ import {
 } from "./actors";
 import { LIGHTS, LOOK } from "./lights";
 import { TONE, CHAR } from "./shade";
-import type { EpisodeProps, ShotSpec, CastMember, ShotActor, WordTiming } from "./types";
+import type {
+  EpisodeProps,
+  ShotSpec,
+  CastMember,
+  ShotActor,
+  WordTiming,
+  CaptionConfig,
+  FxConfig,
+} from "./types";
+import { DEFAULT_CAPTION_CONFIG, DEFAULT_FX_CONFIG } from "./types";
 
 function smootherstep(t: number): number {
   const x = Math.max(0, Math.min(1, t));
@@ -203,8 +212,16 @@ const ActorCard: React.FC<ActorCardProps> = ({
   );
 };
 
-/** Mandatory burned-in word-synced kinetic caption overlay (safe lower-third for 9:16 Shorts/Reels). */
-const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number }> = ({ words, nowSec }) => {
+/** Mandatory burned-in word-synced kinetic caption overlay, style-configurable from the Frame Editor. */
+const stripQuotes = (w: string) =>
+  w.replace(/^["'\u2018\u2019\u201c\u201d]+|["'\u2018\u2019\u201c\u201d]+$/g, "");
+
+const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: CaptionConfig }> = ({
+  words,
+  nowSec,
+  config,
+}) => {
+  const { position, bottomPct, style, fontSize, highlightColor } = config;
   if (!words || words.length === 0) return null;
 
   let activeIdx = -1;
@@ -219,12 +236,21 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number }> = ({ words, 
   const chunkSize = 4;
   const chunkStart = Math.floor(activeIdx / chunkSize) * chunkSize;
   const chunk = words.slice(chunkStart, chunkStart + chunkSize);
-
-  // Scripts sometimes wrap a word in stray quotes ("'card'"), which look like noise burned in.
-  const stripQuotes = (w: string) => w.replace(/^["'\u2018\u2019\u201c\u201d]+|["'\u2018\u2019\u201c\u201d]+$/g, "");
   const visible = chunk
     .map((w, idx) => ({ w, idx, text: stripQuotes(w.w) }))
     .filter((item) => item.text.length > 0);
+
+  const vertical: React.CSSProperties =
+    position === "top"
+      ? { top: `${bottomPct}%` }
+      : position === "middle"
+        ? { top: "50%", transform: "translateY(-50%)" }
+        : { bottom: `${bottomPct}%` };
+
+  const baseFont = Math.max(18, fontSize);
+  const isKaraoke = style === "karaoke";
+  const isMinimal = style === "minimal";
+  const isBold = style === "bold";
 
   return (
     <div
@@ -232,7 +258,7 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number }> = ({ words, 
         position: "absolute",
         left: 0,
         right: 0,
-        bottom: "15%",
+        ...vertical,
         display: "flex",
         justifyContent: "center",
         padding: "0 6%",
@@ -244,29 +270,63 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number }> = ({ words, 
           display: "flex",
           flexWrap: "wrap",
           justifyContent: "center",
-          columnGap: "18px",
+          alignItems: "center",
+          columnGap: isKaraoke ? "10px" : "18px",
           rowGap: "8px",
           maxWidth: "100%",
-          background: "rgba(11, 13, 20, 0.68)",
-          padding: "10px 22px",
-          borderRadius: 16,
+          ...(style === "pill"
+            ? { background: "rgba(11, 13, 20, 0.68)", padding: "10px 22px", borderRadius: 16 }
+            : {}),
+          ...(isBold ? { padding: "0 8px" } : {}),
         }}
       >
         {visible.map(({ w, idx, text }) => {
           const isCurrent = chunkStart + idx === activeIdx;
+          const spoken = chunkStart + idx < activeIdx;
+
+          if (isKaraoke) {
+            // Each word is its own chip: sung words dim, the active word fills with the accent.
+            return (
+              <span
+                key={`${chunkStart + idx}-${w.w}`}
+                style={{
+                  fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+                  fontWeight: 800,
+                  fontSize: baseFont,
+                  lineHeight: 1.15,
+                  textTransform: "uppercase",
+                  color: isCurrent ? "#0B0D14" : "#FFFFFF",
+                  background: isCurrent ? highlightColor : "rgba(11, 13, 20, 0.62)",
+                  padding: "2px 12px",
+                  borderRadius: 10,
+                  opacity: isCurrent ? 1 : spoken ? 0.62 : 0.88,
+                  WebkitTextStroke: isCurrent ? "0" : "2px rgba(11,13,20,0.85)",
+                  boxShadow: isCurrent ? `0 6px 22px ${highlightColor}55` : "none",
+                }}
+              >
+                {text}
+              </span>
+            );
+          }
+
           return (
             <span
               key={`${chunkStart + idx}-${w.w}`}
               style={{
                 fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
-                fontWeight: 900,
-                fontSize: isCurrent ? 56 : 52,
+                fontWeight: isMinimal ? 700 : 900,
+                fontSize: isCurrent ? baseFont + 4 : baseFont,
                 lineHeight: 1.15,
-                textTransform: "uppercase",
-                color: isCurrent ? "#FACC15" : "#FFFFFF",
-                padding: isCurrent ? "0 4px" : 0,
-                WebkitTextStroke: "3px #0B0D14",
-                textShadow: "0 6px 18px rgba(0,0,0,0.85)",
+                textTransform: isMinimal ? "none" : "uppercase",
+                letterSpacing: isBold ? "1px" : 0,
+                color: isCurrent ? highlightColor : isMinimal ? "rgba(255,255,255,0.94)" : "#FFFFFF",
+                padding: isCurrent && style === "pill" ? "0 4px" : 0,
+                WebkitTextStroke: isBold ? "6px #0B0D14" : isMinimal ? "0" : "3px #0B0D14",
+                textShadow: isBold
+                  ? "0 10px 26px rgba(0,0,0,0.95)"
+                  : isMinimal
+                    ? "0 2px 10px rgba(0,0,0,0.75)"
+                    : "0 6px 18px rgba(0,0,0,0.85)",
               }}
             >
               {text}
@@ -277,6 +337,44 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number }> = ({ words, 
     </div>
   );
 };
+
+/** Deterministic post FX. Every value is a pure function of the frame number. */
+const FxLayer: React.FC<{
+  fx: FxConfig;
+  frame: number;
+  localFrame: number;
+  flashAtStart: boolean;
+}> = ({ fx, frame, localFrame, flashAtStart }) => {
+  const grainOffset = (frame * 37) % 220;
+  const grainOffsetY = (frame * 61) % 220;
+  const flash = fx.flashOnCuts && localFrame < 2 ? 0.22 : flashAtStart && localFrame < 2 ? 0.92 : 0;
+
+  return (
+    <>
+      {fx.filmGrain && (
+        <AbsoluteFill
+          style={{
+            opacity: 0.07,
+            mixBlendMode: "overlay",
+            backgroundImage:
+              "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='220' height='220' filter='url(%23n)' opacity='0.6'/></svg>\")",
+            backgroundPosition: `${grainOffset}px ${grainOffsetY}px`,
+          }}
+        />
+      )}
+      {fx.vignette && (
+        <AbsoluteFill
+          style={{
+            background:
+              "radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(0,0,0,0.28) 72%, rgba(0,0,0,0.58) 100%)",
+          }}
+        />
+      )}
+      {flash > 0 && <AbsoluteFill style={{ backgroundColor: "#ffffff", opacity: flash }} />}
+    </>
+  );
+};
+
 
 interface WorldStageProps {
   shot: ShotSpec;
@@ -387,9 +485,11 @@ const WorldStage: React.FC<WorldStageProps> = ({
   );
 };
 
-export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words }) => {
+export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captionConfig, fxConfig }) => {
   const frame = useCurrentFrame();
   const { width, height, fps } = useVideoConfig();
+  const cap: CaptionConfig = { ...DEFAULT_CAPTION_CONFIG, ...(captionConfig || {}) };
+  const fx: FxConfig = { ...DEFAULT_FX_CONFIG, ...(fxConfig || {}) };
 
   const activeShot: ShotSpec = useMemo(() => {
     const found = blueprint.shots.find((s) => frame >= s.a && frame < s.b);
@@ -406,32 +506,49 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words }) => {
       ? "linear-gradient(180deg, #8a6f8a 0%, #ffc47c 100%)"
       : "linear-gradient(180deg, #3e7fd2 0%, #b8d0ec 100%)";
 
-  const showFlash = activeShot.flash_at_start && localFrame < 2;
   const kickX =
     activeShot.impact_kick && localFrame < 7
       ? (localFrame % 2 === 0 ? 1 : -1) * (1 - localFrame / 7) * 0.24
       : 0;
 
+  // Zoom punch + impact shake are transforms on the canvas wrapper, so they never affect the
+  // 3D lighting/animation and stay byte-identical across re-renders of the same frame.
+  const punch = fx.zoomPunch && localFrame < 9 ? 1 + 0.045 * (1 - localFrame / 9) : 1;
+  const shake =
+    fx.impactShake && localFrame < 6
+      ? {
+          x: (localFrame % 2 === 0 ? 1 : -1) * (1 - localFrame / 6) * 9,
+          y: (localFrame % 3 === 0 ? 1 : -1) * (1 - localFrame / 6) * 5,
+        }
+      : { x: 0, y: 0 };
+
   return (
-    <AbsoluteFill style={{ background: skyBg }}>
-      <ThreeCanvas
-        width={width}
-        height={height}
-        shadows
-        camera={{ position: [0, 3, 10], fov: 42, near: 0.2, far: 900 }}
+    <AbsoluteFill style={{ background: skyBg, overflow: "hidden" }}>
+      <AbsoluteFill
+        style={{
+          transform: `translate(${shake.x}px, ${shake.y}px) scale(${punch})`,
+        }}
       >
-        <WorldStage
-          shot={activeShot}
-          cast={blueprint.cast}
-          frame={frame}
-          localFrame={localFrame}
-          t={t}
-          kickX={kickX}
-          renderHeight={height}
-        />
-      </ThreeCanvas>
-      <CaptionBar words={words} nowSec={nowSec} />
-      {showFlash && <AbsoluteFill style={{ backgroundColor: "#ffffff", opacity: 0.92 }} />}
+        <ThreeCanvas
+          width={width}
+          height={height}
+          shadows
+          camera={{ position: [0, 3, 10], fov: 42, near: 0.2, far: 900 }}
+        >
+          <WorldStage
+            shot={activeShot}
+            cast={blueprint.cast}
+            frame={frame}
+            localFrame={localFrame}
+            t={t}
+            kickX={kickX}
+            renderHeight={height}
+          />
+        </ThreeCanvas>
+      </AbsoluteFill>
+      <FxLayer fx={fx} frame={frame} localFrame={localFrame} flashAtStart={activeShot.flash_at_start} />
+      {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} />}
     </AbsoluteFill>
   );
 };
+

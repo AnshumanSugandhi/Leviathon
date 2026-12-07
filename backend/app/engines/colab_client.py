@@ -241,6 +241,7 @@ def render_on_colab(
     audio_wav: Path,
     out_mp4: Path,
     scale: float = 1.0,
+    concurrency: int = 0,
     url: str | None = None,
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
@@ -269,6 +270,9 @@ def render_on_colab(
             "audio": ("mix.wav", af, "audio/wav"),
         }
         data = {"scale": str(scale)}
+        if concurrency:
+            # Optional: workers without this form field simply ignore the extra key.
+            data["concurrency"] = str(int(concurrency))
         start = httpx.post(
             f"{base}/render", files=files, data=data, headers=_tunnel_headers(base), timeout=300
         )

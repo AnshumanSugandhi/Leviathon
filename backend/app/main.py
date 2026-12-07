@@ -1,18 +1,22 @@
-"""Leviathon Studio v2 — Clean Modular FastAPI Application Entrypoint."""
+"""Leviathon Studio v2.1 — Clean Modular FastAPI Application Entrypoint."""
 from __future__ import annotations
 
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api.routes import colab, skills, studio
-from .core.config import get_colab_url, settings
+from .api.routes import colab, editor, settings as settings_routes, skills, studio, voices, watermark, worker
+from .core.config import active_worker_kind, get_worker_url, settings
 from .core.jobs import job_store
+from .engines.remotion_3d.renderer import QUALITY_SCALES
 
 app = FastAPI(
-    title="Leviathon Studio v2",
-    version="2.0.0",
-    description="Modular 5-Layer AI Short-Form Video Studio with Composable Skills & Colab GPU Rendering",
+    title="Leviathon Studio v2.1",
+    version=settings.app_version,
+    description=(
+        "Modular 5-Layer AI Short-Form Studio: Composable Skills, Kaggle/Colab GPU rendering, "
+        "Voice Cloning, Watermark Remover and a post-render Frame Editor."
+    ),
 )
 
 app.add_middleware(
@@ -21,24 +25,44 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Leviathon-TTS-Engine"],
 )
 
 app.include_router(studio.router)
+app.include_router(editor.router)
 app.include_router(skills.router)
-app.include_router(colab.router)
+app.include_router(voices.router)
+app.include_router(watermark.router)
+app.include_router(worker.router)
+app.include_router(colab.router)  # legacy aliases
+app.include_router(settings_routes.router)
 
 
 @app.get("/healthz")
 def healthz():
     jobs = job_store.list_all()
     active = sum(1 for j in jobs if j.get("status") in ("queued", "running"))
+    worker_url = get_worker_url()
     return {
         "ok": True,
         "app": settings.app_name,
-        "version": "2.0.0",
+        "version": settings.app_version,
         "active_jobs": active,
         "total_jobs": len(jobs),
-        "colab_configured": bool(get_colab_url()),
+        "worker_configured": bool(worker_url),
+        "worker_kind": active_worker_kind(),
+        # Kept for older clients that polled this flag.
+        "colab_configured": bool(worker_url),
+        "quality_presets": QUALITY_SCALES,
+        "features": [
+            "kaggle_gpu",
+            "colab_gpu",
+            "voice_clone",
+            "watermark_remover",
+            "frame_editor",
+            "ai_edits",
+            "draft_hd",
+        ],
     }
 
 

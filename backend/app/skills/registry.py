@@ -20,6 +20,34 @@ def sanitize_skill_id(raw: str) -> str:
     return sid or f"custom_{int(time.time())}"
 
 
+# Category keys are stable, lowercase, and drive the Skills Hub filter pills.
+CATEGORY_LABELS: dict[str, str] = {
+    "instagram": "Instagram Agent",
+    "youtube": "YouTube",
+    "animation": "Animation",
+    "visuals": "Animation",
+    "social": "Social",
+    "production": "Production",
+}
+
+
+def normalize_category(raw: str) -> str:
+    key = re.sub(r"[^a-z]+", "", str(raw or "").strip().lower())
+    if key in ("ig", "insta", "instagram", "instgram"):
+        return "instagram"
+    if key in ("yt", "youtube", "youtubeshorts"):
+        return "youtube"
+    if key in ("animation", "visuals", "visual", "3d", "2d", "render"):
+        return "animation"
+    if key in CATEGORY_LABELS:
+        return key
+    return key or "animation"
+
+
+def category_label(category: str) -> str:
+    return CATEGORY_LABELS.get(category, category.replace("_", " ").title() if category else "Other")
+
+
 def parse_skill_markdown(content: str, filename: str, source: str = "repo") -> dict[str, Any]:
     stem = Path(filename or "skill.md").stem
     skill: dict[str, Any] = {
@@ -59,6 +87,9 @@ def parse_skill_markdown(content: str, filename: str, source: str = "repo") -> d
             elif k in ("captions", "hook_banner"):
                 skill[k] = v.lower() == "true"
         body = content[m.end():].strip()
+
+    skill["category"] = normalize_category(skill.get("category") or "")
+    skill["category_label"] = category_label(skill["category"])
 
     # Extract optional layer-specific sections (## Story, ## Director, ## Publish)
     sections = re.split(r"(?m)^##\s+", body)

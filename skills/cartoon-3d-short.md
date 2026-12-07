@@ -1,10 +1,10 @@
 ---
 id: cartoon_3d_short
 name: Cartoon 3D World Studio
-category: visuals
+category: animation
 badge: 2D-in-3D · 30fps · Remotion
 desc: Stylized 3D world with smooth 30fps motion, office & street-view sets, gliding cameras, burned-in captions, and cause-and-effect storytelling.
-layers: [story, director]
+layers: [story, director, publish]
 visual_engine: remotion_3d
 visual_style: cartoon_3d
 voice_style: storyteller
@@ -22,3 +22,6 @@ hook_banner: false
 - Put `flash_at_start: true` on shot 2 right after the opening hook.
 - Alternate camera presets (`establishing_wide` -> `medium_two_shot` -> `closeup_eyes` -> `tracking_side` -> `low_hero`) and trigger `impact_kick: true` on reveals.
 - Keep motion smooth at 30fps and snap cuts to `trigger_word_index`. Burned-in synced captions are always rendered.
+
+## Publish
+- Keep the publish pack honest: state the promise the episode actually delivers, then one CTA.

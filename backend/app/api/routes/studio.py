@@ -1,4 +1,4 @@
-"""Studio & Jobs API routes: hooks, storyboards, 5-layer jobs, video streaming."""
+"""Studio & Jobs API routes: hooks, storyboards, 5-layer jobs, video + thumbnail streaming."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,6 +13,8 @@ from ...layers import story
 from ...pipeline import create_and_queue_job
 
 router = APIRouter(prefix="/api", tags=["studio"])
+
+DEFAULT_SKILLS = ["cartoon_3d_short", "ig_reel", "youtube_publishing"]
 
 
 class HooksRequest(BaseModel):
@@ -43,12 +45,28 @@ class CreateJobRequest(BaseModel):
     lang: str = "hinglish"
     aspect: str = "9:16"
     chosen_hook: str = ""
-    skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short", "ig_reel", "youtube_publishing"])
-    render_mode: str = "auto"  # auto | local | colab
+    skill_ids: list[str] = Field(default_factory=lambda: list(DEFAULT_SKILLS))
+    render_mode: str = "auto"  # auto | local | colab | kaggle
+    quality: str = "hd"  # draft (0.5x review) | hd (1.0x final)
     cast: list[dict[str, Any]] | None = None
     cast_voices: dict[str, str] | None = None
+    speaker_map: dict[str, str] | None = None  # cast role -> cloned speaker name
     script: dict[str, Any] | None = None
     notes: str = ""
+
+
+def _decorate(job: dict[str, Any]) -> dict[str, Any]:
+    """Add the URLs/flags the UI needs without mutating the stored job."""
+    jdir = Path(job.get("dir") or "")
+    has_video = (jdir / "clips" / "final.mp4").is_file()
+    thumb = jdir / "thumbnail.jpg"
+    return {
+        **job,
+        "has_video": has_video,
+        "has_episode": (jdir / "episode.json").is_file(),
+        "video_url": f"/api/jobs/{job['id']}/video" if has_video else "",
+        "thumbnail_url": f"/api/jobs/{job['id']}/thumbnail" if thumb.is_file() else "",
+    }
 
 
 @router.post("/hooks")
@@ -77,13 +95,20 @@ def api_script(req: StoryboardRequest):
 def api_create_job(req: CreateJobRequest):
     if not req.topic.strip() and not req.script:
         raise HTTPException(400, "Provide a topic or a pre-generated script.")
-    job = create_and_queue_job(req.model_dump())
-    return {"ok": True, "job": job}
+    quality = req.quality.lower()
+    if quality not in ("draft", "hd"):
+        raise HTTPException(400, "quality must be 'draft' or 'hd'.")
+    if req.render_mode not in ("auto", "local", "colab", "kaggle"):
+        raise HTTPException(400, "render_mode must be auto, local, colab or kaggle.")
+    options = req.model_dump()
+    options["quality"] = quality
+    job = create_and_queue_job(options)
+    return {"ok": True, "job": _decorate(job)}
 
 
 @router.get("/jobs")
 def api_list_jobs():
-    return {"jobs": job_store.list_all()}
+    return {"jobs": [_decorate(j) for j in job_store.list_all()]}
 
 
 @router.get("/jobs/{job_id}")
@@ -91,7 +116,7 @@ def api_get_job(job_id: str):
     job = job_store.get(job_id)
     if not job:
         raise HTTPException(404, "Job not found.")
-    return job
+    return _decorate(job)
 
 
 @router.get("/jobs/{job_id}/video")
@@ -103,3 +128,14 @@ def api_job_video(job_id: str):
     if not mp4.is_file():
         raise HTTPException(404, "Video not rendered yet.")
     return FileResponse(mp4, media_type="video/mp4", filename=f"leviathon-{job_id}.mp4")
+
+
+@router.get("/jobs/{job_id}/thumbnail")
+def api_job_thumbnail(job_id: str):
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    thumb = Path(job["dir"]) / "thumbnail.jpg"
+    if not thumb.is_file():
+        raise HTTPException(404, "No thumbnail for this job.")
+    return FileResponse(thumb, media_type="image/jpeg")

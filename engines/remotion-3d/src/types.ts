@@ -49,9 +49,51 @@ export interface EpisodeBlueprint {
   shots: ShotSpec[];
 }
 
+export type CaptionPosition = "bottom" | "middle" | "top";
+export type CaptionStyle = "pill" | "bold" | "karaoke" | "minimal";
+
+/** Burned-in caption styling, editable from the Frame Editor without re-running Layers 1-2. */
+export interface CaptionConfig {
+  enabled: boolean;
+  position: CaptionPosition;
+  /** Vertical inset in % of frame height (bottom offset for "bottom", top offset for "top"/"middle"). */
+  bottomPct: number;
+  style: CaptionStyle;
+  fontSize: number;
+  highlightColor: string;
+}
+
+/** Post effects driven purely by frame number, so renders stay deterministic. */
+export interface FxConfig {
+  vignette: boolean;
+  filmGrain: boolean;
+  zoomPunch: boolean;
+  flashOnCuts: boolean;
+  impactShake: boolean;
+}
+
+export const DEFAULT_CAPTION_CONFIG: CaptionConfig = {
+  enabled: true,
+  position: "bottom",
+  bottomPct: 15,
+  style: "pill",
+  fontSize: 52,
+  highlightColor: "#FACC15",
+};
+
+export const DEFAULT_FX_CONFIG: FxConfig = {
+  vignette: false,
+  filmGrain: false,
+  zoomPunch: false,
+  flashOnCuts: false,
+  impactShake: true,
+};
+
 // Type alias (not interface) so Remotion's `Composition` generic constraint
 // `Record<string, unknown>` is satisfied without losing prop typing.
 export type EpisodeProps = {
   blueprint: EpisodeBlueprint;
   words: WordTiming[];
+  captionConfig?: Partial<CaptionConfig>;
+  fxConfig?: Partial<FxConfig>;
 };

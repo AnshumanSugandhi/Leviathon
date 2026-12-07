@@ -97,3 +97,156 @@ ACTING RULES:
 
     (Path(job_dir) / "episode.json").write_text(json.dumps(blueprint, indent=2), encoding="utf-8")
     return blueprint
+
+
+def patch_blueprint(
+    blueprint: dict[str, Any],
+    annotations: list[dict[str, Any]],
+    words: list[dict[str, Any]] | None = None,
+    notes: str = "",
+    model_override: str = "",
+) -> dict[str, Any]:
+    """Apply pinned frame annotations to a rendered episode, patching ONLY the targeted shots.
+
+    The LLM gets the current shot list plus the user's numbered pins (`frame`, `shot_id`, `note`,
+    optional `x_pct`/`y_pct`) and must echo every shot back, changing just the affected ones.
+    Timings are carried over from the existing blueprint, then `validate_blueprint` re-checks the
+    whole episode (catalog ids, anchor dedupe, contiguous frames).
+    """
+    fps = int(blueprint.get("fps") or 30)
+    total_frames = int(blueprint.get("total_frames") or 0)
+    if not total_frames:
+        raise ValueError("Blueprint has no total_frames; cannot re-render it.")
+    total_duration = total_frames / max(1, fps)
+    words = words or []
+
+    # `a`/`b` are frame numbers; the schema works in seconds, so convert before validating.
+    raw_shots = []
+    for s in blueprint.get("shots") or []:
+        raw_shots.append({
+            **{k: v for k, v in s.items() if k not in ("a", "b")},
+            "start_sec": round(float(s.get("a") or 0) / fps, 3),
+            "end_sec": round(float(s.get("b") or total_frames) / fps, 3),
+        })
+
+    shot_span = {
+        str(s.get("id")): (int(s.get("a") or 0), int(s.get("b") or total_frames))
+        for s in blueprint.get("shots") or []
+    }
+
+    def _shot_for_annotation(a: dict[str, Any]) -> str:
+        sid = str(a.get("shot_id") or "").strip()
+        if sid in shot_span:
+            return sid
+        frame = int(a.get("frame") or round(float(a.get("time_sec") or 0) * fps))
+        for name, (start, end) in shot_span.items():
+            if start <= frame < end:
+                return name
+        return ""
+
+    pin_lines = []
+    for i, a in enumerate(annotations, start=1):
+        sid = _shot_for_annotation(a)
+        where = ""
+        if a.get("x_pct") is not None and a.get("y_pct") is not None:
+            where = f" at x={float(a['x_pct']) * 100:.0f}% y={float(a['y_pct']) * 100:.0f}% of frame"
+        pin_lines.append(f"{i}. shot={sid or '?'}{where} :: {str(a.get('note') or '').strip()[:220]}")
+
+    shots_dump = json.dumps(raw_shots, indent=1)[:14000]
+    skill_block = compose_layer_instructions(["cartoon_3d_short"], layer="director")
+
+    prompt = f"""You are the Animation Director doing a SURGICAL EDIT pass on an already-rendered episode.
+The user reviewed the rendered frames and pinned notes. Apply ONLY the pinned notes; every other
+shot must be echoed back byte-for-byte identical.
+
+EPISODE: {blueprint.get("title") or "Untitled"} | {total_frames} frames @ {fps}fps ({total_duration:.2f}s)
+SET: {blueprint.get("set_id")}
+
+CAST (never add or remove cast members, never rename ids):
+{json.dumps(blueprint.get("cast") or [], indent=1)}
+
+USER PINS ON RENDERED FRAMES:
+{chr(10).join(pin_lines) or "(no pins provided)"}
+
+EXTRA NOTE FROM THE USER:
+{notes.strip() or "(none)"}
+
+CURRENT SHOTS (edit only the pinned ones):
+{shots_dump}
+
+ENGINE CATALOG (only these ids are valid):
+{json.dumps({"expressions": ASSET_CATALOG["expressions"], "actions": ASSET_CATALOG["actions"], "camera_presets": ASSET_CATALOG["camera_presets"], "sfx_cues": ASSET_CATALOG["sfx_cues"], "anchors": {k: v["anchors"] for k, v in ASSET_CATALOG["sets"].items()}}, indent=1)}
+
+DIRECTOR RULES:
+{skill_block}
+
+MANDATORY:
+1. Return ALL shots in the original order with the SAME `id` and the SAME `start_sec`/`end_sec`.
+2. Change only `camera_preset`, `actors` (anchor/expression/action/facing), `light`, `sfx`,
+   `impact_kick`, `flash_at_start`, `dof_blur_px`, `camera_roll_deg`, `foreground_prop`, `beat_note`.
+3. A pin like "move boss left" means pick a different anchor from that set's anchor list.
+   "change expression to shocked" means set that actor's `expression` to `shocked`.
+   "switch camera to closeup_eyes" means set that shot's `camera_preset`.
+4. Never put two actors on one anchor in a shot; never reuse an anchor inside one shot.
+5. Return ONLY one JSON object: {{"shots": [...]}}.
+"""
+    raw, model, provider, tokens = call_json_llm(
+        layer="director",
+        prompt=prompt,
+        temperature=0.2,
+        max_tokens=8192,
+        model_override=model_override,
+    )
+
+    patched = raw.get("shots") if isinstance(raw, dict) else None
+    if not isinstance(patched, list) or not patched:
+        raise ValueError("The director model did not return a usable shot list.")
+
+    by_id = {str(s.get("id")): s for s in raw_shots}
+    merged: list[dict[str, Any]] = []
+    for s in patched:
+        if not isinstance(s, dict):
+            continue
+        sid = str(s.get("id") or "").strip()
+        base = by_id.get(sid)
+        if not base:
+            continue
+        fixed = {
+            **base,
+            **s,
+            # Timing is the render contract: always keep the original anchors of the cut.
+            "start_sec": base["start_sec"],
+            "end_sec": base["end_sec"],
+        }
+        merged.append(fixed)
+    if not merged:
+        raise ValueError("None of the returned shots matched the existing shot ids.")
+
+    # Keep any shot the model dropped, so the episode never loses coverage.
+    seen = {str(s.get("id")) for s in merged}
+    for s in raw_shots:
+        if str(s.get("id")) not in seen:
+            merged.append(s)
+    merged.sort(key=lambda s: float(s.get("start_sec") or 0))
+
+    new_bp = validate_blueprint(
+        {
+            "title": blueprint.get("title"),
+            "set_id": blueprint.get("set_id"),
+            "cast": blueprint.get("cast"),
+            "shots": merged,
+        },
+        total_duration=total_duration,
+        words=words,
+        aspect=str(blueprint.get("aspect") or "9:16"),
+        fps=fps,
+    )
+    new_bp["_meta"] = {
+        "model": model,
+        "provider": provider,
+        "tokens": tokens,
+        "mode": "ai_edit_patch",
+        "annotations": len(annotations),
+    }
+    return new_bp
+

@@ -23,10 +23,25 @@ class JobStore:
         for meta in sorted(settings.jobs_dir.glob("*/job.json")):
             try:
                 data = json.loads(meta.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and data.get("id"):
-                    self._jobs[data["id"]] = data
             except Exception:
                 continue
+            if not isinstance(data, dict) or not data.get("id"):
+                continue
+            # A job can only be "running" while this process owns the thread. Anything still
+            # queued/running at startup died with the previous backend, so close it out instead
+            # of leaving a phantom active job in the UI forever.
+            if data.get("status") in ("queued", "running"):
+                data["status"] = "error"
+                data["stage"] = "Interrupted"
+                data["error"] = (
+                    "Backend restarted while this job was running, so the render thread is gone. "
+                    "Re-launch the job."
+                )
+                try:
+                    meta.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+                except Exception:
+                    pass
+            self._jobs[data["id"]] = data
 
     def create(self, options: dict[str, Any]) -> dict[str, Any]:
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]

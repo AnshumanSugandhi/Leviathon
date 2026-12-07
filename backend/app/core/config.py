@@ -1,4 +1,4 @@
-"""Leviathon Studio v2 configuration (decoupled from PeakCut)."""
+"""Leviathon Studio v2.1 configuration (decoupled from PeakCut)."""
 from __future__ import annotations
 
 import os
@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Leviathon Studio"
+    app_version: str = "2.1.0"
     host: str = "127.0.0.1"
     port: int = 8765
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8765"
@@ -39,9 +40,14 @@ class Settings(BaseSettings):
     default_seo_provider: str = "groq"
     default_seo_model: str = "openai/gpt-oss-20b"
 
-    # Layer 3 Remote GPU Worker (Google Colab T4 tunnel URL)
+    # Layer 3 Remote GPU Worker (Kaggle T4x2 / Google Colab T4 tunnel URL)
     colab_worker_url: str = ""
+    kaggle_worker_url: str = ""
     colab_render_timeout: int = 3600
+
+    # Layer 3 quality presets: draft renders at 0.5x for staging review.
+    draft_scale: float = 0.5
+    hd_scale: float = 1.0
 
     # Preferred ElevenLabs Voice IDs
     default_narrator_voice: str = "evQzTzga6HvqLviqWOo6"
@@ -64,25 +70,57 @@ class Settings(BaseSettings):
         p.mkdir(parents=True, exist_ok=True)
         return p
 
+    @property
+    def voices_dir(self) -> Path:
+        """Cloned voice reference clips (22.05 kHz mono WAV), mirrored to the GPU worker."""
+        p = self.data_dir / "voices"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def watermark_dir(self) -> Path:
+        p = self.data_dir / "watermark"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
 
 settings = Settings()
 
-# The Colab quick-tunnel URL changes every session, so it is saved to the (gitignored) data
-# directory instead of .env. That way a backend restart does not silently lose the worker.
+# Tunnel URLs rotate every session, so they live in the (gitignored) data directory instead of
+# .env. A backend restart then never silently loses the worker.
 COLAB_URL_FILE = settings.data_dir / "colab_worker_url.txt"
+KAGGLE_URL_FILE = settings.data_dir / "kaggle_worker_url.txt"
+# Which provider the user most recently connected. Lets Kaggle and Colab coexist without the
+# stale one silently winning after a restart.
+ACTIVE_WORKER_FILE = settings.data_dir / "worker_active.txt"
+
+WORKER_KINDS = ("kaggle", "colab")
 
 
-def _read_saved_colab_url() -> str:
+def _read_text(path: Path) -> str:
     try:
-        if COLAB_URL_FILE.is_file():
-            return COLAB_URL_FILE.read_text(encoding="utf-8").strip()
+        if path.is_file():
+            return path.read_text(encoding="utf-8").strip()
     except Exception:
         pass
     return ""
 
 
-# Allow runtime override of Colab worker URL without restarting server
-_RUNTIME_COLAB_URL: str = _read_saved_colab_url() or settings.colab_worker_url
+def _write_text(path: Path, value: str) -> None:
+    try:
+        if value:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(value, encoding="utf-8")
+        elif path.is_file():
+            path.unlink()
+    except Exception:
+        pass
+
+
+# Allow runtime override of the worker URLs without restarting the server.
+_RUNTIME_COLAB_URL: str = _read_text(COLAB_URL_FILE) or settings.colab_worker_url
+_RUNTIME_KAGGLE_URL: str = _read_text(KAGGLE_URL_FILE) or settings.kaggle_worker_url
+_RUNTIME_ACTIVE: str = _read_text(ACTIVE_WORKER_FILE)
 
 
 def get_colab_url() -> str:
@@ -92,12 +130,57 @@ def get_colab_url() -> str:
 def set_colab_url(url: str) -> str:
     global _RUNTIME_COLAB_URL
     _RUNTIME_COLAB_URL = str(url or "").strip().rstrip("/")
-    try:
-        if _RUNTIME_COLAB_URL:
-            COLAB_URL_FILE.parent.mkdir(parents=True, exist_ok=True)
-            COLAB_URL_FILE.write_text(_RUNTIME_COLAB_URL, encoding="utf-8")
-        elif COLAB_URL_FILE.is_file():
-            COLAB_URL_FILE.unlink()
-    except Exception:
-        pass
+    _write_text(COLAB_URL_FILE, _RUNTIME_COLAB_URL)
     return _RUNTIME_COLAB_URL
+
+
+def get_kaggle_url() -> str:
+    return (_RUNTIME_KAGGLE_URL or os.environ.get("KAGGLE_WORKER_URL") or "").strip().rstrip("/")
+
+
+def set_kaggle_url(url: str) -> str:
+    global _RUNTIME_KAGGLE_URL
+    _RUNTIME_KAGGLE_URL = str(url or "").strip().rstrip("/")
+    _write_text(KAGGLE_URL_FILE, _RUNTIME_KAGGLE_URL)
+    return _RUNTIME_KAGGLE_URL
+
+
+def active_worker_kind() -> str:
+    """`kaggle` | `colab` | '' — the provider whose URL the pipeline should use."""
+    kind = (_RUNTIME_ACTIVE or "").strip().lower()
+    if kind in WORKER_KINDS and worker_url_for(kind):
+        return kind
+    for candidate in WORKER_KINDS:
+        if worker_url_for(candidate):
+            return candidate
+    return ""
+
+
+def worker_url_for(kind: str) -> str:
+    return get_kaggle_url() if kind == "kaggle" else get_colab_url()
+
+
+def get_worker_url() -> str:
+    """The one URL the pipeline talks to: the most recently connected provider wins."""
+    kind = active_worker_kind()
+    return worker_url_for(kind) if kind else ""
+
+
+def set_worker_url(url: str, kind: str = "kaggle") -> str:
+    """Persist a tunnel URL for a provider and make that provider active."""
+    global _RUNTIME_ACTIVE
+    kind = kind if kind in WORKER_KINDS else "kaggle"
+    saved = set_kaggle_url(url) if kind == "kaggle" else set_colab_url(url)
+    if saved:
+        _RUNTIME_ACTIVE = kind
+        _write_text(ACTIVE_WORKER_FILE, kind)
+    else:
+        # Clearing a provider: fall back to whichever one still has a URL.
+        _RUNTIME_ACTIVE = ""
+        _write_text(ACTIVE_WORKER_FILE, "")
+    return saved
+
+
+def worker_slots() -> dict[str, str]:
+    """Both provider slots, for the GPU Worker tab (so Kaggle + Colab are both visible)."""
+    return {"kaggle": get_kaggle_url(), "colab": get_colab_url(), "active": active_worker_kind()}

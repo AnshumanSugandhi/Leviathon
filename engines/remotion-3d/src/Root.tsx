@@ -33,6 +33,21 @@ const DEFAULT_PROPS: EpisodeProps = {
     ],
   },
   words: [],
+  captionConfig: {
+    enabled: true,
+    position: "bottom",
+    bottomPct: 15,
+    style: "pill",
+    fontSize: 52,
+    highlightColor: "#FACC15",
+  },
+  fxConfig: {
+    vignette: false,
+    filmGrain: false,
+    zoomPunch: false,
+    flashOnCuts: false,
+    impactShake: true,
+  },
 };
 
 export const RemotionRoot: React.FC = () => {

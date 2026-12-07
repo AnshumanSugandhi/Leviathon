@@ -9,9 +9,9 @@ from typing import Any, Callable
 
 import httpx
 
-from ..core.config import get_colab_url, settings
+from ..core.config import get_worker_url, settings
 from ..core.media import probe, run_ffmpeg
-from ..engines import colab_client
+from ..engines import worker_client
 
 DEFAULT_CAST_VOICES = {
     "narrator": "evQzTzga6HvqLviqWOo6",
@@ -70,6 +70,7 @@ def synthesize(
     job_dir: Path,
     lang: str = "hinglish",
     cast_voices: dict[str, str] | None = None,
+    speaker_map: dict[str, str] | None = None,
     tts_engine: str = "auto",
     on_progress: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
@@ -84,7 +85,7 @@ def synthesize(
     assets_dir.mkdir(parents=True, exist_ok=True)
     voice_map = {**DEFAULT_CAST_VOICES, **(cast_voices or {})}
     edge_voice = "hi-IN-MadhurNeural" if lang in ("hi", "hinglish", "hi-en") else "en-US-AndrewNeural"
-    colab_url = get_colab_url()
+    worker_url = get_worker_url()
 
     voiceovers: list[dict[str, Any]] = []
     words: list[dict[str, Any]] = []
@@ -96,6 +97,8 @@ def synthesize(
     for i, sc in enumerate(scenes):
         text = str(sc.get("voiceover") or "").strip()
         speaker = str(sc.get("speaker") or "narrator").strip().lower()
+        # A cast role can be pointed at a cloned reference clip (bunty -> "boss_clone").
+        speaker = str((speaker_map or {}).get(speaker) or speaker).strip().lower()
         emotion = str(sc.get("expr") or "neutral").strip().lower()
         vid = voice_map.get(speaker, voice_map["narrator"])
         out_wav = assets_dir / f"scene_{i+1:02d}.wav"
@@ -104,13 +107,13 @@ def synthesize(
         ok = False
         chosen_path = out_mp3
         if text:
-            if colab_url and tts_engine in ("auto", "xtts_v2", "indic_parler"):
+            if worker_url and tts_engine in ("auto", "xtts_v2", "indic_parler"):
                 eng_name = "indic_parler" if tts_engine == "indic_parler" else "xtts_v2"
-                if colab_client.synthesize_tts_on_colab(
+                if worker_client.tts(
                     text=text, out_wav=out_wav, speaker=speaker, emotion=emotion,
-                    lang=lang, engine=eng_name, url=colab_url,
+                    lang=lang, engine=eng_name, url=worker_url,
                 ):
-                    used_engine = f"colab:{eng_name}"
+                    used_engine = f"gpu:{eng_name}"
                     chosen_path = out_wav
                     ok = True
             if not ok and tts_engine in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, out_mp3):
@@ -151,3 +154,40 @@ def synthesize(
         "master_wav": str(master_wav),
         "engine": used_engine,
     }
+
+
+def synthesize_preview(
+    text: str,
+    out_path: Path,
+    speaker: str = "narrator",
+    emotion: str = "neutral",
+    lang: str = "hinglish",
+    engine: str = "auto",
+    voice_id: str = "",
+) -> dict[str, Any]:
+    """One-off audition line for the Voice Clone tab: GPU XTTS -> ElevenLabs -> Edge-TTS."""
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("Nothing to audition: the line is empty.")
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    worker_url = get_worker_url()
+
+    if worker_url and engine in ("auto", "xtts_v2", "indic_parler"):
+        eng_name = "indic_parler" if engine == "indic_parler" else "xtts_v2"
+        if worker_client.tts(
+            text=text, out_wav=out_path, speaker=speaker, emotion=emotion,
+            lang=lang, engine=eng_name, url=worker_url,
+        ):
+            return {"ok": True, "engine": f"gpu:{eng_name}", "path": str(out_path)}
+
+    vid = voice_id or DEFAULT_CAST_VOICES.get(speaker, DEFAULT_CAST_VOICES["narrator"])
+    mp3 = out_path.with_suffix(".mp3")
+    if engine in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, mp3):
+        return {"ok": True, "engine": "elevenlabs", "path": str(mp3)}
+
+    edge_voice = "hi-IN-MadhurNeural" if lang in ("hi", "hinglish", "hi-en") else "en-US-AndrewNeural"
+    if _edge_tts(text, edge_voice, mp3):
+        return {"ok": True, "engine": "edge-tts", "path": str(mp3)}
+
+    raise RuntimeError("No TTS engine produced audio. Connect the GPU worker or check Edge-TTS access.")

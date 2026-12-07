@@ -1,10 +1,10 @@
 ---
 id: deadlock_2d_shorts
 name: Deadlock.2D Graphic Novel Shorts
-category: visuals
+category: animation
 badge: 9:16 · 2D Dark Thriller
 desc: Dark, fast-paced survival & What-If vertical graphic-novel Shorts with kinetic pacing and urgent thriller beats.
-layers: [story, director]
+layers: [story, director, publish]
 visual_engine: remotion_3d
 visual_style: comic_book
 voice_style: suspense
@@ -20,3 +20,6 @@ hook_banner: false
 ## Director
 - Favor `golden` high-contrast lighting, tight `closeup_eyes` and `dramatic_push` camera presets, and `impact_kick: true` on danger beats.
 - Use `shocked`, `panicked`, `determined`, and `worried` actor expressions.
+
+## Publish
+- Keep the publish pack honest: state the promise the episode actually delivers, then one CTA.

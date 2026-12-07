@@ -1,14 +1,14 @@
 ---
 id: youtube_publishing
 name: YouTube Shorts & SEO Pack
-category: social
+category: youtube
 badge: YT Title · Search · Retention
 desc: YouTube Shorts watch-through pacing plus INDEX-framework SEO titles, descriptions, tags, and pinned comment triggers.
-layers: [story, publish]
+layers: [story, director, publish]
 visual_engine: remotion_3d
 visual_style: cartoon_3d
 voice_style: storyteller
-captions: false
+captions: true
 hook_banner: false
 ---
 
@@ -21,3 +21,6 @@ hook_banner: false
 - Description: 2-3 natural sentences rich in spoken search terms + clear CTA.
 - Tags: 10 specific search terms without #.
 - Pinned comment: 1 polarizing or relatable question to boost comment velocity.
+
+## Director
+- Keep motion smooth at 30fps and cut on the trigger word.

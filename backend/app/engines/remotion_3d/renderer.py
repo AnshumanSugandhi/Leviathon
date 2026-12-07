@@ -1,4 +1,10 @@
-"""Layer 3 Remotion 3D Renderer supporting BOTH Local CPU/GPU and Google Colab T4 GPU offloading."""
+"""Layer 3 Remotion 3D Renderer: local CPU/ANGLE or remote GPU worker (Kaggle T4 x2 / Colab T4).
+
+Two entry points:
+- `render_episode()` — full path: AI director -> props -> render (used by the pipeline).
+- `render_from_props()` — render an existing `remotion_props.json` (used by Draft/HD quality
+  upgrades, caption/FX restyles and AI edit re-renders that must NOT touch Layer 1 or Layer 2).
+"""
 from __future__ import annotations
 
 import json
@@ -8,10 +14,35 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from ...core.config import get_colab_url, settings
+from ...core.config import settings
 from ...core.media import run_ffmpeg
-from .. import colab_client
+from .. import worker_client
 from . import director
+
+QUALITY_SCALES = {"draft": settings.draft_scale, "hd": settings.hd_scale}
+
+
+# Mirrors engines/remotion-3d/src/types.ts so a fresh render and a restyle agree on the defaults.
+DEFAULT_CAPTION_CONFIG: dict[str, Any] = {
+    "enabled": True,
+    "position": "bottom",
+    "bottomPct": 15,
+    "style": "pill",
+    "fontSize": 52,
+    "highlightColor": "#FACC15",
+}
+
+DEFAULT_FX_CONFIG: dict[str, Any] = {
+    "vignette": False,
+    "filmGrain": False,
+    "zoomPunch": False,
+    "flashOnCuts": False,
+    "impactShake": True,
+}
+
+
+def scale_for(quality: str) -> float:
+    return QUALITY_SCALES.get(str(quality or "hd").lower(), settings.hd_scale)
 
 
 def _mix_audio(master_wav: Path | None, blueprint: dict[str, Any], out_wav: Path) -> Path:
@@ -25,6 +56,111 @@ def _mix_audio(master_wav: Path | None, blueprint: dict[str, Any], out_wav: Path
     return out_wav
 
 
+def _local_render(props_file: Path, job_dir: Path, raw_mp4: Path, scale: float) -> None:
+    proj_dir = settings.remotion_dir.resolve()
+    if not (proj_dir / "node_modules").is_dir():
+        raise RuntimeError(
+            f"Remotion dependencies missing in {proj_dir}. Run `npm install` there or switch Layer 3 to the GPU worker."
+        )
+
+    remotion_tmp = Path(job_dir) / "_remotion_tmp"
+    remotion_tmp.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "TEMP": str(remotion_tmp), "TMP": str(remotion_tmp), "TMPDIR": str(remotion_tmp)}
+    npx_bin = shutil.which("npx") or ("npx.cmd" if os.name == "nt" else "npx")
+
+    # 3D rendering is raster-bound CPU work (three.js draw calls + x264), so a few parallel Chrome
+    # tabs is ~3x faster than --concurrency 1 on an 8-thread laptop.
+    concurrency = max(1, min(4, (os.cpu_count() or 2) // 2))
+    cmd = [
+        npx_bin, "remotion", "render", "src/index.ts", "Cartoon3DShort", str(raw_mp4),
+        "--props", str(props_file),
+        "--codec", "h264", "--crf", "16" if scale >= 1.0 else "20", "--scale", str(scale),
+        "--concurrency", str(concurrency), "--gl", "angle",
+    ]
+    try:
+        r = subprocess.run(cmd, cwd=str(proj_dir), env=env, capture_output=True, text=True, timeout=3600)
+        if r.returncode != 0 or not raw_mp4.is_file():
+            (Path(job_dir) / "remotion_error.log").write_text(
+                f"STDOUT:\n{r.stdout}\nSTDERR:\n{r.stderr}", encoding="utf-8"
+            )
+            raise RuntimeError(f"Local Remotion render failed: {(r.stderr or r.stdout)[:350]}")
+    finally:
+        shutil.rmtree(remotion_tmp, ignore_errors=True)
+
+
+def render_from_props(
+    job_dir: Path,
+    quality: str = "hd",
+    render_mode: str = "auto",
+    on_progress: Callable[[float], None] | None = None,
+    on_stage: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Render `remotion_props.json` + `mix.wav` in `job_dir`. Keeps Layer 1 script & Layer 2 voice."""
+    job_dir = Path(job_dir).resolve()
+    clips_dir = job_dir / "clips"
+    clips_dir.mkdir(parents=True, exist_ok=True)
+
+    props_file = job_dir / "remotion_props.json"
+    if not props_file.is_file():
+        raise RuntimeError("remotion_props.json is missing for this job; run Layer 3 once first.")
+    props = json.loads(props_file.read_text(encoding="utf-8"))
+    blueprint = props.get("blueprint") or {}
+    raw_mp4 = job_dir / "remotion_raw.mp4"
+    final_mp4 = clips_dir / "final.mp4"
+    mix_wav = _mix_audio(job_dir / "mix.wav", blueprint, job_dir / "mix.wav")
+    scale = scale_for(quality)
+
+    worker_url = worker_client.resolve()["url"]
+    use_worker = (render_mode == "colab") or (render_mode == "kaggle") or (render_mode == "auto" and bool(worker_url))
+
+    if use_worker:
+        if on_progress:
+            on_progress(0.10)
+        worker_client.render(
+            props_file=props_file,
+            audio_wav=mix_wav,
+            out_mp4=final_mp4,
+            scale=scale,
+            url=worker_url,
+            on_progress=on_progress,
+            on_stage=on_stage,
+        )
+        if on_progress:
+            on_progress(1.0)
+        return {
+            "final_mp4": str(final_mp4),
+            "engine": "remotion_3d",
+            "render_mode": f"gpu_{worker_client.resolve()['kind'] or 'worker'}",
+            "quality": quality,
+            "scale": scale,
+            "blueprint": blueprint,
+        }
+
+    if on_progress:
+        on_progress(0.10)
+    _local_render(props_file, job_dir, raw_mp4, scale)
+    if on_progress:
+        on_progress(0.85)
+    mux = run_ffmpeg([
+        "-i", str(raw_mp4), "-i", str(mix_wav),
+        "-map", "0:v:0", "-map", "1:a:0",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-shortest", "-movflags", "+faststart", str(final_mp4),
+    ])
+    if mux.returncode != 0:
+        raise RuntimeError(f"Audio mux failed: {mux.stderr[:300]}")
+    if on_progress:
+        on_progress(1.0)
+    return {
+        "final_mp4": str(final_mp4),
+        "engine": "remotion_3d",
+        "render_mode": "local",
+        "quality": quality,
+        "scale": scale,
+        "blueprint": blueprint,
+    }
+
+
 def render_episode(
     script: dict[str, Any],
     words: list[dict[str, Any]],
@@ -33,14 +169,14 @@ def render_episode(
     aspect: str = "9:16",
     skill_ids: list[str] | None = None,
     render_mode: str = "auto",
+    quality: str = "hd",
     model_override: str = "",
     master_wav: str = "",
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     job_dir = Path(job_dir).resolve()
-    clips_dir = job_dir / "clips"
-    clips_dir.mkdir(parents=True, exist_ok=True)
+    job_dir.mkdir(parents=True, exist_ok=True)
 
     total_dur = sum(float(v.get("duration") or 0.0) for v in (voiceovers or []))
     if total_dur < 3.0:
@@ -63,77 +199,29 @@ def render_episode(
         on_progress(0.28)
 
     props_file = job_dir / "remotion_props.json"
-    props_file.write_text(json.dumps({"blueprint": blueprint, "words": words}), encoding="utf-8")
-    mix_wav = _mix_audio(Path(master_wav) if master_wav else None, blueprint, job_dir / "mix.wav")
-    final_mp4 = clips_dir / "final.mp4"
+    props_file.write_text(
+        json.dumps(
+            {
+                "blueprint": blueprint,
+                "words": words,
+                # Written explicitly so the Frame Editor can read back the exact values it edits.
+                "captionConfig": dict(DEFAULT_CAPTION_CONFIG),
+                "fxConfig": dict(DEFAULT_FX_CONFIG),
+            }
+        ),
+        encoding="utf-8",
+    )
+    _mix_audio(Path(master_wav) if master_wav else None, blueprint, job_dir / "mix.wav")
 
-    # Decide Local vs Google Colab GPU
-    colab_url = get_colab_url()
-    use_colab = (render_mode == "colab") or (render_mode == "auto" and bool(colab_url))
-
-    if use_colab:
+    def _scaled(f: float) -> None:
+        # Re-map render progress (0..1) into the Layer 3 slice of the job progress bar.
         if on_progress:
-            on_progress(0.40)
-        colab_client.render_on_colab(
-            props_file=props_file,
-            audio_wav=mix_wav,
-            out_mp4=final_mp4,
-            scale=1.0,
-            url=colab_url,
-            on_progress=on_progress,
-            on_stage=on_stage,
-        )
-        if on_progress:
-            on_progress(1.0)
-        return {
-            "final_mp4": str(final_mp4),
-            "engine": "remotion_3d",
-            "render_mode": "colab_gpu",
-            "blueprint": blueprint,
-        }
+            on_progress(0.28 + 0.72 * f)
 
-    # Local Remotion render fallback
-    proj_dir = settings.remotion_dir.resolve()
-    if not (proj_dir / "node_modules").is_dir():
-        raise RuntimeError(
-            f"Remotion dependencies missing in {proj_dir}. Run `npm install` there or switch Layer 3 to Google Colab GPU mode."
-        )
-
-    remotion_tmp = job_dir / "_remotion_tmp"
-    remotion_tmp.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "TEMP": str(remotion_tmp), "TMP": str(remotion_tmp), "TMPDIR": str(remotion_tmp)}
-    raw_mp4 = job_dir / "remotion_raw.mp4"
-    npx_bin = shutil.which("npx") or ("npx.cmd" if os.name == "nt" else "npx")
-
-    cmd = [
-        npx_bin, "remotion", "render", "src/index.ts", "Cartoon3DShort", str(raw_mp4),
-        "--props", str(props_file),
-        "--codec", "h264", "--crf", "16", "--scale", "1",
-        "--concurrency", "1", "--gl", "angle",
-    ]
-    try:
-        r = subprocess.run(cmd, cwd=str(proj_dir), env=env, capture_output=True, text=True, timeout=1800)
-        if r.returncode != 0 or not raw_mp4.is_file():
-            (job_dir / "remotion_error.log").write_text(f"STDOUT:\n{r.stdout}\nSTDERR:\n{r.stderr}", encoding="utf-8")
-            raise RuntimeError(f"Local Remotion render failed: {(r.stderr or r.stdout)[:350]}")
-        if on_progress:
-            on_progress(0.85)
-        mux = run_ffmpeg([
-            "-i", str(raw_mp4), "-i", str(mix_wav),
-            "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-            "-shortest", "-movflags", "+faststart", str(final_mp4),
-        ])
-        if mux.returncode != 0:
-            raise RuntimeError(f"Audio mux failed: {mux.stderr[:300]}")
-    finally:
-        shutil.rmtree(remotion_tmp, ignore_errors=True)
-
-    if on_progress:
-        on_progress(1.0)
-    return {
-        "final_mp4": str(final_mp4),
-        "engine": "remotion_3d",
-        "render_mode": "local",
-        "blueprint": blueprint,
-    }
+    return render_from_props(
+        job_dir=job_dir,
+        quality=quality,
+        render_mode=render_mode,
+        on_progress=_scaled,
+        on_stage=on_stage,
+    )
