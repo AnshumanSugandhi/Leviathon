@@ -11,6 +11,8 @@ import json
 import os
 import shutil
 import subprocess
+import traceback
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -48,8 +50,14 @@ def scale_for(quality: str) -> float:
 def _mix_audio(master_wav: Path | None, blueprint: dict[str, Any], out_wav: Path) -> Path:
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     if master_wav and master_wav.is_file():
-        r = run_ffmpeg(["-i", str(master_wav), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)])
-        if r.returncode == 0 and out_wav.is_file():
+        # Never transcode a file onto itself: ffmpeg truncates the output while it is still reading
+        # the input, which yields a perfectly valid but completely silent WAV.
+        src = Path(master_wav)
+        target = src.with_name(f"{src.stem}.normalized.wav") if src.resolve() == out_wav.resolve() else out_wav
+        r = run_ffmpeg(["-i", str(src), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(target)])
+        if r.returncode == 0 and target.is_file():
+            if target != out_wav:
+                target.replace(out_wav)
             return out_wav
     dur = max(5.0, float(blueprint.get("total_frames", 900)) / float(blueprint.get("fps", 30)))
     run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.2f}", "-c:a", "pcm_s16le", str(out_wav)])
@@ -107,8 +115,34 @@ def render_from_props(
     blueprint = props.get("blueprint") or {}
     raw_mp4 = job_dir / "remotion_raw.mp4"
     final_mp4 = clips_dir / "final.mp4"
-    mix_wav = _mix_audio(job_dir / "mix.wav", blueprint, job_dir / "mix.wav")
+    mix_wav = _mix_audio(job_dir / "mix.wav", blueprint, job_dir / "mix_render.wav")
     scale = scale_for(quality)
+
+    def _render_on_this_pc() -> dict[str, Any]:
+        """Remotion on the local machine (ANGLE/CPU), then mux the saved mix.wav back on."""
+        if on_progress:
+            on_progress(0.10)
+        _local_render(props_file, job_dir, raw_mp4, scale)
+        if on_progress:
+            on_progress(0.85)
+        mux = run_ffmpeg([
+            "-i", str(raw_mp4), "-i", str(mix_wav),
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+            "-shortest", "-movflags", "+faststart", str(final_mp4),
+        ])
+        if mux.returncode != 0:
+            raise RuntimeError(f"Audio mux failed: {mux.stderr[:300]}")
+        if on_progress:
+            on_progress(1.0)
+        return {
+            "final_mp4": str(final_mp4),
+            "engine": "remotion_3d",
+            "render_mode": "local",
+            "quality": quality,
+            "scale": scale,
+            "blueprint": blueprint,
+        }
 
     worker_url = worker_client.resolve()["url"]
     use_worker = (render_mode == "colab") or (render_mode == "kaggle") or (render_mode == "auto" and bool(worker_url))
@@ -116,15 +150,30 @@ def render_from_props(
     if use_worker:
         if on_progress:
             on_progress(0.10)
-        worker_client.render(
-            props_file=props_file,
-            audio_wav=mix_wav,
-            out_mp4=final_mp4,
-            scale=scale,
-            url=worker_url,
-            on_progress=on_progress,
-            on_stage=on_stage,
-        )
+        try:
+            worker_client.render(
+                props_file=props_file,
+                audio_wav=mix_wav,
+                out_mp4=final_mp4,
+                scale=scale,
+                url=worker_url,
+                on_progress=on_progress,
+                on_stage=on_stage,
+            )
+        except Exception as exc:
+            # `auto` means "GPU if it answers, otherwise this PC". A stale tunnel URL must never
+            # fail the job: drop the half-written MP4, log why, and render locally instead.
+            if render_mode != "auto":
+                raise
+            final_mp4.unlink(missing_ok=True)
+            (job_dir / "worker_fallback.log").write_text(
+                f"{datetime.now().isoformat(timespec='seconds')} worker={worker_url}\n"
+                f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
+                encoding="utf-8",
+            )
+            if on_stage:
+                on_stage(f"GPU unreachable ({str(exc)[:80]}) — falling back to this PC")
+            return _render_on_this_pc()
         if on_progress:
             on_progress(1.0)
         return {
@@ -136,29 +185,7 @@ def render_from_props(
             "blueprint": blueprint,
         }
 
-    if on_progress:
-        on_progress(0.10)
-    _local_render(props_file, job_dir, raw_mp4, scale)
-    if on_progress:
-        on_progress(0.85)
-    mux = run_ffmpeg([
-        "-i", str(raw_mp4), "-i", str(mix_wav),
-        "-map", "0:v:0", "-map", "1:a:0",
-        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-        "-shortest", "-movflags", "+faststart", str(final_mp4),
-    ])
-    if mux.returncode != 0:
-        raise RuntimeError(f"Audio mux failed: {mux.stderr[:300]}")
-    if on_progress:
-        on_progress(1.0)
-    return {
-        "final_mp4": str(final_mp4),
-        "engine": "remotion_3d",
-        "render_mode": "local",
-        "quality": quality,
-        "scale": scale,
-        "blueprint": blueprint,
-    }
+    return _render_on_this_pc()
 
 
 def render_episode(
