@@ -2,6 +2,7 @@ export interface WordTiming {
   w: string;
   s: number;
   e: number;
+  speaker?: string;
 }
 
 export interface CastMember {

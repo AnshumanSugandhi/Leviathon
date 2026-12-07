@@ -428,7 +428,7 @@ interface WorldStageProps {
   frame: number;
   localFrame: number;
   t: number;
-  isSpeaking: boolean;
+  activeSpeaker: string;
   kickX: number;
   renderHeight: number;
 }
@@ -439,7 +439,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
   frame,
   localFrame,
   t,
-  isSpeaking,
+  activeSpeaker,
   kickX,
   renderHeight,
 }) => {
@@ -556,10 +556,10 @@ const WorldStage: React.FC<WorldStageProps> = ({
       />
       <primitive object={setGroup} />
       {actorPlacements.map(({ actor, member, position }, idx) => {
-        const noteLower = (shot.beat_note || "").toLowerCase();
-        const namedIdx = actorPlacements.findIndex((p) => noteLower.includes(p.actor.cast_id.toLowerCase()));
-        const activeSpeakerIdx = namedIdx >= 0 ? namedIdx : 0;
-        const actorSpeaking = isSpeaking && idx === activeSpeakerIdx;
+        const actorSpeaking =
+          Boolean(activeSpeaker) &&
+          activeSpeaker !== "narrator" &&
+          actor.cast_id.toLowerCase() === activeSpeaker;
         return (
           <ActorCard
             key={`${actor.cast_id}-${idx}`}
@@ -612,7 +612,8 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
   const shotLen = Math.max(1, activeShot.b - activeShot.a);
   const t = Math.max(0, Math.min(1, localFrame / shotLen));
   const nowSec = frame / (fps || 30);
-  const isSpeaking = (words || []).some((w) => nowSec >= w.s - 0.05 && nowSec <= w.e + 0.05);
+  const activeWord = (words || []).find((w) => nowSec >= w.s - 0.05 && nowSec <= w.e + 0.05);
+  const activeSpeaker = activeWord ? (activeWord.speaker || "").toLowerCase() : "";
 
   const kickX =
     activeShot.impact_kick && localFrame < 7
@@ -649,7 +650,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
             frame={frame}
             localFrame={localFrame}
             t={t}
-            isSpeaking={isSpeaking}
+            activeSpeaker={activeSpeaker}
             kickX={kickX}
             renderHeight={height}
           />

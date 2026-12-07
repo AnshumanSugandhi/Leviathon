@@ -54,13 +54,14 @@ def _edge_tts(text: str, voice: str, out_mp3: Path) -> bool:
         return False
 
 
-def _estimate_words(text: str, start_s: float, dur_s: float) -> list[dict[str, Any]]:
+def _estimate_words(text: str, start_s: float, dur_s: float, speaker: str = "narrator") -> list[dict[str, Any]]:
     toks = re.findall(r"[^\s]+", text or "")
     if not toks:
         return []
     step = dur_s / len(toks)
+    spk = str(speaker or "narrator").strip().lower()
     return [
-        {"w": tok, "s": round(start_s + i * step, 3), "e": round(start_s + (i + 1) * step, 3)}
+        {"w": tok, "s": round(start_s + i * step, 3), "e": round(start_s + (i + 1) * step, 3), "speaker": spk}
         for i, tok in enumerate(toks)
     ]
 
@@ -187,10 +188,10 @@ def _rebuild_from_disk(
             raise RuntimeError(f"Scene {i + 1} has no synthesized audio yet. Synthesize all scenes first.")
         dur = max(1.0, float(probe(norm_wav).get("duration") or sc.get("duration") or 4.0))
         text = str(sc.get("voiceover") or "")
-        speaker = str(sc.get("speaker") or "narrator").strip().lower()
-        speaker = str((speaker_map or {}).get(speaker) or speaker).strip().lower()
+        raw_speaker = str(sc.get("speaker") or "narrator").strip().lower()
+        speaker = str((speaker_map or {}).get(raw_speaker) or raw_speaker).strip().lower()
         emotion = str(sc.get("expr") or sc.get("emotion") or "neutral").strip().lower()
-        words.extend(_estimate_words(text, cursor, dur))
+        words.extend(_estimate_words(text, cursor, dur, speaker=raw_speaker))
         voiceovers.append({
             "scene": i + 1,
             "speaker": speaker,
