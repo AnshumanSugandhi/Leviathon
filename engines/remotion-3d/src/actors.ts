@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Pen, bodyFront, bodySide, fxContact, type Expr, type Outfit } from "./toon";
+import { INK, Pen, SKIN, bodyFront, bodySide, fxContact, headBlob, type Expr, type Outfit } from "./toon";
 import { cardShade, blobMaterial, CARD_K } from "./cardshade";
 import { NOINK } from "./ink";
 import { LIGHTS } from "./lights";
@@ -56,6 +56,7 @@ export function drawActorTexture(
   facing: string,
   frame: number,
   seed: number,
+  isSpeaking = false,
 ): THREE.CanvasTexture {
   const cv = document.createElement("canvas");
   cv.width = 600;
@@ -65,14 +66,50 @@ export function drawActorTexture(
   const pen = new Pen(g);
   const phase = (frame / 30) * 1.1 + seed * 0.17;
   const blink = blinkAt(frame, seed);
+  const isSide = facing === "side" || action === "march" || action === "walk" || action === "run";
 
-  if (facing === "side" || action === "march" || action === "walk" || action === "run") {
+  if (isSide) {
     const mode = action === "march" || action === "walk" || action === "run" ? "march" : "stand";
     bodySide(pen, outfit, { phase, expr, mode, blink, seed });
   } else {
     const mode = action === "fall" ? "fall" : action === "sit" ? "sit" : "stand";
     const wave = action === "wave" ? Math.sin(frame * 0.35) : undefined;
     bodyFront(pen, outfit, { phase, expr, mode, blink, wave, seed });
+  }
+
+  // Real mouth lip-flap animation overlay synced to speaking frames.
+  if (isSpeaking && action !== "fall") {
+    const build = outfit.build ?? "adult";
+    const torsoK = build === "stout" ? 1.15 : build === "kid" ? 0.85 : 1.1;
+    const legsK = build === "stout" ? 1.32 : build === "kid" ? 1.0 : 1.4;
+    const headA = build === "kid" ? 112 : 118;
+    const H = headBlob(seed, headA, isSide ? 1 : 0);
+    const W = 2 * H.a;
+    const HH = 2 * H.b;
+    const u = W / 100;
+    const torsoBot = action === "sit" ? 975 - 0.2 * HH : 975 - legsK * HH;
+    const chin = torsoBot - torsoK * HH;
+    const hc = chin - H.b;
+    const mx = isSide ? 300 + 37 * u : 300;
+    const my = hc + (isSide ? 21 : 20) * u;
+    const skinCol = outfit.skin ?? SKIN;
+
+    // Cover static mouth before drawing animated talking mouth.
+    pen.ell(mx, my + u, 13 * u, 9 * u, skinCol, 0);
+
+    const openWave = Math.sin(frame * 0.9);
+    const k = isSide ? 0.65 : 1.0;
+    if (openWave > 0) {
+      const ry = (4.5 + 3.8 * openWave) * u;
+      const rx = 8.8 * u * k;
+      pen.ell(mx, my + 1.5 * u, rx, ry, "#5a1e28", 2.8 * u);
+      // Subtle upper teeth band & tongue accent inside open mouth
+      pen.ell(mx, my - ry * 0.32, rx * 0.65, Math.max(1.8 * u, ry * 0.25), "#ffffff", 0);
+      pen.ell(mx + u * k, my + ry * 0.48, rx * 0.42, Math.max(1.6 * u, ry * 0.24), "#e86e78", 0);
+      pen.ell(mx, my + 1.5 * u, rx, ry, null, 2.8 * u);
+    } else {
+      pen.stroke([[mx - 6.5 * u * k, my + u], [mx + 6.5 * u * k, my + 0.5 * u]], 3.6 * u, INK);
+    }
   }
 
   const tex = new THREE.CanvasTexture(cv);

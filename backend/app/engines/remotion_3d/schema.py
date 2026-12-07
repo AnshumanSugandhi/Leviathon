@@ -156,6 +156,9 @@ DEFAULT_CONTRAST_CAST = [
     {"id": "coworker", "role": "coworker", "outfit_color": "#2F7D57", "hat": "none", "scale": 0.98},
 ]
 
+# 180-degree screen-direction priority for two-shots: bunty (left) -> coworker -> boss (right).
+SCREEN_SIDE_PRIORITY = {"bunty": 0, "coworker": 1, "boss": 2}
+
 OPEN_WALK_ANCHORS = {
     "cubicle_aisle",
     "sidewalk_left",
@@ -319,8 +322,11 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                     "facing": "left",
                 })
 
-        # For two-shots, co-locate both characters at the same primary anchor and face them toward each other.
+        # For two-shots, enforce 180-degree screen-direction continuity:
+        # sort deterministically (bunty -> coworker -> boss), co-locate on primary_anchor,
+        # and face left actor right and right actor left.
         if len(actors) == 2:
+            actors.sort(key=lambda a: (SCREEN_SIDE_PRIORITY.get(a["cast_id"], 99), a["cast_id"]))
             actors[0]["anchor"] = primary_anchor
             actors[1]["anchor"] = primary_anchor
             actors[0]["facing"] = "right"
@@ -372,23 +378,16 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         cleaned_shots[i - 1]["b"] = cleaned_shots[i]["a"]
     cleaned_shots[-1]["b"] = total_frames
 
-    # Rotate the lead actor across shots when the director collapsed the episode onto one character.
+    # Rotate solo-actor shots when the episode collapsed onto one solo character (never swap 2-shot sides).
     if len(cast) >= 2 and len(cleaned_shots) >= 2:
         cast_ids = [c["id"] for c in cast]
-        lead_ids = {sh["actors"][0]["cast_id"] for sh in cleaned_shots if sh.get("actors")}
-        if len(lead_ids) < 2:
-            for idx, sh in enumerate(cleaned_shots):
-                sh_actors = sh["actors"]
-                target_lead = cast_ids[idx % len(cast_ids)]
-                if sh_actors[0]["cast_id"] != target_lead:
-                    swap_idx = next((j for j, a in enumerate(sh_actors) if a["cast_id"] == target_lead), None)
-                    if swap_idx is not None:
-                        sh_actors[0]["cast_id"], sh_actors[swap_idx]["cast_id"] = (
-                            sh_actors[swap_idx]["cast_id"],
-                            sh_actors[0]["cast_id"],
-                        )
-                    else:
-                        sh_actors[0]["cast_id"] = target_lead
+        solo_shots = [sh for sh in cleaned_shots if len(sh.get("actors") or []) == 1]
+        distinct_across_episode = {
+            a["cast_id"] for sh in cleaned_shots for a in (sh.get("actors") or [])
+        }
+        if solo_shots and len(distinct_across_episode) < 2:
+            for idx, sh in enumerate(solo_shots):
+                sh["actors"][0]["cast_id"] = cast_ids[idx % len(cast_ids)]
         else:
             streak = 0
             prev_solo = ""

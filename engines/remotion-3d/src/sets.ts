@@ -286,27 +286,32 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
 
   if (setId === "office_interior") {
     // Corporate / Startup Office Interior (ChupChaap & Bunty episodes)
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(26, 22), lam(rep(planksHD(), 8, 6), "#d6c3a5"));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(36, 32), lam(rep(planksHD(), 10, 8), "#d6c3a5"));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     root.add(floor);
 
-    // Back wall + side walls
+    // Back wall + left/right walls (oversized so wide/low-hero angles never leak sky corners)
     const wallMat = lam(null, "#e8e3d8");
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(24, 7.5, 0.5), wallMat);
-    backWall.position.set(0, 3.75, -6.5);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(32, 8.0, 0.6), wallMat);
+    backWall.position.set(0, 4.0, -6.5);
     backWall.receiveShadow = true;
     root.add(backWall);
 
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 7.5, 18), wallMat);
-    leftWall.position.set(-10.5, 3.75, 1.5);
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 8.0, 32), wallMat);
+    leftWall.position.set(-10.5, 4.0, 1.5);
     leftWall.receiveShadow = true;
     root.add(leftWall);
+
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 8.0, 32), wallMat);
+    rightWall.position.set(12.5, 4.0, 1.5);
+    rightWall.receiveShadow = true;
+    root.add(rightWall);
 
     // Indoor ceiling slab: interior shots must never leak blue sky above the walls.
     // Self-lit (MeshBasic) because a downward-facing Lambert face would render as a dark slab.
     const ceiling = new THREE.Mesh(
-      new THREE.BoxGeometry(24, 0.3, 18),
+      new THREE.BoxGeometry(36, 0.4, 32),
       new THREE.MeshBasicMaterial({ color: untone("#d9d3c7") }),
     );
     ceiling.position.set(0, 6.2, 1.5);

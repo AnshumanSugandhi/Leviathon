@@ -86,6 +86,9 @@ Creator Notes: {notes}
 ACTIVE SKILLS:
 {skill_block}
 
+STORYTELLING RULES:
+- CALLBACK TWIST RULE: The final scene's voiceover must reframe or twist the opening Scene 1 hook with fresh wording and a punchy payoff. NEVER copy-paste or repeat Scene 1's voiceover verbatim.
+
 Return ONE JSON object:
 {{
   "title": "...",

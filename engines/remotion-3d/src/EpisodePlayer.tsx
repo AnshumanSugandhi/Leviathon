@@ -152,6 +152,7 @@ interface ActorCardProps {
   frame: number;
   localFrame: number;
   t: number;
+  isSpeaking: boolean;
   renderHeight: number;
   cameraPos: Vec3;
 }
@@ -164,6 +165,7 @@ const ActorCard: React.FC<ActorCardProps> = ({
   frame,
   localFrame,
   t,
+  isSpeaking,
   renderHeight,
   cameraPos,
 }) => {
@@ -177,17 +179,18 @@ const ActorCard: React.FC<ActorCardProps> = ({
 
   // Full smooth 30fps motion (no jittery low-fps stepping)
   const { cardMat, tex } = useMemo(() => {
-    const t = drawActorTexture(
+    const tTex = drawActorTexture(
       outfit,
       mapExpr(actor.expression),
       actor.action,
       actor.facing || "camera",
       frame,
       seed,
+      isSpeaking,
     );
-    const m = createActorMaterial(t, renderHeight);
-    return { cardMat: m, tex: t };
-  }, [outfit, actor.expression, actor.action, actor.facing, frame, seed, renderHeight]);
+    const m = createActorMaterial(tTex, renderHeight);
+    return { cardMat: m, tex: tTex };
+  }, [outfit, actor.expression, actor.action, actor.facing, frame, seed, isSpeaking, renderHeight]);
 
   const blobMat = useMemo(() => createContactBlobMaterial(light), [light]);
 
@@ -255,11 +258,31 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
   }
   if (activeIdx < 0) return null;
 
-  const chunkSize = 4;
-  const chunkStart = Math.floor(activeIdx / chunkSize) * chunkSize;
-  const chunk = words.slice(chunkStart, chunkStart + chunkSize);
-  const visible = chunk
-    .map((w, idx) => ({ w, idx, text: stripQuotes(w.w) }))
+  // Group words into chunks of at most 3 words OR max 18 characters so captions never clip frame edges.
+  const chunks: Array<{ start: number; items: Array<{ w: WordTiming; idx: number; text: string }> }> = [];
+  let curStart = 0;
+  let curItems: Array<{ w: WordTiming; idx: number; text: string }> = [];
+  let curChars = 0;
+  for (let i = 0; i < words.length; i++) {
+    const clean = stripQuotes(words[i].w);
+    const nextChars = curItems.length === 0 ? clean.length : curChars + 1 + clean.length;
+    if (curItems.length > 0 && (curItems.length >= 3 || nextChars > 18)) {
+      chunks.push({ start: curStart, items: curItems });
+      curStart = i;
+      curItems = [];
+      curChars = 0;
+    }
+    if (curItems.length === 0) curStart = i;
+    curItems.push({ w: words[i], idx: i, text: clean });
+    curChars = curItems.length === 1 ? clean.length : curChars + 1 + clean.length;
+  }
+  if (curItems.length > 0) chunks.push({ start: curStart, items: curItems });
+
+  const activeChunk =
+    chunks.find((c) => activeIdx >= c.start && activeIdx < c.start + c.items.length) || chunks[0];
+  const chunkStart = activeChunk.start;
+  const visible = activeChunk.items
+    .map((item, relIdx) => ({ w: item.w, idx: relIdx, text: item.text }))
     .filter((item) => item.text.length > 0);
 
   const vertical: React.CSSProperties =
@@ -269,7 +292,7 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
         ? { top: "50%", transform: "translateY(-50%)" }
         : { bottom: `${bottomPct}%` };
 
-  const baseFont = Math.max(18, fontSize);
+  const baseFont = Math.min(42, Math.max(18, fontSize || 42));
   const isKaraoke = style === "karaoke";
   const isMinimal = style === "minimal";
   const isBold = style === "bold";
@@ -293,13 +316,14 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
           flexWrap: "wrap",
           justifyContent: "center",
           alignItems: "center",
-          columnGap: isKaraoke ? "10px" : "18px",
-          rowGap: "8px",
-          maxWidth: "100%",
+          columnGap: "12px",
+          rowGap: "6px",
+          maxWidth: "84%",
+          width: "fit-content",
+          margin: "0 auto",
           ...(style === "pill"
-            ? { background: "rgba(11, 13, 20, 0.68)", padding: "10px 22px", borderRadius: 16 }
-            : {}),
-          ...(isBold ? { padding: "0 8px" } : {}),
+            ? { background: "rgba(11, 13, 20, 0.68)", padding: "8px 18px", borderRadius: 14 }
+            : { padding: "8px 18px" }),
         }}
       >
         {visible.map(({ w, idx, text }) => {
@@ -404,6 +428,7 @@ interface WorldStageProps {
   frame: number;
   localFrame: number;
   t: number;
+  isSpeaking: boolean;
   kickX: number;
   renderHeight: number;
 }
@@ -414,6 +439,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
   frame,
   localFrame,
   t,
+  isSpeaking,
   kickX,
   renderHeight,
 }) => {
@@ -529,20 +555,27 @@ const WorldStage: React.FC<WorldStageProps> = ({
         shadow-normalBias={L.normalBias}
       />
       <primitive object={setGroup} />
-      {actorPlacements.map(({ actor, member, position }, idx) => (
-        <ActorCard
-          key={`${actor.cast_id}-${idx}`}
-          actor={actor}
-          member={member}
-          position={position}
-          light={light}
-          frame={frame}
-          localFrame={localFrame}
-          t={t}
-          renderHeight={renderHeight}
-          cameraPos={rig.pos}
-        />
-      ))}
+      {actorPlacements.map(({ actor, member, position }, idx) => {
+        const noteLower = (shot.beat_note || "").toLowerCase();
+        const namedIdx = actorPlacements.findIndex((p) => noteLower.includes(p.actor.cast_id.toLowerCase()));
+        const activeSpeakerIdx = namedIdx >= 0 ? namedIdx : 0;
+        const actorSpeaking = isSpeaking && idx === activeSpeakerIdx;
+        return (
+          <ActorCard
+            key={`${actor.cast_id}-${idx}`}
+            actor={actor}
+            member={member}
+            position={position}
+            light={light}
+            frame={frame}
+            localFrame={localFrame}
+            t={t}
+            isSpeaking={actorSpeaking}
+            renderHeight={renderHeight}
+            cameraPos={rig.pos}
+          />
+        );
+      })}
     </>
   );
 };
@@ -579,11 +612,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
   const shotLen = Math.max(1, activeShot.b - activeShot.a);
   const t = Math.max(0, Math.min(1, localFrame / shotLen));
   const nowSec = frame / (fps || 30);
-
-  const skyBg =
-    activeShot.light === "golden"
-      ? "linear-gradient(180deg, #8a6f8a 0%, #ffc47c 100%)"
-      : "linear-gradient(180deg, #3e7fd2 0%, #b8d0ec 100%)";
+  const isSpeaking = (words || []).some((w) => nowSec >= w.s - 0.05 && nowSec <= w.e + 0.05);
 
   const kickX =
     activeShot.impact_kick && localFrame < 7
@@ -602,7 +631,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
       : { x: 0, y: 0 };
 
   return (
-    <AbsoluteFill style={{ background: skyBg, overflow: "hidden" }}>
+    <AbsoluteFill style={{ background: "#0B0D14", overflow: "hidden" }}>
       <AbsoluteFill
         style={{
           transform: `translate(${shake.x}px, ${shake.y}px) scale(${punch})`,
@@ -620,6 +649,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
             frame={frame}
             localFrame={localFrame}
             t={t}
+            isSpeaking={isSpeaking}
             kickX={kickX}
             renderHeight={height}
           />
