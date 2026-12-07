@@ -7,6 +7,7 @@ const DEFAULT_PROPS: EpisodeProps = {
   blueprint: {
     title: "Cartoon 3D Preview",
     set_id: "town_river",
+    style: "roundfolk_3d",
     fps: 30,
     total_frames: 180,
     aspect: "9:16",

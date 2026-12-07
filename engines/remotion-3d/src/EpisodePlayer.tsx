@@ -15,6 +15,7 @@ import {
 } from "./actors";
 import { LIGHTS, LOOK } from "./lights";
 import { TONE, CHAR } from "./shade";
+import { RoundfolkActor } from "./roundfolk";
 import type {
   EpisodeProps,
   ShotSpec,
@@ -425,8 +426,10 @@ const FxLayer: React.FC<{
 interface WorldStageProps {
   shot: ShotSpec;
   cast: CastMember[];
+  style?: string;
   frame: number;
   localFrame: number;
+  fps: number;
   t: number;
   activeSpeaker: string;
   kickX: number;
@@ -436,8 +439,10 @@ interface WorldStageProps {
 const WorldStage: React.FC<WorldStageProps> = ({
   shot,
   cast,
+  style,
   frame,
   localFrame,
+  fps,
   t,
   activeSpeaker,
   kickX,
@@ -541,6 +546,8 @@ const WorldStage: React.FC<WorldStageProps> = ({
     focus[2] + Math.cos(azRad) * Math.cos(elRad) * sunDist,
   ];
 
+  const useRoundfolk = style !== "flat_card";
+
   return (
     <>
       <hemisphereLight args={[L.sky, L.ground, L.hemiI]} />
@@ -549,10 +556,16 @@ const WorldStage: React.FC<WorldStageProps> = ({
         intensity={L.sunI}
         color={L.sunCol}
         castShadow
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
-        shadow-bias={L.bias}
-        shadow-normalBias={L.normalBias}
+        shadow-mapSize-width={4096}
+        shadow-mapSize-height={4096}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.03}
+        shadow-camera-left={-12}
+        shadow-camera-right={12}
+        shadow-camera-top={12}
+        shadow-camera-bottom={-12}
+        shadow-camera-near={1}
+        shadow-camera-far={70}
       />
       <primitive object={setGroup} />
       {actorPlacements.map(({ actor, member, position }, idx) => {
@@ -560,6 +573,24 @@ const WorldStage: React.FC<WorldStageProps> = ({
           Boolean(activeSpeaker) &&
           activeSpeaker !== "narrator" &&
           actor.cast_id.toLowerCase() === activeSpeaker;
+        if (useRoundfolk) {
+          return (
+            <RoundfolkActor
+              key={`${actor.cast_id}-${idx}`}
+              actor={actor}
+              member={member}
+              position={position}
+              frame={frame}
+              localFrame={localFrame}
+              fps={fps}
+              t={t}
+              isSpeaking={actorSpeaking}
+              impactKick={Boolean(shot.impact_kick)}
+              isOpenWalkAnchor={OPEN_WALK_ANCHORS.has(actor.anchor)}
+              cameraPos={rig.pos}
+            />
+          );
+        }
         return (
           <ActorCard
             key={`${actor.cast_id}-${idx}`}
@@ -642,13 +673,16 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
           width={width}
           height={height}
           shadows
+          gl={{ antialias: true }}
           camera={{ position: [0, 3, 10], fov: 42, near: 0.2, far: 900 }}
         >
           <WorldStage
             shot={activeShot}
             cast={blueprint.cast}
+            style={blueprint.style}
             frame={frame}
             localFrame={localFrame}
+            fps={fps || 30}
             t={t}
             activeSpeaker={activeSpeaker}
             kickX={kickX}

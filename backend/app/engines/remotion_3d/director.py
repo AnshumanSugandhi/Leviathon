@@ -44,7 +44,7 @@ def direct_episode(
 
     skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short"], layer="director")
 
-    prompt = f"""You are the Animation Director for a 2D-characters-in-a-3D-world vertical cartoon short (Three.js + Remotion, {fps}fps, {total_duration:.1f}s total).
+    prompt = f"""You are the Animation Director for a 3D Roundfolk (`roundfolk_3d`: sculpted 3D characters with unlit white sticker heads in a 3D world) vertical cartoon short (Three.js + Remotion, {fps}fps, {total_duration:.1f}s total).
 Convert the script and word timeline into a strict JSON EpisodeBlueprint using ONLY sets, anchors, expressions, actions, camera presets, and SFX cues in the catalog.
 
 Title: {title}
@@ -63,17 +63,17 @@ AVAILABLE 3D ENGINE CATALOG:
 {catalog_summary}
 
 MANDATORY DIRECTION RULES:
-1. Create 8 to 14 rhythmic shots covering 0.0s to {total_duration:.1f}s cleanly.
+1. Create 8 to 14 rhythmic shots covering 0.0s to {total_duration:.1f}s cleanly. Frame 0 (`shot_01`) MUST start immediately in a strong visual hook pose (no fade-in, `flash_at_start: false`).
 2. Put a white flash (`flash_at_start: true`) on shot 2 right after the opening hook.
 3. Vary camera presets (`establishing_wide` -> `medium_two_shot` -> `closeup_eyes` -> `tracking_side` -> `low_hero`) and use `impact_kick: true` on dramatic reveals.
 4. Set `trigger_word_index` to the exact word index where each shot lands.
-5. Return ONLY ONE valid JSON object with keys: title, set_id, cast, shots.
+5. Return ONLY ONE valid JSON object with keys: title, set_id, style ("roundfolk_3d"), cast, shots.
 
 CAST RULES:
 6. Define 2 to 3 DISTINCT cast members (never a single actor for the whole episode). Every cast member needs a different `outfit_color` so they are readable at a glance:
-   - bunty = protagonist, outfit_color "#C84B31" (rust)
-   - boss = authority figure, outfit_color "#2B4C7E" (navy)
-   - coworker = side character, outfit_color "#2F7D57" (green)
+   - bunty = protagonist, outfit_color "#E05A36" (loud orange), hat "curly"
+   - boss = authority figure, outfit_color "#2B4C7E" (navy), hat "bald"
+   - coworker = side character, outfit_color "#2E8B57" (emerald), hat "bun"
    Give each a short role string ("irresponsible employee", "strict manager", ...) and keep the same id across every shot.
 
 STAGING RULES:
@@ -92,6 +92,8 @@ ACTING RULES:
         max_tokens=8192,
         model_override=model_override,
     )
+    if isinstance(raw, dict):
+        raw.setdefault("style", "roundfolk_3d")
     blueprint = validate_blueprint(raw, total_duration=total_duration, words=words, aspect=aspect, fps=fps)
     blueprint["_meta"] = {"model": model, "provider": provider, "tokens": tokens, "skills": skill_ids or []}
 
@@ -233,6 +235,7 @@ MANDATORY:
         {
             "title": blueprint.get("title"),
             "set_id": blueprint.get("set_id"),
+            "style": blueprint.get("style") or "roundfolk_3d",
             "cast": blueprint.get("cast"),
             "shots": merged,
         },

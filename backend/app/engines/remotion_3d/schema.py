@@ -52,7 +52,7 @@ ASSET_CATALOG = {
         "deadpan", "happy", "angry", "confused", "determined", "relieved", "awkward",
     ],
     "actions": [
-        "idle", "talk", "march", "walk", "run", "point", "wave", "jump", "fall", "sit", "swing",
+        "idle", "talk", "march", "walk", "run", "point", "wave", "shrug", "shock", "jump", "fall", "sit", "swing",
     ],
     "camera_presets": [
         "establishing_wide", "medium_two_shot", "closeup_eyes", "low_hero",
@@ -69,6 +69,7 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
     "properties": {
         "title": {"type": "STRING"},
         "set_id": {"type": "STRING"},
+        "style": {"type": "STRING"},
         "fps": {"type": "INTEGER"},
         "cast": {
             "type": "ARRAY",
@@ -132,6 +133,7 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
 class EpisodeBlueprint:
     title: str
     set_id: str
+    style: str = "roundfolk_3d"
     fps: int = 30
     total_frames: int = 1800
     aspect: str = "9:16"
@@ -142,6 +144,7 @@ class EpisodeBlueprint:
         return {
             "title": self.title,
             "set_id": self.set_id,
+            "style": self.style,
             "fps": self.fps,
             "total_frames": self.total_frames,
             "aspect": self.aspect,
@@ -151,9 +154,9 @@ class EpisodeBlueprint:
 
 
 DEFAULT_CONTRAST_CAST = [
-    {"id": "bunty", "role": "protagonist", "outfit_color": "#C84B31", "hat": "none", "scale": 1.0},
-    {"id": "boss", "role": "authority", "outfit_color": "#2B4C7E", "hat": "hair", "scale": 1.06},
-    {"id": "coworker", "role": "coworker", "outfit_color": "#2F7D57", "hat": "none", "scale": 0.98},
+    {"id": "bunty", "role": "protagonist", "outfit_color": "#E05A36", "hat": "curly", "scale": 1.0},
+    {"id": "boss", "role": "authority", "outfit_color": "#2B4C7E", "hat": "bald", "scale": 1.06},
+    {"id": "coworker", "role": "coworker", "outfit_color": "#2E8B57", "hat": "bun", "scale": 0.98},
 ]
 
 # 180-degree screen-direction priority for two-shots: bunty (left) -> coworker -> boss (right).
@@ -372,6 +375,9 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         }]
     cleaned_shots.sort(key=lambda x: x["a"])
     cleaned_shots[0]["a"] = 0
+    # Frame 0 (shot_01) must start immediately in a crisp hook pose with zero white flash or fade cover.
+    cleaned_shots[0]["flash_at_start"] = False
+    cleaned_shots[0]["xfade"] = False
     for i in range(1, len(cleaned_shots)):
         if cleaned_shots[i]["a"] <= cleaned_shots[i - 1]["a"] + 12:
             cleaned_shots[i]["a"] = min(total_frames - 12, cleaned_shots[i - 1]["a"] + max(15, total_frames // max(1, len(cleaned_shots))))
@@ -407,9 +413,11 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                     streak = 0
                     prev_solo = ""
 
+    style = str(raw.get("style") or "roundfolk_3d").strip() or "roundfolk_3d"
     bp = EpisodeBlueprint(
         title=str(raw.get("title") or "Cartoon 3D Short")[:100],
         set_id=default_set,
+        style=style,
         fps=fps,
         total_frames=total_frames,
         aspect=aspect,

@@ -43,6 +43,7 @@ export interface ShotSpec {
 export interface EpisodeBlueprint {
   title: string;
   set_id: string;
+  style?: string;
   fps: number;
   total_frames: number;
   aspect: "9:16" | "16:9" | "1:1";
