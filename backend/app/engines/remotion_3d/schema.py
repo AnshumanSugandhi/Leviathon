@@ -6,6 +6,7 @@ models only need to output a validated JSON EpisodeBlueprint.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -236,6 +237,129 @@ def _normalize_hud_badge(raw_badge: Any) -> dict[str, Any] | None:
     return out
 
 
+_HINGLISH_NUMBERS: dict[str, int] = {
+    "ek": 1, "do": 2, "teen": 3, "char": 4, "chaar": 4, "paanch": 5, "panch": 5,
+    "chhe": 6, "saat": 7, "aath": 8, "nau": 9, "das": 10, "pandrah": 15,
+    "bees": 20, "pachis": 25, "pachees": 25, "tees": 30, "chalis": 40, "chaalis": 40,
+    "pachaas": 50, "pachas": 50, "saath": 60, "sattar": 70, "assi": 80, "nabbe": 90,
+    "sau": 100, "hazaar": 1000, "hazar": 1000,
+}
+
+
+def _extract_hud_badge_from_text(text: str) -> dict[str, Any] | None:
+    """Deterministically extract a high-impact HUD badge when the LLM left hud_badge empty."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    low = raw.lower()
+
+    # 1. "law <N>" rule callout
+    m_law = re.search(r"\blaw\s*(?:#|number|no\.?)?\s*(\d{1,2})\b", low)
+    if m_law:
+        return _normalize_hud_badge({
+            "label": f"LAW #{int(m_law.group(1))}",
+            "value_text": "POWER RULE",
+            "tone": "gold",
+        })
+
+    # 2. Percentages (digits or Hinglish number words)
+    pct_val: float | None = None
+    is_neg = False
+    m_pct = re.search(r"([+-]?\d+(?:\.\d+)?)\s*(%|percent\b|pratishat\b)", low)
+    if m_pct:
+        num_str = m_pct.group(1)
+        is_neg = num_str.startswith("-")
+        pct_val = abs(float(num_str))
+    else:
+        m_hi_pct = re.search(
+            r"\b(" + "|".join(_HINGLISH_NUMBERS.keys()) + r")\s*(%|percent\b|pratishat\b)",
+            low,
+        )
+        if m_hi_pct:
+            pct_val = float(_HINGLISH_NUMBERS[m_hi_pct.group(1)])
+
+    if pct_val is not None:
+        drop_words = ("loss", "drop", "down", "kam", "cut", "ghat", "nuksan", "minus")
+        bad = is_neg or any(k in low for k in drop_words)
+        if "report" in low:
+            lbl = "REPORT GROWTH"
+        elif any(k in low for k in ("client", "sale", "revenue", "deal")):
+            lbl = "CLIENT GROWTH"
+        elif any(k in low for k in ("growth", "profit", "target", "up", "badh")):
+            lbl = "GROWTH METRIC"
+        else:
+            lbl = "KEY STAT"
+        return _normalize_hud_badge({
+            "label": lbl,
+            "from": 0,
+            "to": pct_val,
+            "prefix": "-" if bad else "+",
+            "suffix": "%",
+            "tone": "bad" if bad else "good",
+        })
+
+    # 3. Money / currency (₹, Rs, lakh/crore)
+    m_money = re.search(
+        r"(?:₹|rs\.?|inr)\s*(\d[\d,]*(?:\.\d+)?)\s*(lakh|lakhs|lac|l|crore|cr|k)?\b",
+        low,
+    ) or re.search(
+        r"\b(\d[\d,]*(?:\.\d+)?)\s*(lakh|lakhs|lac|crore|cr|rupees|rupaye)\b",
+        low,
+    )
+    if m_money:
+        amt = float(m_money.group(1).replace(",", ""))
+        unit = (m_money.group(2) or "").lower()
+        suffix = "L" if unit in ("lakh", "lakhs", "lac", "l") else ("Cr" if unit in ("crore", "cr") else ("K" if unit == "k" else ""))
+        is_bad = any(k in low for k in ("loss", "fine", "cut", "risk", "penalty", "nuksan"))
+        return _normalize_hud_badge({
+            "label": "RISK / LOSS" if is_bad else "REVENUE IMPACT",
+            "from": 0,
+            "to": amt,
+            "prefix": "₹",
+            "suffix": suffix,
+            "tone": "bad" if is_bad else "gold",
+        })
+
+    # 4. Timestamp (e.g. "9:02", "09:02 AM")
+    m_time = re.search(r"\b(\d{1,2}:\d{2}(?:\s*(?:am|pm))?)\b", low)
+    if m_time:
+        return _normalize_hud_badge({
+            "label": "TIME STAMP",
+            "value_text": m_time.group(1).upper(),
+            "tone": "info",
+        })
+
+    return None
+
+
+def _badge_matches_scene(badge: dict[str, Any], scene_text: str) -> bool:
+    """Verify an LLM-supplied hud_badge actually belongs to this shot's own voiceover text."""
+    low = str(scene_text or "").strip().lower()
+    if not low:
+        return True
+    to_val = badge.get("to")
+    if isinstance(to_val, (int, float)):
+        num_s = str(int(to_val)) if float(to_val).is_integer() else str(to_val)
+        if re.search(rf"(?<!\d){re.escape(num_s)}(?!\d)", low):
+            return True
+        hi_words = [w for w, v in _HINGLISH_NUMBERS.items() if float(v) == float(to_val)]
+        if any(re.search(rf"\b{re.escape(hw)}\b", low) for hw in hi_words):
+            return True
+        return False
+
+    label = str(badge.get("label") or "").lower()
+    m_law = re.search(r"\blaw\s*#?\s*(\d{1,2})\b", label)
+    if m_law:
+        n = m_law.group(1)
+        return bool(re.search(rf"\blaw\b.*\b{re.escape(n)}\b", low))
+
+    val_txt = str(badge.get("value_text") or "").lower()
+    nums = re.findall(r"\d+(?::\d+)?", f"{label} {val_txt}")
+    if nums:
+        return any(n in low for n in nums)
+    return True
+
+
 def build_scene_windows(
     script: dict[str, Any],
     voiceovers: list[dict[str, Any]] | None = None,
@@ -264,6 +388,7 @@ def build_scene_windows(
             "speaker": raw_spk,
             "expr": str(sc.get("expr") or "neutral").strip().lower(),
             "action": str(sc.get("action") or "talk").strip().lower(),
+            "voiceover": str(sc.get("voiceover") or "").strip(),
         })
     if windows and total_duration > windows[-1]["end_sec"]:
         windows[-1]["end_sec"] = round(float(total_duration), 3)
@@ -401,9 +526,9 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             anc = str(a.get("anchor") or anchors[0]).strip()
             if anc not in anchors:
                 anc = anchors[0]
-            expr = str(a.get("expression") or "neutral").strip().lower()
+            expr = str(a.get("expression") or ("worried" if cid == "coworker" else "neutral")).strip().lower()
             if expr not in valid_exprs:
-                expr = "neutral"
+                expr = "worried" if cid == "coworker" else "neutral"
             act = str(a.get("action") or "idle").strip().lower()
             if act not in valid_actions:
                 act = "idle"
@@ -540,10 +665,20 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             actors[0]["facing"] = "camera"
 
         # Restrict walk/march/run to open-space anchors; remap on tight indoor anchors so actors never walk into desks/glass.
+        # Keep coworker default expression as "worried" (upturned brows + sweat drop) unless explicitly marked "angry".
         for a in actors:
             if a["action"] in ("walk", "march", "run"):
                 if a["anchor"] in TIGHT_INDOOR_ANCHORS or a["anchor"] not in OPEN_WALK_ANCHORS:
                     a["action"] = "point" if a["action"] == "march" else "talk"
+            if a["cast_id"] == "coworker":
+                explicit_angry = (win is not None and str(win.get("expr") or "").lower() == "angry") or (
+                    win is None and a["expression"] == "angry"
+                )
+                if a["expression"] == "neutral" or (a["expression"] in ("angry", "stern") and not explicit_angry):
+                    a["expression"] = "worried"
+
+        reused_src = bool(win is not None and i >= len(raw_shots))
+        raw_badge = None if reused_src else _normalize_hud_badge(s.get("hud_badge"))
 
         sfx = [c for c in (s.get("sfx") or []) if str(c).strip() in valid_sfx][:3]
         cleaned_shots.append({
@@ -563,7 +698,8 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "actors": actors,
             "sfx": sfx,
             "beat_note": str(s.get("beat_note") or "")[:140],
-            "hud_badge": _normalize_hud_badge(s.get("hud_badge")),
+            "hud_badge": raw_badge,
+            "_win_voiceover": str(win.get("voiceover") or "").strip() if win is not None else None,
         })
 
     # Enforce strict monotonic contiguous frame boundaries [0 .. total_frames]
@@ -576,7 +712,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "crowd_mode": "none",
             "actors": [{"cast_id": cast[0]["id"], "anchor": ASSET_CATALOG["sets"][default_set]["anchors"][0],
                         "expression": "neutral", "action": "talk", "facing": "camera"}],
-            "sfx": [], "beat_note": "Fallback shot", "hud_badge": None,
+            "sfx": [], "beat_note": "Fallback shot", "hud_badge": None, "_win_voiceover": None,
         }]
     cleaned_shots.sort(key=lambda x: x["a"])
     cleaned_shots[0]["a"] = 0
@@ -588,6 +724,29 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             cleaned_shots[i]["a"] = min(total_frames - 12, cleaned_shots[i - 1]["a"] + max(15, total_frames // max(1, len(cleaned_shots))))
         cleaned_shots[i - 1]["b"] = cleaned_shots[i]["a"]
     cleaned_shots[-1]["b"] = total_frames
+
+    # Scope hud_badge grounding & auto-extraction strictly to each shot's own voiceover / final [a, b) window.
+    for sh in cleaned_shots:
+        win_vo = sh.pop("_win_voiceover", None)
+        if win_vo is not None:
+            scene_text = win_vo
+        elif words:
+            s_sec = sh["a"] / max(1, fps)
+            e_sec = sh["b"] / max(1, fps)
+            scene_text = " ".join(
+                str(w.get("w") or "")
+                for w in words
+                if s_sec <= float(w.get("s") or 0.0) < e_sec
+            )
+        else:
+            scene_text = ""
+
+        badge = sh.get("hud_badge")
+        if badge is not None and scene_text and not _badge_matches_scene(badge, scene_text):
+            badge = None
+        if badge is None and scene_text:
+            badge = _extract_hud_badge_from_text(scene_text)
+        sh["hud_badge"] = badge
 
     # Rotate solo-actor shots when the episode collapsed onto one solo character (never when scene_windows locked speakers).
     if not windows and len(cast) >= 2 and len(cleaned_shots) >= 2:

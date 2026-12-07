@@ -365,7 +365,7 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
     // Cubicle desks (Bunty + coworkers)
     addOfficeDesk(root, -3.2, 1.4, 0, plankMat);
     addOfficeDesk(root, -6.2, 1.4, 0, plankMat);
-    addOfficeDesk(root, 3.4, 2.2, Math.PI, plankMat);
+    addOfficeDesk(root, 7.8, 2.8, Math.PI, plankMat);
 
     // Whiteboard moved to the back-left wall (no overlap with the boss-cabin window)
     const wbFrame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.9, 0.12), lam(null, "#334155"));
