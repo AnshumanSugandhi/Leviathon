@@ -189,9 +189,9 @@ export const WatermarkRemover: React.FC<Props> = ({ notify }) => {
                     <div
                       style={{
                         position: "absolute",
-                        border: "2px solid #22d3ee",
-                        background: "rgba(34,211,238,0.16)",
-                        boxShadow: "0 0 0 9999px rgba(3,5,10,0.25)",
+                        border: "2px solid var(--brand)",
+                        background: "rgba(255,139,51,0.16)",
+                        boxShadow: "0 0 0 9999px rgba(20,12,6,0.35)",
                         ...overlayPct,
                       }}
                     />

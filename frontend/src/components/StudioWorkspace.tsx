@@ -100,6 +100,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     <div className="grid-2">
       <div>
         <Card
+          className="hero"
           title="New 5-Layer Episode"
           sub="Layer 1 writes it, Layer 2 voices it, Layer 3 renders it. Draft renders at half resolution so you can review staging before spending HD time."
         >
@@ -257,7 +258,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 <LayerRail layers={job.layers || {}} />
               </div>
               {job.error && (
-                <pre style={{ marginTop: 12, color: "#fca5a5", fontSize: 11.5, whiteSpace: "pre-wrap" }}>{job.error}</pre>
+                <pre style={{ marginTop: 12, color: "var(--bad)", fontSize: 11.5, whiteSpace: "pre-wrap" }}>{job.error}</pre>
               )}
             </>
           ) : (

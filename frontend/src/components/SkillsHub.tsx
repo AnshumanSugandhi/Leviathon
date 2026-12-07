@@ -108,15 +108,7 @@ export const SkillsHub: React.FC<Props> = ({ skills, selected, onToggle, onUploa
           const active = selected.includes(sk.id);
           const layers = Array.from(new Set(sk.layers.map((l) => LAYER_LABELS[l] || l)));
           return (
-            <div
-              key={sk.id}
-              style={{
-                border: `1px solid ${active ? "rgba(34,211,238,0.45)" : "var(--line)"}`,
-                borderRadius: 12,
-                padding: 14,
-                background: active ? "rgba(34,211,238,0.05)" : "#0a0d15",
-              }}
-            >
+            <div key={sk.id} className={`skill-card ${active ? "active" : ""}`}>
               <div className="row-between" style={{ marginBottom: 6, alignItems: "flex-start" }}>
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 13.5 }}>{sk.name}</div>
@@ -124,7 +116,7 @@ export const SkillsHub: React.FC<Props> = ({ skills, selected, onToggle, onUploa
                 </div>
                 <span className="pill">{sk.category_label || sk.category}</span>
               </div>
-              <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.55, marginBottom: 10 }}>
+              <div style={{ fontSize: 12, color: "var(--dim)", lineHeight: 1.55, marginBottom: 10 }}>
                 {sk.desc}
               </div>
               <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>

@@ -161,6 +161,7 @@ export const FrameEditor: React.FC<Props> = ({ jobs, activeJobId, onSelectJob, n
   return (
     <div>
       <Card
+        className="hero"
         title="Post-render Frame Inspector"
         sub="Scrub the render, restyle captions and effects, or pin a note on a frame and let the Director LLM patch just those shots."
         right={

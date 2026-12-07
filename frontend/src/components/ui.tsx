@@ -1,13 +1,14 @@
 import React from "react";
 
-export const Card: React.FC<{ title?: React.ReactNode; sub?: React.ReactNode; children: React.ReactNode; right?: React.ReactNode; style?: React.CSSProperties }> = ({
-  title,
-  sub,
-  children,
-  right,
-  style,
-}) => (
-  <section className="card" style={style}>
+export const Card: React.FC<{
+  title?: React.ReactNode;
+  sub?: React.ReactNode;
+  children: React.ReactNode;
+  right?: React.ReactNode;
+  style?: React.CSSProperties;
+  className?: string;
+}> = ({ title, sub, children, right, style, className = "" }) => (
+  <section className={`card ${className}`.trim()} style={style}>
     {(title || right) && (
       <div className="row-between" style={{ marginBottom: sub ? 4 : 12 }}>
         <h3 className="card-title">{title}</h3>
@@ -95,8 +96,8 @@ export const Spinner: React.FC = () => (
       width: 12,
       height: 12,
       borderRadius: "50%",
-      border: "2px solid rgba(255,255,255,0.25)",
-      borderTopColor: "#fff",
+      border: "2px solid rgba(31, 23, 18, 0.2)",
+      borderTopColor: "currentColor",
       animation: "spin 0.7s linear infinite",
     }}
   />

@@ -1,0 +1,40 @@
+/* PeakCut / Leviathon v1 design tokens — warm espresso shell, tangerine brand. */
+:root {
+  --brand: #FF8B33;
+  --brand-press: #E97318;
+  --brand-ink: #26160D;
+  --brand-soft: #FFF3E8;
+  --brand-line: #FFD8B8;
+  --brand-deep: #A64408;
+
+  --side: #191412;
+  --side-2: #271F1B;
+  --side-text: #F4EEE9;
+  --side-dim: #A99A90;
+
+  --bg: #FFFFFF;
+  --muted: #F7F4F1;
+  --line: #EDE6E0;
+  --line-2: #DFD5CD;
+  --text: #1F1712;
+  --dim: #6A5E56;
+  --faint: #9D9088;
+
+  --good: #0F8A57;
+  --good-soft: #E6F6EE;
+  --bad: #D3343F;
+  --bad-soft: #FDECEE;
+  --warn: #B4600B;
+  --warn-soft: #FFF4E5;
+
+  --r: 12px;
+  --r-sm: 8px;
+  --r-lg: 16px;
+
+  /* Kept dark on purpose: video players, the frame canvas and the watermark canvas. */
+  --stage: #161210;
+  --stage-line: #2B2320;
+  --stage-text: #B7A79B;
+
+  color-scheme: light;
+}

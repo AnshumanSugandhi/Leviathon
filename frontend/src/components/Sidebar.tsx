@@ -86,9 +86,10 @@ export const Sidebar: React.FC<{
   active: Workspace;
   onSelect: (w: Workspace) => void;
   workerOnline: boolean;
+  workerKind?: string;
   activeJobs: number;
   version: string;
-}> = ({ active, onSelect, workerOnline, activeJobs, version }) => (
+}> = ({ active, onSelect, workerOnline, workerKind, activeJobs, version }) => (
   <aside className="sidebar">
     <div className="brand">
       <div className="brand-mark">L</div>
@@ -122,6 +123,18 @@ export const Sidebar: React.FC<{
           ))}
       </React.Fragment>
     ))}
+
+    <div className="status-chip">
+      <span className={`dot ${workerOnline ? "ok" : "err"}`} />
+      <div style={{ minWidth: 0 }}>
+        <div>{workerOnline ? "Worker online" : "Worker offline"}</div>
+        <span className="status-chip-sub">
+          {workerOnline
+            ? `${(workerKind || "gpu").toUpperCase()} · ready`
+            : "Local render · CPU"}
+        </span>
+      </div>
+    </div>
 
     <div className="sidebar-foot">
       <div>5-layer pipeline</div>

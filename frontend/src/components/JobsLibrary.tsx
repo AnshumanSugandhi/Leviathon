@@ -87,7 +87,7 @@ export const JobsLibrary: React.FC<Props> = ({ jobs, onOpenEditor, notify, onCha
               <div className="tiny" style={{ marginBottom: 6 }}>{job.stage}</div>
               {running && <Bar value={job.progress || 0} />}
               {job.error && (
-                <div className="tiny" style={{ color: "#fca5a5", marginTop: 6 }}>
+                <div className="tiny" style={{ color: "var(--bad)", marginTop: 6 }}>
                   {job.error.slice(0, 180)}
                 </div>
               )}

@@ -97,6 +97,7 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify }) => {
     <div>
       <div className="grid-2">
         <Card
+          className="hero"
           title="GPU Worker"
           sub="Kaggle gives 30 GPU-hours/week on a T4 x2; Colab gives a free T4. Both speak the same worker protocol, so the pipeline just needs a reachable URL."
           right={
@@ -173,19 +174,7 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify }) => {
           </div>
 
           {diag && (
-            <pre
-              style={{
-                marginTop: 14,
-                fontSize: 11,
-                background: "#090b12",
-                border: "1px solid var(--line)",
-                borderRadius: 8,
-                padding: 10,
-                overflow: "auto",
-                maxHeight: 220,
-                color: "var(--muted)",
-              }}
-            >
+            <pre className="diag">
               {JSON.stringify(diag, null, 2)}
             </pre>
           )}

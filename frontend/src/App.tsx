@@ -149,17 +149,18 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="shell">
+    <div className="app">
       <Sidebar
         active={workspace}
         onSelect={setWorkspace}
         workerOnline={Boolean(worker.connected)}
+        workerKind={worker.kind}
         activeJobs={activeJobs}
         version="2.1"
       />
 
       <main className="main">
-        <div className="page-head">
+        <div className="topbar">
           <div>
             <h1 className="page-title">{heading.title}</h1>
             <p className="page-sub">{heading.sub}</p>
@@ -175,6 +176,7 @@ export const App: React.FC = () => {
           </div>
         </div>
 
+        <div className="content">
         {workspace === "studio" && (
           <StudioWorkspace
             skills={skills}
@@ -256,6 +258,7 @@ export const App: React.FC = () => {
             onChanged={refreshJobs}
           />
         )}
+        </div>
       </main>
 
       <div className="toast-wrap">
