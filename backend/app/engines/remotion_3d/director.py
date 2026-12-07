@@ -90,9 +90,9 @@ ACTING RULES:
 
 MOTION HUD BADGES (hud_badge):
 12. Attach an optional `hud_badge` object on 2 to 4 high-impact beats (set `hud_badge: null` on normal beats) whenever the script mentions a percentage, money, timestamp, performance stat, risk, or Law/Rule number.
-    - Numeric counter example: `{"label": "REPORT GROWTH", "from": 0, "to": 40, "prefix": "+", "suffix": "%", "tone": "good"}`
-    - Money / risk example: `{"label": "QUARTERLY BONUS", "from": 0, "to": 5, "prefix": "₹", "suffix": "L", "tone": "bad"}`
-    - Law / Timestamp callout example: `{"label": "LAW #3", "value_text": "CONCEAL INTENTIONS", "tone": "gold"}` or `{"label": "TIME STAMP", "value_text": "09:02 AM", "tone": "info"}`
+    - Numeric counter example: `{{"label": "REPORT GROWTH", "from": 0, "to": 40, "prefix": "+", "suffix": "%", "tone": "good"}}`
+    - Money / risk example: `{{"label": "QUARTERLY BONUS", "from": 0, "to": 5, "prefix": "₹", "suffix": "L", "tone": "bad"}}`
+    - Law / Timestamp callout example: `{{"label": "LAW #3", "value_text": "CONCEAL INTENTIONS", "tone": "gold"}}` or `{{"label": "TIME STAMP", "value_text": "09:02 AM", "tone": "info"}}`
     - Allowed `tone` values: `"good"`, `"bad"`, `"gold"`, `"info"`. Always ground `hud_badge` directly in that scene's text.
 """
     raw, model, provider, tokens = call_json_llm(
