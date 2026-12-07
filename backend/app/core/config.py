@@ -33,8 +33,8 @@ class Settings(BaseSettings):
     elevenlabs_api_key: str = ""
 
     # Default models per layer
-    default_story_provider: str = "groq"
-    default_story_model: str = "openai/gpt-oss-120b"
+    default_story_provider: str = "gemini"
+    default_story_model: str = "gemini-2.5-flash"
     default_director_provider: str = "groq"
     default_director_model: str = "openai/gpt-oss-120b"
     default_seo_provider: str = "groq"

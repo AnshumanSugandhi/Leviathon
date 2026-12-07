@@ -49,6 +49,18 @@ class StoryboardRequest(BaseModel):
     job_id: str | None = None  # when passed, the generated storyboard is saved to this draft job
 
 
+class RawScriptRequest(BaseModel):
+    job_id: str | None = None
+    raw_script: str
+    verbal_hook: str = ""
+    text_hook: str = ""
+    lang: str = "hinglish"
+    aspect: str = "9:16"
+    target_scenes: int = 0
+    cast: list[dict[str, Any]] | None = None
+    skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
+
+
 class Layer2Request(BaseModel):
     speaker_map: dict[str, str] | None = None  # cast role -> cloned speaker name
     tts_engine: str = "auto"  # auto | edge | xtts_v2 | indic_parler | elevenlabs
@@ -274,6 +286,78 @@ def api_script(req: StoryboardRequest):
         result["saved_to_job"] = job["id"]
 
     return result
+
+
+@router.post("/script/from-raw")
+def api_script_from_raw(req: RawScriptRequest):
+    if not req.raw_script.strip():
+        raise HTTPException(400, "Paste your script first.")
+    sb, model, prov, tokens = story.parse_raw_script_to_storyboard(
+        raw_script=req.raw_script,
+        verbal_hook=req.verbal_hook,
+        text_hook=req.text_hook,
+        lang=req.lang,
+        aspect=req.aspect,
+        target_scenes=req.target_scenes,
+        cast=req.cast,
+        skill_ids=req.skill_ids,
+    )
+    scenes = _normalize_scenes(sb.get("scenes") or [])
+    if not scenes:
+        raise HTTPException(400, "Could not parse any scenes from the pasted script.")
+    sb["scenes"] = scenes
+
+    total_dur = max(10, int(round(sum(float(s.get("duration") or 4.0) for s in scenes))))
+    derived_title = str(sb.get("title") or req.text_hook or req.verbal_hook or req.raw_script.strip().splitlines()[0])[:120]
+    sb["title"] = derived_title
+
+    if req.job_id:
+        job = job_store.get(req.job_id)
+        if not job:
+            raise HTTPException(404, "Draft job not found.")
+        _guard_idle(job)
+        job["options"]["lang"] = req.lang
+        job["options"]["aspect"] = req.aspect
+        job["options"]["skill_ids"] = req.skill_ids
+        job["options"]["duration"] = total_dur
+        if not job["options"].get("topic"):
+            job["options"]["topic"] = derived_title
+    else:
+        job = job_store.create(
+            {
+                "topic": derived_title,
+                "duration": total_dur,
+                "scenes": len(scenes),
+                "lang": req.lang,
+                "aspect": req.aspect,
+                "chosen_hook": req.verbal_hook,
+                "skill_ids": req.skill_ids,
+                "quality": "draft",
+                "render_mode": "auto",
+                "run": False,
+            },
+            status="draft",
+            stage="Draft",
+        )
+
+    jdir = Path(job["dir"])
+    job["script"] = sb
+    job["title"] = derived_title
+    if req.text_hook.strip() or sb.get("thumbnail_text"):
+        job["thumbnail_text"] = req.text_hook.strip() or str(sb.get("thumbnail_text") or "")
+    (jdir / "script.json").write_text(json.dumps(sb, indent=2, ensure_ascii=False), encoding="utf-8")
+    job["layers"]["story"].update(status="done", model=f"{prov}/{model}")
+    _stage_writer(job)(script=sb, title=derived_title, progress=0.22)
+
+    return {
+        "ok": True,
+        "job": _decorate(job),
+        "script": sb,
+        "scenes": scenes,
+        "model": model,
+        "provider": prov,
+        "tokens": tokens,
+    }
 
 
 @router.put("/jobs/{job_id}/script")

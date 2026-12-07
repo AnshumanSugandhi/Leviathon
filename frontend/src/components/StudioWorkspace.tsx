@@ -124,7 +124,11 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [studioJobId, setStudioJobId] = useState<string>(() => localStorage.getItem(STUDIO_JOB_STORAGE) || "");
 
   // Layer 01 state
+  const [storyMode, setStoryMode] = useState<"topic" | "paste">("topic");
   const [topic, setTopic] = useState("");
+  const [verbalHook, setVerbalHook] = useState("");
+  const [textHook, setTextHook] = useState("");
+  const [rawScript, setRawScript] = useState("");
   const [lang, setLang] = useState("hinglish");
   const [duration, setDuration] = useState(50);
   const [sceneCount, setSceneCount] = useState(8);
@@ -466,6 +470,46 @@ export const StudioWorkspace: React.FC<Props> = ({
       setScenesDirty(false);
       onRefreshJobs?.();
       notify(`Storyboard ready (${res.scenes.length} scenes) via ${res.provider}/${res.model}.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleParseRawScript = async () => {
+    if (!rawScript.trim()) {
+      notify("Paste your refined script first.", "err");
+      return;
+    }
+    setBusyAction("parse_raw");
+    try {
+      const existingIdleId =
+        studioJobId && activeJob && activeJob.status !== "running" && activeJob.status !== "queued"
+          ? studioJobId
+          : undefined;
+      const res = await api.parseRawScript({
+        job_id: existingIdleId,
+        raw_script: rawScript,
+        verbal_hook: verbalHook,
+        text_hook: textHook,
+        lang,
+        aspect: "9:16",
+        skill_ids: activeSkills,
+      });
+      setStudioJobId(res.job.id);
+      setScenes(res.scenes || []);
+      setScriptTitle(res.script?.title || res.job.title || "");
+      setTopic(res.job.options?.topic || res.script?.title || res.job.title || "");
+      const thumbHeadline = res.script?.thumbnail_text || textHook || "";
+      if (thumbHeadline) {
+        setThumbnailText(thumbHeadline);
+        setThumbDirty(false);
+      }
+      setScenesDirty(false);
+      onLaunched(res.job);
+      onRefreshJobs?.();
+      notify(`Parsed ${res.scenes.length} verbatim scenes via ${res.provider}/${res.model}.`, "ok");
     } catch (e) {
       notify(String(e), "err");
     } finally {
@@ -998,53 +1042,119 @@ export const StudioWorkspace: React.FC<Props> = ({
           <Card
             className="hero"
             title="Layer 01 · Story & Viral Hooks"
-            sub="Brainstorm 8 scroll-stopping hooks, generate the storyboard with active skills, and edit every scene inline before voicing."
+            sub={
+              storyMode === "topic"
+                ? "Brainstorm 8 scroll-stopping hooks, generate the storyboard with active skills, and edit every scene inline before voicing."
+                : "Paste your own refined script (with optional verbal & on-screen text hooks) to split it verbatim into storyboard beats."
+            }
+            right={
+              <div className="toggle" role="tablist" aria-label="Layer 01 Script Mode">
+                <button
+                  type="button"
+                  className={storyMode === "topic" ? "active" : ""}
+                  onClick={() => setStoryMode("topic")}
+                >
+                  AI Write from Topic
+                </button>
+                <button
+                  type="button"
+                  className={storyMode === "paste" ? "active" : ""}
+                  onClick={() => setStoryMode("paste")}
+                >
+                  Paste My Script
+                </button>
+              </div>
+            }
           >
-            <Field label="Episode topic / story idea">
-              <textarea
-                rows={3}
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                placeholder="Bunty corrects his boss in front of the whole office — Law 1: Never Outshine the Master"
-              />
-            </Field>
+            {storyMode === "topic" ? (
+              <>
+                <Field label="Episode topic / story idea">
+                  <textarea
+                    rows={3}
+                    value={topic}
+                    onChange={(e) => setTopic(e.target.value)}
+                    placeholder="Bunty corrects his boss in front of the whole office — Law 1: Never Outshine the Master"
+                  />
+                </Field>
 
-            <div className="grid-3">
-              <Field label="Language">
-                <select value={lang} onChange={(e) => setLang(e.target.value)}>
-                  <option value="hinglish">Hinglish</option>
-                  <option value="en">English</option>
-                  <option value="hi">Hindi (Devanagari)</option>
-                </select>
-              </Field>
-              <Field label={`Target duration · ${duration}s`}>
-                <input
-                  type="range"
-                  min={15}
-                  max={90}
-                  step={5}
-                  value={duration}
-                  onChange={(e) => setDuration(Number(e.target.value))}
-                />
-              </Field>
-              <Field label={`Target scenes · ${sceneCount}`}>
-                <input
-                  type="range"
-                  min={4}
-                  max={14}
-                  value={sceneCount}
-                  onChange={(e) => setSceneCount(Number(e.target.value))}
-                />
-              </Field>
-            </div>
+                <div className="grid-3">
+                  <Field label="Language">
+                    <select value={lang} onChange={(e) => setLang(e.target.value)}>
+                      <option value="hinglish">Hinglish</option>
+                      <option value="en">English</option>
+                      <option value="hi">Hindi (Devanagari)</option>
+                    </select>
+                  </Field>
+                  <Field label={`Target duration · ${duration}s`}>
+                    <input
+                      type="range"
+                      min={15}
+                      max={90}
+                      step={5}
+                      value={duration}
+                      onChange={(e) => setDuration(Number(e.target.value))}
+                    />
+                  </Field>
+                  <Field label={`Target scenes · ${sceneCount}`}>
+                    <input
+                      type="range"
+                      min={4}
+                      max={14}
+                      value={sceneCount}
+                      onChange={(e) => setSceneCount(Number(e.target.value))}
+                    />
+                  </Field>
+                </div>
 
-            <Field label="Creator notes (optional)">
-              <input
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Keep comedy sharp, twist ending in the boss cabin"
-              />
-            </Field>
+                <Field label="Creator notes (optional)">
+                  <input
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Keep comedy sharp, twist ending in the boss cabin"
+                  />
+                </Field>
+              </>
+            ) : (
+              <>
+                <div className="grid-3">
+                  <Field label="Verbal Hook (optional)" hint="Opening spoken line if not already first">
+                    <input
+                      value={verbalHook}
+                      onChange={(e) => setVerbalHook(e.target.value)}
+                      placeholder="Monday subah Bunty ne galat Excel sheet khol di..."
+                    />
+                  </Field>
+                  <Field label="On-Screen Text Hook / Banner (optional)" hint="2–5 punchy words for thumbnail & banner">
+                    <input
+                      value={textHook}
+                      onChange={(e) => setTextHook(e.target.value)}
+                      placeholder="BUNTY KA EXCEL TRAP"
+                    />
+                  </Field>
+                  <Field label="Script Language">
+                    <select value={lang} onChange={(e) => setLang(e.target.value)}>
+                      <option value="hinglish">Hinglish</option>
+                      <option value="en">English</option>
+                      <option value="hi">Hindi (Devanagari)</option>
+                    </select>
+                  </Field>
+                </div>
+
+                <Field
+                  label="Paste Your Refined Script"
+                  hint="Supports plain paragraphs or Narrator: / Boss: / Bunty: / Coworker: lines — kept 100% verbatim."
+                >
+                  <textarea
+                    rows={7}
+                    value={rawScript}
+                    onChange={(e) => setRawScript(e.target.value)}
+                    placeholder={
+                      "Narrator: Monday subah Bunty ne galat Excel sheet screen-share kar di.\nBoss: Bunty! Pure client call pe meri beizzati karwa raha hai kya?!\nBunty: Sorry sir, lagta hai Rahul wali file khul gayi.\nNarrator: Boss ko laga Bunty phans gaya... par trap Rahul ke liye tha."
+                    }
+                  />
+                </Field>
+              </>
+            )}
 
             <div style={{ marginBottom: 16 }}>
               <div className="row-between" style={{ marginBottom: 8 }}>
@@ -1078,20 +1188,29 @@ export const StudioWorkspace: React.FC<Props> = ({
               ))}
             </div>
 
-            <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
-              <Btn variant="ghost" onClick={handleGenerateHooks} disabled={busyAction !== "" || isRunning}>
-                {busyAction === "hooks" ? <Spinner /> : "Generate 8 Hooks"}
-              </Btn>
-              <Btn variant="primary" onClick={handleWriteStoryboard} disabled={busyAction !== "" || isRunning}>
-                {busyAction === "script" ? <Spinner /> : "Write Storyboard"}
-              </Btn>
-              {chosenHook && (
-                <Pill tone="accent">Hook locked: {chosenHook.slice(0, 48)}{chosenHook.length > 48 ? "…" : ""}</Pill>
-              )}
-            </div>
+            {storyMode === "topic" ? (
+              <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+                <Btn variant="ghost" onClick={handleGenerateHooks} disabled={busyAction !== "" || isRunning}>
+                  {busyAction === "hooks" ? <Spinner /> : "Generate 8 Hooks"}
+                </Btn>
+                <Btn variant="primary" onClick={handleWriteStoryboard} disabled={busyAction !== "" || isRunning}>
+                  {busyAction === "script" ? <Spinner /> : "Write Storyboard"}
+                </Btn>
+                {chosenHook && (
+                  <Pill tone="accent">Hook locked: {chosenHook.slice(0, 48)}{chosenHook.length > 48 ? "…" : ""}</Pill>
+                )}
+              </div>
+            ) : (
+              <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+                <Btn variant="primary" onClick={handleParseRawScript} disabled={busyAction !== "" || isRunning}>
+                  {busyAction === "parse_raw" ? <Spinner /> : "Break Into Storyboard →"}
+                </Btn>
+                <span className="tiny">Splits your script verbatim into scenes without rewriting dialogue.</span>
+              </div>
+            )}
           </Card>
 
-          {hooks.length > 0 && (
+          {storyMode === "topic" && hooks.length > 0 && (
             <Card
               title={`8 Viral Hooks · Click one to lock for Scene 1`}
               right={

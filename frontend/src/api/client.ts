@@ -48,6 +48,7 @@ export interface ScriptData {
   hashtags?: string[];
   thumbnail_prompt?: string;
   thumbnail_text?: string;
+  hook_text?: string;
   scenes: StoryboardScene[];
 }
 
@@ -342,6 +343,16 @@ export const api = {
       scenes: StoryboardScene[];
       saved_to_job?: string;
     }>("/api/script", jsonInit(payload)),
+  parseRawScript: (payload: Record<string, unknown>) =>
+    req<{
+      ok: boolean;
+      job: StudioJob;
+      script: ScriptData;
+      scenes: StoryboardScene[];
+      model: string;
+      provider: string;
+      tokens: number;
+    }>("/api/script/from-raw", jsonInit(payload)),
   saveScript: (jobId: string, payload: Record<string, unknown>) =>
     req<{ ok: boolean; job_id: string; script: ScriptData; scenes: StoryboardScene[] }>(`/api/jobs/${jobId}/script`, {
       method: "PUT",
