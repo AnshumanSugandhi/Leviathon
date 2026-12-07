@@ -108,8 +108,9 @@ Return ONE JSON object:
   "thumbnail_prompt": "...",
   "thumbnail_text": "3-5 UPPERCASE PUNCHY WORDS",
   "scenes": [
+    /* REQUIRED: EXACTLY {scenes} scene objects (Scene 1 through Scene {scenes}) — NEVER return only 1 scene */
     {{
-      "chapter": "2-3 UPPERCASE WORDS",
+      "chapter": "SCENE 1 HOOK",
       "prompt": "15-25 word English visual action naming who is talking to whom",
       "image_prompt": "15-25 word English key art",
       "voiceover": "8-14 word spoken line (no em-dashes)",
@@ -118,11 +119,64 @@ Return ONE JSON object:
       "action": "talk|point|idle|wave",
       "light": "day|golden",
       "duration": 5.0
+    }},
+    {{
+      "chapter": "SCENE 2 ESCALATION",
+      "prompt": "15-25 word English visual action naming who is talking to whom",
+      "image_prompt": "15-25 word English key art",
+      "voiceover": "8-14 word spoken line (no em-dashes)",
+      "speaker": "boss|bunty|coworker|narrator",
+      "expr": "angry|worried|shocked|smug|deadpan|proud",
+      "action": "talk|point|idle|wave",
+      "light": "day|golden",
+      "duration": 5.0
     }}
+    /* ... continue with Scene 3 through Scene {scenes} so scenes[] has ALL {scenes} objects */
   ]
 }}
 """
+    min_scenes = max(4, scenes - 1)
     out, model, provider, tokens = call_json_llm("story", prompt, temperature=0.5, max_tokens=4096)
+
+    cur_scenes = out.get("scenes") if isinstance(out.get("scenes"), list) else []
+    if len(cur_scenes) < min_scenes:
+        correction_prompt = (
+            prompt
+            + f"\n\nCORRECTION: Your previous JSON only had {len(cur_scenes)} scene(s). "
+            + f"Return ALL {scenes} distinct scenes covering the full 8-beat arc."
+        )
+        try:
+            out2, model2, provider2, tokens2 = call_json_llm("story", correction_prompt, temperature=0.5, max_tokens=4096)
+            tokens += tokens2
+            s2 = out2.get("scenes") if isinstance(out2.get("scenes"), list) else []
+            if len(s2) >= len(cur_scenes):
+                out, model, provider = out2, model2, provider2
+                cur_scenes = s2
+        except Exception:
+            pass
+
+    if len(cur_scenes) < min_scenes:
+        fallback_prompt = (
+            prompt
+            + f"\n\nCORRECTION: Your previous JSON only had {len(cur_scenes)} scene(s). "
+            + f"Return ALL {scenes} distinct scenes covering the full 8-beat arc."
+        )
+        try:
+            out3, model3, provider3, tokens3 = call_json_llm(
+                "story",
+                fallback_prompt,
+                temperature=0.5,
+                max_tokens=4096,
+                provider_override="gemini",
+                model_override="gemini-2.5-flash",
+            )
+            tokens += tokens3
+            s3 = out3.get("scenes") if isinstance(out3.get("scenes"), list) else []
+            if len(s3) >= len(cur_scenes):
+                out, model, provider = out3, model3, provider3
+        except Exception:
+            pass
+
     for sc in out.get("scenes") or []:
         if isinstance(sc, dict) and sc.get("voiceover"):
             sc["voiceover"] = strip_ai_slop(str(sc["voiceover"]))
