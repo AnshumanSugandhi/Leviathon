@@ -84,6 +84,7 @@ def run_pipeline(job: dict[str, Any]) -> None:
             lang=lang,
             cast_voices=o.get("cast_voices"),
             speaker_map=o.get("speaker_map") or job.get("speaker_map"),
+            tts_engine=str(o.get("tts_engine") or "auto"),
             on_progress=lambda f: _update(progress=0.28 + 0.18 * f),
         )
         jid = job["id"]

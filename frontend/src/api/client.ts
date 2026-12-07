@@ -142,6 +142,7 @@ export interface StudioJob {
     skill_ids?: string[];
     render_mode?: string;
     quality?: string;
+    tts_engine?: string;
     notes?: string;
     speaker_map?: Record<string, string>;
   };

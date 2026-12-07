@@ -51,7 +51,7 @@ class StoryboardRequest(BaseModel):
 
 class Layer2Request(BaseModel):
     speaker_map: dict[str, str] | None = None  # cast role -> cloned speaker name
-    tts_engine: str = "auto"  # auto | xtts_v2 | indic_parler | elevenlabs | edge-tts
+    tts_engine: str = "auto"  # auto | edge | xtts_v2 | indic_parler | elevenlabs
     cast_voices: dict[str, str] | None = None
     scenes: list[dict[str, Any]] | None = None
     script: dict[str, Any] | None = None
@@ -62,7 +62,7 @@ class Layer2SceneRequest(BaseModel):
     speaker: str | None = None
     emotion: str | None = None
     duration: float | None = None
-    tts_engine: str = "auto"
+    tts_engine: str = "auto"  # auto | edge | xtts_v2 | indic_parler | elevenlabs
     speaker_map: dict[str, str] | None = None
     cast_voices: dict[str, str] | None = None
 
@@ -87,6 +87,7 @@ class RunJobRequest(BaseModel):
     skill_ids: list[str] | None = None
     render_mode: str | None = None
     quality: str | None = None
+    tts_engine: str | None = None
     speaker_map: dict[str, str] | None = None
     script: dict[str, Any] | None = None
     notes: str | None = None
@@ -124,6 +125,7 @@ class CreateJobRequest(BaseModel):
     cast: list[dict[str, Any]] | None = None
     cast_voices: dict[str, str] | None = None
     speaker_map: dict[str, str] | None = None  # cast role -> cloned speaker name
+    tts_engine: str = "auto"  # auto | edge | xtts_v2 | indic_parler | elevenlabs
     script: dict[str, Any] | None = None
     notes: str = ""
     run: bool = True  # when false, create a draft job record without running the pipeline
@@ -381,6 +383,8 @@ def api_run_job(job_id: str, req: RunJobRequest):
     if req.speaker_map is not None:
         o["speaker_map"] = req.speaker_map
         job["speaker_map"] = req.speaker_map
+    if req.tts_engine is not None:
+        o["tts_engine"] = req.tts_engine
     if req.script is not None and isinstance(req.script, dict) and req.script.get("scenes"):
         sb = dict(req.script)
         sb["scenes"] = _normalize_scenes(sb["scenes"])
@@ -457,6 +461,7 @@ def api_layer2_voice(job_id: str, req: Layer2Request):
     job["layers"]["voice"].update(status="done", engine=vo["engine"], duration=vo["duration"])
     job["speaker_map"] = req.speaker_map or {}
     job["options"]["speaker_map"] = req.speaker_map or {}
+    job["options"]["tts_engine"] = req.tts_engine
     job["voiceovers"] = voiceovers
     job_store.save(job)
 

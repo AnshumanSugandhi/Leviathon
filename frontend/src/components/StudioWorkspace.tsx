@@ -138,7 +138,7 @@ export const StudioWorkspace: React.FC<Props> = ({
 
   // Layer 02 state
   const [speakerMap, setSpeakerMap] = useState<Record<string, string>>({});
-  const [ttsEngine, setTtsEngine] = useState("auto");
+  const [ttsEngine, setTtsEngine] = useState<"edge" | "xtts_v2" | "elevenlabs">("edge");
   const [voiceovers, setVoiceovers] = useState<VoiceoverScene[]>([]);
   const [masterAudioUrl, setMasterAudioUrl] = useState("");
   const [voiceEngine, setVoiceEngine] = useState("");
@@ -214,6 +214,9 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (o.lang && !scenesDirty) setLang(o.lang);
     if (o.duration && !scenesDirty) setDuration(o.duration);
     if (o.quality === "draft" || o.quality === "hd") setQuality(o.quality);
+    if (o.tts_engine === "edge" || o.tts_engine === "xtts_v2" || o.tts_engine === "elevenlabs") {
+      setTtsEngine(o.tts_engine);
+    }
     if (
       o.render_mode === "auto" ||
       o.render_mode === "local" ||
@@ -389,6 +392,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       render_mode: renderMode,
       quality,
       speaker_map: cleanSpeakerMap,
+      tts_engine: ttsEngine,
       script: scenes.length > 0 ? { title: scriptTitle || topic, thumbnail_text: thumbnailText, scenes } : undefined,
       notes,
       run: false,
@@ -825,6 +829,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           render_mode: renderMode,
           quality,
           speaker_map: cleanSpeakerMap,
+          tts_engine: ttsEngine,
           script: payloadScript,
           notes,
         });
@@ -842,6 +847,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           render_mode: renderMode,
           quality,
           speaker_map: cleanSpeakerMap,
+          tts_engine: ttsEngine,
           script: payloadScript,
           notes,
           run: true,
@@ -1344,14 +1350,26 @@ export const StudioWorkspace: React.FC<Props> = ({
             )}
 
             <div className="row" style={{ flexWrap: "wrap", gap: 12 }}>
-              <div style={{ minWidth: 240 }}>
-                <label className="field">TTS Engine Priority</label>
-                <select value={ttsEngine} onChange={(e) => setTtsEngine(e.target.value)}>
-                  <option value="auto">Auto (GPU XTTS-v2 → ElevenLabs → Edge-TTS)</option>
-                  <option value="xtts_v2">Kaggle/Colab XTTS-v2</option>
-                  <option value="indic_parler">Indic-Parler TTS</option>
-                  <option value="elevenlabs">ElevenLabs Multilingual v2</option>
-                </select>
+              <div>
+                <label className="field">Voice Engine</label>
+                <div className="row" style={{ flexWrap: "wrap", gap: 7 }}>
+                  {(
+                    [
+                      { id: "edge", label: "Edge-TTS (Fast Draft)" },
+                      { id: "xtts_v2", label: "Kaggle XTTS-v2 (Cloned)" },
+                      { id: "elevenlabs", label: "ElevenLabs" },
+                    ] as const
+                  ).map((eng) => (
+                    <button
+                      key={eng.id}
+                      type="button"
+                      className={`chip ${ttsEngine === eng.id ? "active" : ""}`}
+                      onClick={() => setTtsEngine(eng.id)}
+                    >
+                      {eng.label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div style={{ alignSelf: "flex-end" }}>
                 <Btn

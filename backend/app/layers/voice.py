@@ -65,8 +65,37 @@ def _estimate_words(text: str, start_s: float, dur_s: float) -> list[dict[str, A
     ]
 
 
-def _engine_voice(lang: str) -> str:
-    return "hi-IN-MadhurNeural" if lang in ("hi", "hinglish", "hi-en") else "en-US-AndrewNeural"
+EDGE_CAST_VOICES_HI = {
+    "bunty": "hi-IN-MadhurNeural",
+    "viraj": "hi-IN-MadhurNeural",
+    "narrator": "hi-IN-MadhurNeural",
+    "boss": "en-IN-PrabhatNeural",
+    "coworker": "hi-IN-SwaraNeural",
+    "female": "hi-IN-SwaraNeural",
+}
+
+EDGE_CAST_VOICES_EN = {
+    "bunty": "en-US-AndrewNeural",
+    "viraj": "en-US-AndrewNeural",
+    "narrator": "en-US-AndrewNeural",
+    "boss": "en-IN-PrabhatNeural",
+    "coworker": "en-IN-NeerjaNeural",
+    "female": "en-IN-NeerjaNeural",
+}
+
+
+def _engine_voice(lang: str, speaker: str = "", raw_speaker: str = "") -> str:
+    table = EDGE_CAST_VOICES_HI if lang in ("hi", "hinglish", "hi-en") else EDGE_CAST_VOICES_EN
+    default = "hi-IN-MadhurNeural" if lang in ("hi", "hinglish", "hi-en") else "en-US-AndrewNeural"
+    for cand in (speaker, raw_speaker):
+        key = str(cand or "").strip().lower()
+        if key in table:
+            return table[key]
+        # Handle emotion-suffixed clone names like "boss_angry" or "coworker_happy"
+        prefix = key.split("_", 1)[0]
+        if prefix in table:
+            return table[prefix]
+    return default
 
 
 def _tts_one(
@@ -84,17 +113,21 @@ def _tts_one(
     Priority when `tts_engine == "auto"`:
     1. GPU worker XTTS-v2 / Indic-Parler-TTS (cloned voices).
     2. ElevenLabs multilingual v2 (if an API key is configured).
-    3. Free Edge-TTS fallback.
+    3. Free Edge-TTS fallback (distinct neural voice per cast member).
 
+    When `tts_engine == "edge"`, skips GPU XTTS-v2 and ElevenLabs and uses Edge-TTS directly.
     Returns `(norm_wav, speaker, emotion, engine)`.
     """
     text = str(scene.get("voiceover") or "").strip()
-    speaker = str(scene.get("speaker") or "narrator").strip().lower()
+    raw_speaker = str(scene.get("speaker") or "narrator").strip().lower()
     # A cast role can be pointed at a cloned reference clip (bunty -> "boss_clone").
-    speaker = str((speaker_map or {}).get(speaker) or speaker).strip().lower()
+    speaker = str((speaker_map or {}).get(raw_speaker) or raw_speaker).strip().lower()
     emotion = str(scene.get("expr") or scene.get("emotion") or "neutral").strip().lower()
-    vid = voice_map.get(speaker, voice_map["narrator"])
-    edge_voice = _engine_voice(lang)
+    vid = voice_map.get(speaker, voice_map.get(raw_speaker, voice_map["narrator"]))
+    edge_voice = _engine_voice(lang, speaker=speaker, raw_speaker=raw_speaker)
+    engine_mode = str(tts_engine or "auto").strip().lower()
+    if engine_mode == "edge-tts":
+        engine_mode = "edge"
     out_wav = assets_dir / f"scene_{idx + 1:02d}.wav"
     out_mp3 = assets_dir / f"scene_{idx + 1:02d}.mp3"
 
@@ -102,8 +135,8 @@ def _tts_one(
     chosen_path = out_mp3
     used_engine = "edge-tts"
     if text:
-        if worker_url and tts_engine in ("auto", "xtts_v2", "indic_parler"):
-            eng_name = "indic_parler" if tts_engine == "indic_parler" else "xtts_v2"
+        if engine_mode != "edge" and worker_url and engine_mode in ("auto", "xtts_v2", "indic_parler"):
+            eng_name = "indic_parler" if engine_mode == "indic_parler" else "xtts_v2"
             if worker_client.tts(
                 text=text, out_wav=out_wav, speaker=speaker, emotion=emotion,
                 lang=lang, engine=eng_name, url=worker_url,
@@ -111,7 +144,7 @@ def _tts_one(
                 used_engine = f"gpu:{eng_name}"
                 chosen_path = out_wav
                 ok = True
-        if not ok and tts_engine in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, out_mp3):
+        if not ok and engine_mode in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, out_mp3):
             used_engine = "elevenlabs"
             chosen_path = out_mp3
             ok = True
@@ -255,8 +288,12 @@ def synthesize_preview(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     worker_url = get_worker_url()
 
-    if worker_url and engine in ("auto", "xtts_v2", "indic_parler"):
-        eng_name = "indic_parler" if engine == "indic_parler" else "xtts_v2"
+    engine_mode = str(engine or "auto").strip().lower()
+    if engine_mode == "edge-tts":
+        engine_mode = "edge"
+
+    if engine_mode != "edge" and worker_url and engine_mode in ("auto", "xtts_v2", "indic_parler"):
+        eng_name = "indic_parler" if engine_mode == "indic_parler" else "xtts_v2"
         if worker_client.tts(
             text=text, out_wav=out_path, speaker=speaker, emotion=emotion,
             lang=lang, engine=eng_name, url=worker_url,
@@ -265,10 +302,10 @@ def synthesize_preview(
 
     vid = voice_id or DEFAULT_CAST_VOICES.get(speaker, DEFAULT_CAST_VOICES["narrator"])
     mp3 = out_path.with_suffix(".mp3")
-    if engine in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, mp3):
+    if engine_mode in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, mp3):
         return {"ok": True, "engine": "elevenlabs", "path": str(mp3)}
 
-    edge_voice = "hi-IN-MadhurNeural" if lang in ("hi", "hinglish", "hi-en") else "en-US-AndrewNeural"
+    edge_voice = _engine_voice(lang, speaker=speaker)
     if _edge_tts(text, edge_voice, mp3):
         return {"ok": True, "engine": "edge-tts", "path": str(mp3)}
 

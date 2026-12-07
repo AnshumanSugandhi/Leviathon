@@ -89,18 +89,22 @@ function computeCameraRig(
         lookAt: [fx, headY + 0.35, fz],
         fov: 40,
       };
-    case "tracking_side":
+    case "tracking_side": {
+      const panX = Math.max(-0.9, Math.min(0.9, (s - 0.5) * 1.8));
       return {
-        pos: [fx - 3.0 + s * 6.0 + kickX, fy + 2.1, fz + 7.2],
-        lookAt: [fx + (s - 0.5) * 2.0, headY, fz],
+        pos: [fx + panX + kickX, fy + 2.1, fz + 7.4],
+        lookAt: [fx, headY, fz],
         fov: 40,
       };
-    case "over_shoulder":
+    }
+    case "over_shoulder": {
+      const shoulderPan = Math.max(-1.05, Math.min(-0.45, -1.05 + s * 0.4));
       return {
-        pos: [fx - 2.2 + s * 0.4 + kickX, headY + 0.35, fz + 4.4 - s * 0.3],
-        lookAt: [fx + 0.6, headY, fz - 1.0],
-        fov: 38,
+        pos: [fx + shoulderPan + kickX, headY + 0.35, fz + 5.2 - s * 0.3],
+        lookAt: [fx, headY, fz],
+        fov: 40,
       };
+    }
     case "aerial_drop":
       return {
         pos: [fx + kickX, fy + 12.0 - s * 4.5, fz + 14.0 - s * 3.0],
@@ -113,12 +117,14 @@ function computeCameraRig(
         lookAt: [fx, headY, fz],
         fov: 38,
       };
-    case "establishing_wide":
+    case "establishing_wide": {
+      const widePan = Math.max(-1.2, Math.min(1.2, -1.0 + s * 2.0));
       return {
-        pos: [fx - 2.4 + s * 2.8 + kickX, fy + 4.6, fz + 15.5 - s * 1.4],
+        pos: [fx + widePan + kickX, fy + 4.6, fz + 15.5 - s * 1.4],
         lookAt: [fx, fy + 1.8, fz],
         fov: 44,
       };
+    }
     case "medium_two_shot":
     default:
       return {
@@ -413,10 +419,22 @@ const WorldStage: React.FC<WorldStageProps> = ({
   applyLightPreset(scene, light);
 
   const actorPlacements = useMemo(() => {
-    return shot.actors.map((actor, idx) => ({
+    const rawActors =
+      shot.actors && shot.actors.length > 0
+        ? shot.actors
+        : [
+            {
+              cast_id: cast[0]?.id || "bunty",
+              anchor: Object.keys(SET_ANCHORS[setId] || SET_ANCHORS.office_interior)[0],
+              expression: "neutral",
+              action: "talk",
+              facing: "camera",
+            },
+          ];
+    return rawActors.map((actor, idx) => ({
       actor,
-      member: cast.find((c) => c.id === actor.cast_id),
-      position: resolveAnchor(setId, actor.anchor, idx, shot.actors.length),
+      member: cast.find((c) => c.id === actor.cast_id) || cast[0],
+      position: resolveAnchor(setId, actor.anchor, idx, rawActors.length),
     }));
   }, [shot.actors, cast, setId]);
 
@@ -430,7 +448,34 @@ const WorldStage: React.FC<WorldStageProps> = ({
     return [sum[0] / n, sum[1] / n, sum[2] / n];
   }, [actorPlacements]);
 
-  const rig = computeCameraRig(shot.camera_preset, focus, t, kickX);
+  const baseRig = computeCameraRig(shot.camera_preset, focus, t, kickX);
+
+  // Ensure multi-actor shots never clip off the left/right edges of the narrow 9:16 frustum.
+  const rig = useMemo(() => {
+    if (actorPlacements.length <= 1) return baseRig;
+    const maxDx = Math.max(
+      ...actorPlacements.map((p) => Math.abs(p.position[0] - focus[0]) + 0.55),
+    );
+    const tanHalfH = Math.tan(((baseRig.fov * Math.PI) / 360)) * (9 / 16);
+    const curDz = Math.max(1.0, baseRig.pos[2] - focus[2]);
+    const neededDz = Math.min(15.5, maxDx / Math.max(0.12, 0.78 * tanHalfH));
+    if (neededDz <= curDz) return baseRig;
+    return {
+      ...baseRig,
+      pos: [baseRig.pos[0], baseRig.pos[1], focus[2] + neededDz] as Vec3,
+    };
+  }, [actorPlacements, baseRig, focus]);
+
+  // Apply camera transform immediately (as well as in useEffect) so shot cuts never render a stale-camera frame.
+  camera.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
+  if (camera instanceof THREE.PerspectiveCamera && camera.fov !== rig.fov) {
+    camera.fov = rig.fov;
+    camera.updateProjectionMatrix();
+  }
+  camera.lookAt(rig.lookAt[0], rig.lookAt[1], rig.lookAt[2]);
+  if (shot.camera_roll_deg) {
+    camera.rotation.z += THREE.MathUtils.degToRad(shot.camera_roll_deg);
+  }
 
   useEffect(() => {
     camera.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
@@ -491,14 +536,31 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
   const cap: CaptionConfig = { ...DEFAULT_CAPTION_CONFIG, ...(captionConfig || {}) };
   const fx: FxConfig = { ...DEFAULT_FX_CONFIG, ...(fxConfig || {}) };
 
+  // Guarantee contiguous coverage across every frame so shots never drop out at boundaries.
+  const orderedShots = useMemo(() => {
+    const sorted = [...(blueprint.shots || [])].sort((x, y) => x.a - y.a);
+    return sorted.map((s, idx) => {
+      const nextA = idx + 1 < sorted.length ? sorted[idx + 1].a : Math.max(s.b, blueprint.total_frames || s.b);
+      return {
+        ...s,
+        a: idx === 0 ? 0 : s.a,
+        b: Math.max(s.a + 1, nextA),
+      };
+    });
+  }, [blueprint.shots, blueprint.total_frames]);
+
   const activeShot: ShotSpec = useMemo(() => {
-    const found = blueprint.shots.find((s) => frame >= s.a && frame < s.b);
-    return found || blueprint.shots[blueprint.shots.length - 1];
-  }, [blueprint.shots, frame]);
+    const exact = orderedShots.find((s) => frame >= s.a && frame < s.b);
+    if (exact) return exact;
+    for (let i = orderedShots.length - 1; i >= 0; i--) {
+      if (orderedShots[i].a <= frame) return orderedShots[i];
+    }
+    return orderedShots[0];
+  }, [orderedShots, frame]);
 
   const localFrame = Math.max(0, frame - activeShot.a);
   const shotLen = Math.max(1, activeShot.b - activeShot.a);
-  const t = localFrame / shotLen;
+  const t = Math.max(0, Math.min(1, localFrame / shotLen));
   const nowSec = frame / (fps || 30);
 
   const skyBg =

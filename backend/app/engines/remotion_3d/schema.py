@@ -150,6 +150,25 @@ class EpisodeBlueprint:
         }
 
 
+DEFAULT_CONTRAST_CAST = [
+    {"id": "bunty", "role": "protagonist", "outfit_color": "#C84B31", "hat": "none", "scale": 1.0},
+    {"id": "boss", "role": "authority", "outfit_color": "#2B4C7E", "hat": "hair", "scale": 1.06},
+    {"id": "coworker", "role": "coworker", "outfit_color": "#2F7D57", "hat": "none", "scale": 0.98},
+]
+
+
+def _pick_partner_anchor(primary_anchor: str, anchors: list[str], used_anchors: set[str]) -> str:
+    preferred_pairs = {
+        "boss_cabin": ("conference_table", "cubicle_aisle"),
+        "conference_table": ("boss_cabin", "cubicle_aisle", "bunty_desk"),
+        "bunty_desk": ("cubicle_aisle", "conference_table"),
+    }
+    for cand in preferred_pairs.get(primary_anchor, ()):
+        if cand in anchors and cand not in used_anchors:
+            return cand
+    return next((cand for cand in anchors if cand not in used_anchors), "")
+
+
 def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | None = None,
                        aspect: str = "9:16", fps: int = 30) -> dict:
     """Validate, clamp, and snap an LLM-generated EpisodeBlueprint to exact frame math.
@@ -190,8 +209,11 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "hat": str(c.get("hat") or "none")[:24],
             "scale": max(0.75, min(1.3, float(c.get("scale") or 1.0))),
         })
-    if not cast:
-        cast = [{"id": "hero", "role": "protagonist", "outfit_color": "#C84B31", "hat": "none", "scale": 1.0}]
+    if len(cast) < 2:
+        for member in DEFAULT_CONTRAST_CAST:
+            if member["id"] not in seen_cast:
+                cast.append(dict(member))
+                seen_cast.add(member["id"])
 
     raw_shots = raw.get("shots") if isinstance(raw.get("shots"), list) else []
     if not raw_shots:
@@ -271,6 +293,33 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
 
         if not actors:
             actors = [{"cast_id": cast[0]["id"], "anchor": anchors[0], "expression": "neutral", "action": "talk", "facing": "camera"}]
+            used_cast.add(cast[0]["id"])
+            used_anchors.add(anchors[0])
+
+        # Enforce two-shots on boss_cabin / conference_table and two-shot camera presets.
+        needs_two_shot = cam in ("medium_two_shot", "over_shoulder") or any(
+            a["anchor"] in ("boss_cabin", "conference_table") for a in actors
+        )
+        if needs_two_shot and len(actors) < 2 and len(cast) >= 2:
+            lead_id = actors[0]["cast_id"]
+            cast_ids = [c["id"] for c in cast]
+            if "boss" in cast_ids and "boss" not in used_cast:
+                partner_id = "boss"
+            elif "bunty" in cast_ids and "bunty" not in used_cast:
+                partner_id = "bunty"
+            else:
+                partner_id = next((cid for cid in cast_ids if cid not in used_cast), "")
+            partner_anchor = _pick_partner_anchor(actors[0]["anchor"], anchors, used_anchors)
+            if partner_id and partner_anchor and partner_id != lead_id:
+                used_cast.add(partner_id)
+                used_anchors.add(partner_anchor)
+                actors.append({
+                    "cast_id": partner_id,
+                    "anchor": partner_anchor,
+                    "expression": "smug" if partner_id == "boss" else "worried",
+                    "action": "talk" if actors[0]["action"] == "idle" else "idle",
+                    "facing": "left" if actors[0].get("facing") == "right" else "right",
+                })
 
         sfx = [c for c in (s.get("sfx") or []) if str(c).strip() in valid_sfx][:3]
         cleaned_shots.append({
@@ -311,6 +360,42 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             cleaned_shots[i]["a"] = min(total_frames - 12, cleaned_shots[i - 1]["a"] + max(15, total_frames // max(1, len(cleaned_shots))))
         cleaned_shots[i - 1]["b"] = cleaned_shots[i]["a"]
     cleaned_shots[-1]["b"] = total_frames
+
+    # Rotate the lead actor across shots when the director collapsed the episode onto one character.
+    if len(cast) >= 2 and len(cleaned_shots) >= 2:
+        cast_ids = [c["id"] for c in cast]
+        lead_ids = {sh["actors"][0]["cast_id"] for sh in cleaned_shots if sh.get("actors")}
+        if len(lead_ids) < 2:
+            for idx, sh in enumerate(cleaned_shots):
+                sh_actors = sh["actors"]
+                target_lead = cast_ids[idx % len(cast_ids)]
+                if sh_actors[0]["cast_id"] != target_lead:
+                    swap_idx = next((j for j, a in enumerate(sh_actors) if a["cast_id"] == target_lead), None)
+                    if swap_idx is not None:
+                        sh_actors[0]["cast_id"], sh_actors[swap_idx]["cast_id"] = (
+                            sh_actors[swap_idx]["cast_id"],
+                            sh_actors[0]["cast_id"],
+                        )
+                    else:
+                        sh_actors[0]["cast_id"] = target_lead
+        else:
+            streak = 0
+            prev_solo = ""
+            for idx, sh in enumerate(cleaned_shots):
+                sh_actors = sh["actors"]
+                if len(sh_actors) == 1:
+                    cur = sh_actors[0]["cast_id"]
+                    streak = streak + 1 if cur == prev_solo else 1
+                    if streak > 2:
+                        next_cid = cast_ids[(cast_ids.index(cur) + 1) % len(cast_ids)] if cur in cast_ids else cast_ids[idx % len(cast_ids)]
+                        sh_actors[0]["cast_id"] = next_cid
+                        prev_solo = next_cid
+                        streak = 1
+                    else:
+                        prev_solo = cur
+                else:
+                    streak = 0
+                    prev_solo = ""
 
     bp = EpisodeBlueprint(
         title=str(raw.get("title") or "Cartoon 3D Short")[:100],
