@@ -1,12 +1,37 @@
-import React, { useMemo, useState } from "react";
-import { api, type SkillItem, type StudioJob, type VoiceItem, type WorkerStatus } from "../api/client";
-import { Bar, Btn, Card, Dot, Empty, Field, LayerRail, fmtTime, statusClass } from "./ui";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  api,
+  type AssetCatalog,
+  type BlueprintActor,
+  type BlueprintShot,
+  type EpisodeBlueprint,
+  type HookOption,
+  type PublishPack,
+  type SkillItem,
+  type StoryboardScene,
+  type StudioJob,
+  type VoiceItem,
+  type VoiceoverScene,
+  type WorkerStatus,
+} from "../api/client";
+import { Bar, Btn, Card, Dot, Empty, Field, LayerRail, Pill, Spinner, fmtTime, statusClass } from "./ui";
+
+type StepNum = 1 | 2 | 3 | 4 | 5;
+
+const STEPS: Array<{ num: StepNum; code: string; title: string; layerKey: string }> = [
+  { num: 1, code: "01", title: "Story", layerKey: "story" },
+  { num: 2, code: "02", title: "Voice", layerKey: "voice" },
+  { num: 3, code: "03", title: "Visuals & 3D", layerKey: "visuals" },
+  { num: 4, code: "04", title: "Thumbnail", layerKey: "thumbnail" },
+  { num: 5, code: "05", title: "Publish", layerKey: "publish" },
+];
 
 const CAST_ROLES: Array<{ id: string; label: string; hint: string }> = [
-  { id: "bunty", label: "Bunty (protagonist)", hint: "Rust outfit · comic timing" },
-  { id: "boss", label: "Boss (authority)", hint: "Navy outfit · pressure" },
-  { id: "female", label: "Coworker", hint: "Green outfit · side character" },
   { id: "narrator", label: "Narrator", hint: "Voiceover / framing lines" },
+  { id: "viraj", label: "Viraj", hint: "Storyteller / lead voice" },
+  { id: "bunty", label: "Bunty", hint: "Protagonist · rust outfit" },
+  { id: "boss", label: "Boss", hint: "Authority · navy outfit" },
+  { id: "coworker", label: "Coworker", hint: "Side character · green outfit" },
 ];
 
 const SKILL_GROUPS: Array<{ key: string; label: string }> = [
@@ -15,41 +40,316 @@ const SKILL_GROUPS: Array<{ key: string; label: string }> = [
   { key: "youtube", label: "YouTube" },
 ];
 
+const DEFAULT_CATALOG: AssetCatalog = {
+  sets: {
+    office_interior: {
+      desc: "Corporate/startup office interior",
+      anchors: ["bunty_desk", "boss_cabin", "conference_table", "cubicle_aisle", "watercooler", "whiteboard_front"],
+      default_light: "day",
+    },
+    indian_street_view: {
+      desc: "Vibrant urban street with chai stall & crosswalk",
+      anchors: ["sidewalk_left", "crosswalk_center", "chai_stall", "bus_stop", "shopfront_right", "alley_entrance"],
+      default_light: "golden",
+    },
+    town_river: {
+      desc: "Brick & cream town beside river bridge",
+      anchors: ["bridge_west", "bridge_center", "bridge_east", "riverbank", "town_square", "balcony_lookout"],
+      default_light: "day",
+    },
+    city_street: {
+      desc: "Sunlit brick terraced street",
+      anchors: ["street_start", "crosswalk", "shopfront", "alley_corner", "rooftop_view"],
+      default_light: "day",
+    },
+    park_hill: {
+      desc: "Green hillside park with swing set",
+      anchors: ["swing_set", "hill_crest", "park_bench", "path_bend"],
+      default_light: "day",
+    },
+    lab_interior: {
+      desc: "Wooden workbench workshop",
+      anchors: ["workbench", "chalkboard", "window_side", "doorway"],
+      default_light: "golden",
+    },
+    stage_plaza: {
+      desc: "Open cobblestone plaza",
+      anchors: ["plaza_center", "steps_top", "crowd_front", "flagpole"],
+      default_light: "golden",
+    },
+  },
+  lighting_presets: ["day", "golden"],
+  expressions: [
+    "neutral", "smug", "proud", "curious", "worried", "shocked", "panicked",
+    "deadpan", "happy", "angry", "confused", "determined", "relieved", "awkward",
+  ],
+  actions: ["idle", "talk", "march", "walk", "run", "point", "wave", "jump", "fall", "sit", "swing"],
+  camera_presets: [
+    "establishing_wide", "medium_two_shot", "closeup_eyes", "low_hero",
+    "tracking_side", "over_shoulder", "aerial_drop", "dramatic_push",
+  ],
+  sfx_cues: ["whoosh_cut", "march_drum", "wood_creak", "metal_snap", "splash_big", "crowd_gasp", "impact_boom"],
+};
+
+const STUDIO_JOB_STORAGE = "leviathon.studioJobId";
+
 interface Props {
   skills: SkillItem[];
+  selectedSkills?: string[];
+  onToggleSkill?: (id: string) => void;
   voices: VoiceItem[];
   worker: WorkerStatus;
+  jobs?: StudioJob[];
   latestJob?: StudioJob;
   onLaunched: (job: StudioJob) => void;
+  onRefreshJobs?: () => void;
   onOpenEditor: (jobId: string) => void;
   notify: (msg: string, kind?: "ok" | "err") => void;
 }
 
 export const StudioWorkspace: React.FC<Props> = ({
   skills,
+  selectedSkills,
+  onToggleSkill,
   voices,
   worker,
+  jobs = [],
   latestJob,
   onLaunched,
+  onRefreshJobs,
   onOpenEditor,
   notify,
 }) => {
+  const [step, setStep] = useState<StepNum>(1);
+  const [studioJobId, setStudioJobId] = useState<string>(() => localStorage.getItem(STUDIO_JOB_STORAGE) || "");
+
+  // Layer 01 state
   const [topic, setTopic] = useState("");
   const [lang, setLang] = useState("hinglish");
   const [duration, setDuration] = useState(50);
-  const [scenes, setScenes] = useState(9);
-  const [renderMode, setRenderMode] = useState<"auto" | "local" | "kaggle" | "colab">("auto");
-  const [quality, setQuality] = useState<"draft" | "hd">("draft");
-  const [selected, setSelected] = useState<string[]>(["cartoon_3d_short", "ig_reel", "youtube_shorts"]);
+  const [sceneCount, setSceneCount] = useState(8);
+  const [notes, setNotes] = useState("");
+  const [localSkills, setLocalSkills] = useState<string[]>(["cartoon_3d_short", "ig_reel", "youtube_shorts"]);
+  const [hooks, setHooks] = useState<HookOption[]>([]);
+  const [chosenHook, setChosenHook] = useState("");
+  const [scriptTitle, setScriptTitle] = useState("");
+  const [scenes, setScenes] = useState<StoryboardScene[]>([]);
+  const [scenesDirty, setScenesDirty] = useState(false);
+
+  // Layer 02 state
   const [speakerMap, setSpeakerMap] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
+  const [ttsEngine, setTtsEngine] = useState("auto");
+  const [voiceovers, setVoiceovers] = useState<VoiceoverScene[]>([]);
+  const [masterAudioUrl, setMasterAudioUrl] = useState("");
+  const [voiceEngine, setVoiceEngine] = useState("");
+  const [voiceDuration, setVoiceDuration] = useState(0);
+  const [wordsCount, setWordsCount] = useState(0);
+  const [audioBust, setAudioBust] = useState(() => Date.now());
+  const [retakingIdx, setRetakingIdx] = useState<number | null>(null);
+
+  // Layer 03 state
+  const [catalog, setCatalog] = useState<AssetCatalog>(DEFAULT_CATALOG);
+  const [blueprint, setBlueprint] = useState<EpisodeBlueprint | null>(null);
+  const [blueprintDirty, setBlueprintDirty] = useState(false);
+  const [quality, setQuality] = useState<"draft" | "hd">("draft");
+  const [renderMode, setRenderMode] = useState<"auto" | "local" | "kaggle" | "colab">("auto");
+  const [videoBust, setVideoBust] = useState(() => Date.now());
+
+  // Layer 04 state
+  const [thumbnailText, setThumbnailText] = useState("");
+  const [thumbAtSec, setThumbAtSec] = useState<string>("1.0");
+  const [thumbUrl, setThumbUrl] = useState("");
+  const [thumbBust, setThumbBust] = useState(() => Date.now());
+  const [thumbDirty, setThumbDirty] = useState(false);
+
+  // Layer 05 state
+  const [ytTitle, setYtTitle] = useState("");
+  const [ytDesc, setYtDesc] = useState("");
+  const [ytTags, setYtTags] = useState("");
+  const [igFirstLine, setIgFirstLine] = useState("");
+  const [igCaption, setIgCaption] = useState("");
+  const [igHashtags, setIgHashtags] = useState("");
+  const [pinnedComment, setPinnedComment] = useState("");
+  const [seoDirty, setSeoDirty] = useState(false);
+  const [copiedKey, setCopiedKey] = useState("");
+
+  // Busy flags
+  const [busyAction, setBusyAction] = useState<string>("");
+
+  const activeSkills = selectedSkills ?? localSkills;
+  const toggleSkill = (id: string) => {
+    if (onToggleSkill) {
+      onToggleSkill(id);
+    } else {
+      setLocalSkills((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    }
+  };
+
+  const activeJob = useMemo(() => {
+    if (!studioJobId) return undefined;
+    return jobs.find((j) => j.id === studioJobId) || (latestJob?.id === studioJobId ? latestJob : undefined);
+  }, [jobs, latestJob, studioJobId]);
+
+  // Persist selected studio job ID across tab switches.
+  useEffect(() => {
+    if (studioJobId) {
+      localStorage.setItem(STUDIO_JOB_STORAGE, studioJobId);
+    } else {
+      localStorage.removeItem(STUDIO_JOB_STORAGE);
+    }
+  }, [studioJobId]);
+
+  // If no studioJobId yet, adopt an actively running job if one exists.
+  useEffect(() => {
+    if (!studioJobId && latestJob && (latestJob.status === "running" || latestJob.status === "queued")) {
+      setStudioJobId(latestJob.id);
+    }
+  }, [latestJob, studioJobId]);
+
+  // Hydrate fields from the active job without clobbering unsaved edits.
+  useEffect(() => {
+    if (!activeJob) return;
+    const o = activeJob.options || {};
+    if (!topic && o.topic) setTopic(o.topic);
+    if (o.lang && !scenesDirty) setLang(o.lang);
+    if (o.duration && !scenesDirty) setDuration(o.duration);
+    if (o.quality === "draft" || o.quality === "hd") setQuality(o.quality);
+    if (
+      o.render_mode === "auto" ||
+      o.render_mode === "local" ||
+      o.render_mode === "kaggle" ||
+      o.render_mode === "colab"
+    ) {
+      setRenderMode(o.render_mode);
+    }
+    if (!scenesDirty && activeJob.script?.scenes?.length) {
+      setScenes(activeJob.script.scenes);
+      setScriptTitle(activeJob.script.title || activeJob.title || "");
+    }
+    if (activeJob.speaker_map && Object.keys(speakerMap).length === 0) {
+      setSpeakerMap(activeJob.speaker_map);
+    }
+    if (activeJob.voiceovers?.length) {
+      setVoiceovers(activeJob.voiceovers);
+    }
+    if (activeJob.has_master) {
+      setMasterAudioUrl(`/api/jobs/${activeJob.id}/assets/voice_master.wav`);
+    }
+    if (activeJob.layers?.voice?.engine) setVoiceEngine(String(activeJob.layers.voice.engine));
+    if (activeJob.layers?.voice?.duration) setVoiceDuration(Number(activeJob.layers.voice.duration));
+    if (!blueprintDirty && activeJob.blueprint?.shots?.length) {
+      setBlueprint(activeJob.blueprint);
+    }
+    if (!thumbDirty) {
+      const tt = activeJob.thumbnail_text || activeJob.script?.thumbnail_text || "";
+      if (tt) setThumbnailText(tt);
+      if (activeJob.thumbnail_url) setThumbUrl(activeJob.thumbnail_url);
+    }
+    if (!seoDirty && activeJob.seo) {
+      setYtTitle(activeJob.seo.youtube?.title || "");
+      setYtDesc(activeJob.seo.youtube?.description || "");
+      setYtTags((activeJob.seo.youtube?.tags || []).join(", "));
+      setIgFirstLine(activeJob.seo.instagram?.first_line || "");
+      setIgCaption(activeJob.seo.instagram?.caption || "");
+      setIgHashtags((activeJob.seo.instagram?.hashtags || []).map((h) => h.replace(/^#/, "")).join(", "));
+      setPinnedComment(activeJob.seo.pinned_comment || "");
+    }
+  }, [activeJob]);
+
+  const loadJobIntoStudio = (job: StudioJob) => {
+    setStudioJobId(job.id);
+    setTopic(job.options?.topic || job.title || "");
+    setLang(job.options?.lang || "hinglish");
+    setDuration(job.options?.duration || 50);
+    setSceneCount(job.options?.scenes || job.script?.scenes?.length || 8);
+    setChosenHook(job.options?.chosen_hook || "");
+    setNotes(job.options?.notes || "");
+    setHooks([]);
+    setScenes(job.script?.scenes || []);
+    setScriptTitle(job.script?.title || job.title || "");
+    setScenesDirty(false);
+    setSpeakerMap(job.speaker_map || job.options?.speaker_map || {});
+    setVoiceovers(job.voiceovers || []);
+    setMasterAudioUrl(job.has_master ? `/api/jobs/${job.id}/assets/voice_master.wav` : "");
+    setVoiceEngine(String(job.layers?.voice?.engine || ""));
+    setVoiceDuration(Number(job.layers?.voice?.duration || 0));
+    setBlueprint(job.blueprint || null);
+    setBlueprintDirty(false);
+    setQuality((job.options?.quality as "draft" | "hd") || "draft");
+    setRenderMode((job.options?.render_mode as typeof renderMode) || "auto");
+    setThumbnailText(job.thumbnail_text || job.script?.thumbnail_text || "");
+    setThumbUrl(job.thumbnail_url || "");
+    setThumbDirty(false);
+    setYtTitle(job.seo?.youtube?.title || "");
+    setYtDesc(job.seo?.youtube?.description || "");
+    setYtTags((job.seo?.youtube?.tags || []).join(", "));
+    setIgFirstLine(job.seo?.instagram?.first_line || "");
+    setIgCaption(job.seo?.instagram?.caption || "");
+    setIgHashtags((job.seo?.instagram?.hashtags || []).map((h) => h.replace(/^#/, "")).join(", "));
+    setPinnedComment(job.seo?.pinned_comment || "");
+    setSeoDirty(false);
+    setAudioBust(Date.now());
+    setVideoBust(Date.now());
+    setThumbBust(Date.now());
+  };
+
+  const resetDraft = () => {
+    setStudioJobId("");
+    setStep(1);
+    setTopic("");
+    setHooks([]);
+    setChosenHook("");
+    setScriptTitle("");
+    setScenes([]);
+    setScenesDirty(false);
+    setVoiceovers([]);
+    setMasterAudioUrl("");
+    setVoiceEngine("");
+    setVoiceDuration(0);
+    setWordsCount(0);
+    setBlueprint(null);
+    setBlueprintDirty(false);
+    setThumbnailText("");
+    setThumbUrl("");
+    setThumbDirty(false);
+    setYtTitle("");
+    setYtDesc("");
+    setYtTags("");
+    setIgFirstLine("");
+    setIgCaption("");
+    setIgHashtags("");
+    setPinnedComment("");
+    setSeoDirty(false);
+    notify("Started a fresh 5-layer episode draft.", "ok");
+  };
 
   const speakers = useMemo(
     () => Array.from(new Set(voices.map((v) => v.speaker))).sort(),
     [voices],
   );
 
-  const grouped = useMemo(() => {
+  const sceneSpeakers = useMemo(() => {
+    const base = ["narrator", "viraj", "bunty", "boss", "coworker", "female", ...speakers];
+    for (const s of scenes) {
+      if (s.speaker) base.push(s.speaker.toLowerCase());
+    }
+    return Array.from(new Set(base));
+  }, [speakers, scenes]);
+
+  const voiceMapRoles = useMemo(() => {
+    const base = [...CAST_ROLES];
+    const known = new Set(base.map((r) => r.id));
+    for (const sc of scenes) {
+      const sp = (sc.speaker || "").trim().toLowerCase();
+      if (sp && !known.has(sp)) {
+        known.add(sp);
+        base.push({ id: sp, label: sp.charAt(0).toUpperCase() + sp.slice(1), hint: "Scene speaker" });
+      }
+    }
+    return base;
+  }, [scenes]);
+
+  const groupedSkills = useMemo(() => {
     const out: Record<string, SkillItem[]> = {};
     for (const sk of skills) {
       const key = sk.category || "animation";
@@ -58,254 +358,1619 @@ export const StudioWorkspace: React.FC<Props> = ({
     return out;
   }, [skills]);
 
-  const toggle = (id: string) =>
-    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const extraSkillGroups = useMemo(() => {
+    const known = new Set(SKILL_GROUPS.map((g) => g.key));
+    return Object.keys(groupedSkills)
+      .filter((k) => !known.has(k))
+      .map((k) => ({ key: k, label: groupedSkills[k]?.[0]?.category_label || k }));
+  }, [groupedSkills]);
 
-  const launch = async () => {
+  const cleanSpeakerMap = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const [role, val] of Object.entries(speakerMap)) {
+      if (val) out[role] = val;
+    }
+    return out;
+  }, [speakerMap]);
+
+  const ensureDraftJob = async (): Promise<string> => {
+    if (studioJobId && activeJob) return studioJobId;
+    if (!topic.trim() && scenes.length === 0) {
+      throw new Error("Write an episode topic first.");
+    }
+    const { job } = await api.createJob({
+      topic: topic.trim() || scriptTitle || "Untitled Short",
+      duration,
+      scenes: Math.max(4, scenes.length || sceneCount),
+      lang,
+      aspect: "9:16",
+      chosen_hook: chosenHook,
+      skill_ids: activeSkills,
+      render_mode: renderMode,
+      quality,
+      speaker_map: cleanSpeakerMap,
+      script: scenes.length > 0 ? { title: scriptTitle || topic, thumbnail_text: thumbnailText, scenes } : undefined,
+      notes,
+      run: false,
+    });
+    setStudioJobId(job.id);
+    onLaunched(job);
+    return job.id;
+  };
+
+  const persistScriptIfNeeded = async (jid: string, force = false) => {
+    if (scenes.length === 0 || (!scenesDirty && !force)) return;
+    await api.saveScript(jid, {
+      title: scriptTitle || topic || "Untitled Short",
+      thumbnail_text: thumbnailText,
+      scenes,
+    });
+    setScenesDirty(false);
+    onRefreshJobs?.();
+  };
+
+  // --- Layer 01 handlers
+  const handleGenerateHooks = async () => {
     if (!topic.trim()) {
-      notify("Write an episode topic first.", "err");
+      notify("Enter an episode topic first.", "err");
       return;
     }
-    setBusy(true);
+    setBusyAction("hooks");
     try {
-      const castVoices: Record<string, string> = {};
-      for (const [role, speaker] of Object.entries(speakerMap)) {
-        if (speaker) castVoices[role] = speaker;
-      }
-      const { job } = await api.createJob({
+      const res = await api.hooks({
         topic,
         lang,
-        duration,
-        scenes,
         aspect: "9:16",
-        skill_ids: selected,
-        render_mode: renderMode,
-        quality,
-        speaker_map: castVoices,
+        skill_ids: activeSkills,
+        count: 8,
+        notes,
       });
-      onLaunched(job);
-      notify(`Queued "${job.title}" · ${quality.toUpperCase()} render`, "ok");
-      setTopic("");
+      setHooks(res.hooks || []);
+      notify(`Generated ${(res.hooks || []).length} hooks via ${res.provider}/${res.model}.`, "ok");
     } catch (e) {
       notify(String(e), "err");
     } finally {
-      setBusy(false);
+      setBusyAction("");
     }
   };
 
-  const job = latestJob;
-  const done = job?.status === "done";
+  const handleWriteStoryboard = async () => {
+    if (!topic.trim()) {
+      notify("Enter an episode topic first.", "err");
+      return;
+    }
+    setBusyAction("script");
+    try {
+      const jid = await ensureDraftJob();
+      const res = await api.script({
+        topic,
+        duration,
+        scenes: sceneCount,
+        lang,
+        aspect: "9:16",
+        chosen_hook: chosenHook,
+        skill_ids: activeSkills,
+        notes,
+        job_id: jid,
+      });
+      setScenes(res.scenes || []);
+      setScriptTitle(res.script?.title || topic);
+      if (res.script?.thumbnail_text) {
+        setThumbnailText(res.script.thumbnail_text);
+        setThumbDirty(false);
+      }
+      setScenesDirty(false);
+      onRefreshJobs?.();
+      notify(`Storyboard ready (${res.scenes.length} scenes) via ${res.provider}/${res.model}.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleSaveStoryboard = async () => {
+    if (scenes.length === 0) {
+      notify("Generate or add at least one scene first.", "err");
+      return;
+    }
+    setBusyAction("save_script");
+    try {
+      const jid = await ensureDraftJob();
+      await persistScriptIfNeeded(jid, true);
+      notify("Storyboard saved to draft job.", "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const updateScene = (idx: number, patch: Partial<StoryboardScene>) => {
+    setScenes((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+    setScenesDirty(true);
+  };
+
+  const addScene = () => {
+    setScenes((prev) => [
+      ...prev,
+      {
+        chapter: `BEAT ${prev.length + 1}`,
+        speaker: "narrator",
+        voiceover: "",
+        expr: "neutral",
+        action: "talk",
+        light: "day",
+        prompt: "Character delivers the next punchline in medium shot",
+        duration: 5.0,
+      },
+    ]);
+    setScenesDirty(true);
+  };
+
+  const deleteScene = (idx: number) => {
+    if (scenes.length <= 1) {
+      notify("Keep at least 1 scene in the storyboard.", "err");
+      return;
+    }
+    setScenes((prev) => prev.filter((_, i) => i !== idx));
+    setScenesDirty(true);
+  };
+
+  // --- Layer 02 handlers
+  const handleSynthesizeAll = async () => {
+    if (scenes.length === 0) {
+      notify("Write a storyboard in Layer 01 first.", "err");
+      return;
+    }
+    setBusyAction("voice_all");
+    try {
+      const jid = await ensureDraftJob();
+      await persistScriptIfNeeded(jid, true);
+      const res = await api.layer2Voice(jid, {
+        speaker_map: cleanSpeakerMap,
+        tts_engine: ttsEngine,
+        scenes,
+      });
+      setVoiceovers(res.voiceovers || []);
+      setMasterAudioUrl(res.audio_url || "");
+      setVoiceEngine(res.engine || "");
+      setVoiceDuration(res.duration || 0);
+      setWordsCount((res.words || []).length);
+      setAudioBust(Date.now());
+      onRefreshJobs?.();
+      notify(`Synthesized ${res.scenes} scenes (${fmtTime(res.duration)}) via ${res.engine}.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleRetakeScene = async (idx: number) => {
+    const sc = scenes[idx];
+    if (!sc) return;
+    setRetakingIdx(idx);
+    try {
+      const jid = await ensureDraftJob();
+      await persistScriptIfNeeded(jid);
+      const res = await api.layer2Scene(jid, idx, {
+        text: sc.voiceover,
+        speaker: sc.speaker,
+        emotion: sc.expr,
+        duration: sc.duration,
+        speaker_map: cleanSpeakerMap,
+        tts_engine: ttsEngine,
+      });
+      setVoiceovers(res.voiceovers || []);
+      setMasterAudioUrl(res.audio_url || "");
+      setVoiceEngine(res.engine || "");
+      setVoiceDuration(res.duration || 0);
+      setWordsCount((res.words || []).length);
+      setAudioBust(Date.now());
+      onRefreshJobs?.();
+      notify(`Scene ${idx + 1} retaken (${res.engine}) · master re-stitched.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setRetakingIdx(null);
+    }
+  };
+
+  // --- Layer 03 handlers
+  const handleDirectBlueprint = async () => {
+    if (scenes.length === 0) {
+      notify("Write a storyboard in Layer 01 first.", "err");
+      return;
+    }
+    setBusyAction("direct");
+    try {
+      const jid = await ensureDraftJob();
+      await persistScriptIfNeeded(jid);
+      const res = await api.layer3Direct(jid, { quality });
+      if (res.catalog) setCatalog(res.catalog);
+      setBlueprint(res.blueprint);
+      setBlueprintDirty(false);
+      onRefreshJobs?.();
+      notify(`3D Blueprint ready · ${(res.shots || []).length} shots across ${res.set_id}.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const updateShot = (shotIdx: number, patch: Partial<BlueprintShot>) => {
+    setBlueprint((prev) => {
+      if (!prev) return prev;
+      const shots = prev.shots.map((s, i) => (i === shotIdx ? { ...s, ...patch } : s));
+      return { ...prev, shots };
+    });
+    setBlueprintDirty(true);
+  };
+
+  const updateShotSet = (shotIdx: number, newSetId: string) => {
+    const anchors = catalog.sets[newSetId]?.anchors || [];
+    setBlueprint((prev) => {
+      if (!prev) return prev;
+      const shots = prev.shots.map((s, i) => {
+        if (i !== shotIdx) return s;
+        const nextActors = (s.actors || []).map((a, ai) => ({
+          ...a,
+          anchor: anchors.includes(a.anchor) ? a.anchor : anchors[ai % Math.max(1, anchors.length)] || a.anchor,
+        }));
+        return { ...s, set_id: newSetId, actors: nextActors };
+      });
+      return { ...prev, shots };
+    });
+    setBlueprintDirty(true);
+  };
+
+  const updateShotActor = (shotIdx: number, actorIdx: number, patch: Partial<BlueprintActor>) => {
+    setBlueprint((prev) => {
+      if (!prev) return prev;
+      const shots = prev.shots.map((s, i) => {
+        if (i !== shotIdx) return s;
+        const actors = (s.actors || []).map((a, ai) => (ai === actorIdx ? { ...a, ...patch } : a));
+        return { ...s, actors };
+      });
+      return { ...prev, shots };
+    });
+    setBlueprintDirty(true);
+  };
+
+  const addShotActor = (shotIdx: number) => {
+    setBlueprint((prev) => {
+      if (!prev) return prev;
+      const castId = prev.cast?.[0]?.id || "bunty";
+      const shots = prev.shots.map((s, i) => {
+        if (i !== shotIdx) return s;
+        const sid = s.set_id || prev.set_id;
+        const anchors = catalog.sets[sid]?.anchors || ["bunty_desk"];
+        const used = new Set((s.actors || []).map((a) => a.anchor));
+        const freeAnchor = anchors.find((anc) => !used.has(anc)) || anchors[0];
+        return {
+          ...s,
+          actors: [
+            ...(s.actors || []),
+            { cast_id: castId, anchor: freeAnchor, expression: "neutral", action: "talk", facing: "camera" },
+          ],
+        };
+      });
+      return { ...prev, shots };
+    });
+    setBlueprintDirty(true);
+  };
+
+  const removeShotActor = (shotIdx: number, actorIdx: number) => {
+    setBlueprint((prev) => {
+      if (!prev) return prev;
+      const shots = prev.shots.map((s, i) => {
+        if (i !== shotIdx || (s.actors || []).length <= 1) return s;
+        return { ...s, actors: s.actors.filter((_, ai) => ai !== actorIdx) };
+      });
+      return { ...prev, shots };
+    });
+    setBlueprintDirty(true);
+  };
+
+  const handleRenderVideo = async () => {
+    if (scenes.length === 0) {
+      notify("Write a storyboard in Layer 01 first.", "err");
+      return;
+    }
+    setBusyAction("render");
+    try {
+      const jid = await ensureDraftJob();
+      await persistScriptIfNeeded(jid);
+      const res = await api.layer3Render(jid, {
+        episode: blueprint || undefined,
+        quality,
+        render_mode: renderMode,
+      });
+      if (res.blueprint) setBlueprint(res.blueprint);
+      setBlueprintDirty(false);
+      setVideoBust(Date.now());
+      onRefreshJobs?.();
+      notify(`3D Render complete (${res.quality.toUpperCase()} · ${res.render_mode}).`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  // --- Layer 04 handlers
+  const handleGenerateThumbnail = async () => {
+    if (!studioJobId || !activeJob?.has_video) {
+      notify("Render the 3D video in Layer 03 first.", "err");
+      return;
+    }
+    setBusyAction("thumbnail");
+    try {
+      const parsedSec = thumbAtSec.trim() === "" ? -1 : Number(thumbAtSec);
+      const res = await api.layer4Thumbnail(studioJobId, {
+        text: thumbnailText,
+        at_sec: Number.isFinite(parsedSec) ? parsedSec : -1,
+      });
+      setThumbUrl(res.thumbnail_url);
+      setThumbnailText(res.thumbnail_text || thumbnailText);
+      setThumbDirty(false);
+      setThumbBust(Date.now());
+      onRefreshJobs?.();
+      notify(`Thumbnail updated at ${res.at_sec}s.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  // --- Layer 05 handlers
+  const handleGenerateSeo = async () => {
+    if (scenes.length === 0) {
+      notify("Write a storyboard in Layer 01 first.", "err");
+      return;
+    }
+    setBusyAction("seo");
+    try {
+      const jid = await ensureDraftJob();
+      await persistScriptIfNeeded(jid);
+      const res = await api.layer5Publish(jid, { skill_ids: activeSkills });
+      const pack = res.pack || {};
+      setYtTitle(pack.youtube?.title || "");
+      setYtDesc(pack.youtube?.description || "");
+      setYtTags((pack.youtube?.tags || []).join(", "));
+      setIgFirstLine(pack.instagram?.first_line || "");
+      setIgCaption(pack.instagram?.caption || "");
+      setIgHashtags((pack.instagram?.hashtags || []).map((h) => h.replace(/^#/, "")).join(", "));
+      setPinnedComment(pack.pinned_comment || "");
+      setSeoDirty(false);
+      onRefreshJobs?.();
+      notify(`Publish pack generated via ${res.provider}/${res.model}.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const currentPack = (): PublishPack => ({
+    youtube: {
+      title: ytTitle,
+      description: ytDesc,
+      tags: ytTags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+    },
+    instagram: {
+      first_line: igFirstLine,
+      caption: igCaption,
+      hashtags: igHashtags
+        .split(/[\s,]+/)
+        .map((h) => h.replace(/^#/, "").trim())
+        .filter(Boolean)
+        .slice(0, 5),
+    },
+    pinned_comment: pinnedComment,
+  });
+
+  const handleSaveSeo = async () => {
+    if (!studioJobId) return;
+    setBusyAction("save_seo");
+    try {
+      await api.saveSeo(studioJobId, currentPack());
+      setSeoDirty(false);
+      onRefreshJobs?.();
+      notify("Publish pack edits saved.", "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const copyText = async (key: string, value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      notify(`Copied ${label} to clipboard.`, "ok");
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? "" : prev)), 1800);
+    } catch {
+      notify("Clipboard copy failed — select and copy manually.", "err");
+    }
+  };
+
+  // --- Run All 5 Layers (Auto)
+  const handleRunAll = async () => {
+    if (!topic.trim() && scenes.length === 0) {
+      notify("Write an episode topic first.", "err");
+      return;
+    }
+    setBusyAction("run_all");
+    try {
+      const payloadScript =
+        scenes.length > 0
+          ? { title: scriptTitle || topic || "Untitled Short", thumbnail_text: thumbnailText, scenes }
+          : undefined;
+      if (studioJobId && activeJob && activeJob.status !== "running" && activeJob.status !== "queued") {
+        const { job } = await api.runJob(studioJobId, {
+          topic: topic.trim() || scriptTitle || activeJob.title,
+          duration,
+          scenes: Math.max(4, scenes.length || sceneCount),
+          lang,
+          chosen_hook: chosenHook,
+          skill_ids: activeSkills,
+          render_mode: renderMode,
+          quality,
+          speaker_map: cleanSpeakerMap,
+          script: payloadScript,
+          notes,
+        });
+        onLaunched(job);
+        notify(`Running all 5 layers for "${job.title}" (${quality.toUpperCase()}).`, "ok");
+      } else {
+        const { job } = await api.createJob({
+          topic: topic.trim() || scriptTitle || "Untitled Short",
+          duration,
+          scenes: Math.max(4, scenes.length || sceneCount),
+          lang,
+          aspect: "9:16",
+          chosen_hook: chosenHook,
+          skill_ids: activeSkills,
+          render_mode: renderMode,
+          quality,
+          speaker_map: cleanSpeakerMap,
+          script: payloadScript,
+          notes,
+          run: true,
+        });
+        setStudioJobId(job.id);
+        onLaunched(job);
+        notify(`Queued all 5 layers for "${job.title}" (${quality.toUpperCase()}).`, "ok");
+      }
+      setScenesDirty(false);
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const isRunning = activeJob?.status === "running" || activeJob?.status === "queued";
+  const allSkillGroups = [...SKILL_GROUPS, ...extraSkillGroups];
+  const fullIgCaption = [
+    igFirstLine.trim(),
+    igCaption.trim(),
+    igHashtags
+      .split(/[\s,]+/)
+      .map((h) => h.replace(/^#/, "").trim())
+      .filter(Boolean)
+      .map((h) => `#${h}`)
+      .join(" "),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const resolvedThumbUrl = thumbUrl || activeJob?.thumbnail_url || "";
 
   return (
-    <div className="grid-2">
-      <div>
-        <Card
-          className="hero"
-          title="New 5-Layer Episode"
-          sub="Layer 1 writes it, Layer 2 voices it, Layer 3 renders it. Draft renders at half resolution so you can review staging before spending HD time."
-        >
-          <Field label="Episode topic / story idea">
-            <textarea
-              rows={3}
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              placeholder="Bunty corrects his boss in front of the whole office — Law 1: Never Outshine the Master"
-            />
-          </Field>
-
-          <div className="grid-3">
-            <Field label="Language">
-              <select value={lang} onChange={(e) => setLang(e.target.value)}>
-                <option value="hinglish">Hinglish</option>
-                <option value="en">English</option>
-                <option value="hi">Hindi (Devanagari)</option>
-              </select>
-            </Field>
-            <Field label={`Duration · ${duration}s`}>
-              <input
-                type="range"
-                min={15}
-                max={90}
-                step={5}
-                value={duration}
-                onChange={(e) => setDuration(Number(e.target.value))}
-              />
-            </Field>
-            <Field label={`Scenes · ${scenes}`}>
-              <input
-                type="range"
-                min={4}
-                max={14}
-                value={scenes}
-                onChange={(e) => setScenes(Number(e.target.value))}
-              />
-            </Field>
-          </div>
-
-          <div className="row" style={{ gap: 18, flexWrap: "wrap", marginBottom: 14 }}>
-            <div>
-              <label className="field">Render quality</label>
-              <div className="toggle">
-                <button className={quality === "draft" ? "active" : ""} onClick={() => setQuality("draft")}>
-                  Draft · 0.5x
-                </button>
-                <button className={quality === "hd" ? "active" : ""} onClick={() => setQuality("hd")}>
-                  Final HD · 1.0x
-                </button>
-              </div>
-            </div>
-            <div style={{ minWidth: 220 }}>
-              <label className="field">Worker</label>
-              <select value={renderMode} onChange={(e) => setRenderMode(e.target.value as typeof renderMode)}>
-                <option value="auto">Auto ({worker.connected ? `GPU ${worker.kind || ""}` : "local GPU-less"})</option>
-                <option value="kaggle">Kaggle T4 x2 (requires URL)</option>
-                <option value="colab">Google Colab T4 (requires URL)</option>
-                <option value="local">This PC (ANGLE, CPU)</option>
-              </select>
-            </div>
-            <div style={{ marginLeft: "auto", alignSelf: "flex-end" }}>
-              <span className={`pill ${worker.connected ? "ok" : "warn"}`}>
-                <Dot state={worker.connected ? "ok" : "warn"} />
-                {worker.connected ? worker.gpu || "GPU ready" : "GPU offline"}
-              </span>
-            </div>
-          </div>
-
-          <div style={{ marginBottom: 16 }}>
-            <div className="row-between" style={{ marginBottom: 8 }}>
-              <span className="field" style={{ margin: 0 }}>
-                Active composable skills · {selected.length}
-              </span>
-              <span className="tiny">Applies to Story, Director and Publish</span>
-            </div>
-            {SKILL_GROUPS.map((group) => (
-              <div key={group.key} style={{ marginBottom: 10 }}>
-                <div className="tiny" style={{ marginBottom: 6, letterSpacing: 0.8 }}>{group.label.toUpperCase()}</div>
-                <div className="row" style={{ flexWrap: "wrap", gap: 7 }}>
-                  {(grouped[group.key] || []).map((sk) => (
-                    <button
-                      key={sk.id}
-                      className={`chip ${selected.includes(sk.id) ? "selected" : ""}`}
-                      onClick={() => toggle(sk.id)}
-                      title={sk.desc}
-                    >
-                      {sk.name}
-                    </button>
-                  ))}
-                  {(grouped[group.key] || []).length === 0 && <span className="tiny">No skills in this group.</span>}
-                </div>
-              </div>
+    <div>
+      {/* Studio Topbar */}
+      <div className="studio-topbar">
+        <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+          <select
+            style={{ width: "auto", minWidth: 220, maxWidth: 320 }}
+            value={studioJobId}
+            onChange={(e) => {
+              const id = e.target.value;
+              if (!id) {
+                resetDraft();
+                return;
+              }
+              const found = jobs.find((j) => j.id === id);
+              if (found) loadJobIntoStudio(found);
+            }}
+          >
+            <option value="">+ New Episode Draft</option>
+            {jobs.map((j) => (
+              <option key={j.id} value={j.id}>
+                [{j.status.toUpperCase()}] {j.title.slice(0, 44)}
+              </option>
             ))}
-          </div>
+          </select>
+          <Btn variant="ghost" sm onClick={resetDraft} disabled={isRunning}>
+            New Draft
+          </Btn>
+          {activeJob && (
+            <Pill tone={statusClass(activeJob.status)}>
+              <Dot state={statusClass(activeJob.status)} />
+              {activeJob.status.toUpperCase()} · {activeJob.stage}
+            </Pill>
+          )}
+        </div>
 
-          <div style={{ marginBottom: 16 }}>
-            <div className="field" style={{ marginBottom: 8 }}>Cast voices (cloned speakers)</div>
+        <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div className="toggle">
+            <button className={quality === "draft" ? "active" : ""} onClick={() => setQuality("draft")}>
+              Draft · 0.5x
+            </button>
+            <button className={quality === "hd" ? "active" : ""} onClick={() => setQuality("hd")}>
+              HD · 1.0x
+            </button>
+          </div>
+          <Btn variant="primary" onClick={handleRunAll} disabled={busyAction !== "" || isRunning}>
+            {busyAction === "run_all" || isRunning ? <Spinner /> : "Run All 5 Layers (Auto)"}
+          </Btn>
+        </div>
+      </div>
+
+      {/* Live pipeline progress banner when Auto run or Layer 3 render is active */}
+      {activeJob && (isRunning || activeJob.status === "error") && (
+        <Card
+          title={activeJob.title}
+          sub={activeJob.stage}
+          right={<Pill tone={statusClass(activeJob.status)}>{activeJob.status.toUpperCase()}</Pill>}
+          style={{ marginBottom: 14 }}
+        >
+          <Bar
+            value={activeJob.progress || 0}
+            label={`${Math.round((activeJob.progress || 0) * 100)}% · ${(activeJob.options?.quality || quality).toUpperCase()} · ${
+              activeJob.options?.render_mode || renderMode
+            }`}
+          />
+          <div style={{ marginTop: 12 }}>
+            <LayerRail layers={activeJob.layers || {}} />
+          </div>
+          {activeJob.error && (
+            <pre style={{ marginTop: 10, color: "var(--bad)", fontSize: 11.5, whiteSpace: "pre-wrap" }}>
+              {activeJob.error}
+            </pre>
+          )}
+        </Card>
+      )}
+
+      {/* 5-Layer Interactive Stepper Rail */}
+      <div className="stepper-rail" role="tablist" aria-label="5-Layer Production Stepper">
+        {STEPS.map((st) => {
+          const layerStatus = activeJob?.layers?.[st.layerKey]?.status || "pending";
+          const localDone =
+            (st.num === 1 && scenes.length > 0) ||
+            (st.num === 2 && voiceovers.length > 0) ||
+            (st.num === 3 && Boolean(activeJob?.has_video)) ||
+            (st.num === 4 && Boolean(resolvedThumbUrl)) ||
+            (st.num === 5 && Boolean(ytTitle || igFirstLine));
+          const effectiveStatus = layerStatus !== "pending" ? layerStatus : localDone ? "done" : "pending";
+          const isActive = step === st.num;
+          return (
+            <button
+              key={st.num}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              className={`stepper-btn ${isActive ? "active" : ""} ${effectiveStatus === "done" ? "done" : ""} ${
+                effectiveStatus === "error" ? "error" : ""
+              }`}
+              onClick={() => setStep(st.num)}
+            >
+              <span className="stepper-badge">
+                {effectiveStatus === "done" && !isActive ? "✓" : effectiveStatus === "running" ? "…" : st.code}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div className="stepper-code">Layer {st.code}</div>
+                <div className="stepper-label">{st.title}</div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ============================================================ LAYER 01 */}
+      {step === 1 && (
+        <div>
+          <Card
+            className="hero"
+            title="Layer 01 · Story & Viral Hooks"
+            sub="Brainstorm 8 scroll-stopping hooks, generate the storyboard with active skills, and edit every scene inline before voicing."
+          >
+            <Field label="Episode topic / story idea">
+              <textarea
+                rows={3}
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="Bunty corrects his boss in front of the whole office — Law 1: Never Outshine the Master"
+              />
+            </Field>
+
             <div className="grid-3">
-              {CAST_ROLES.map((role) => (
+              <Field label="Language">
+                <select value={lang} onChange={(e) => setLang(e.target.value)}>
+                  <option value="hinglish">Hinglish</option>
+                  <option value="en">English</option>
+                  <option value="hi">Hindi (Devanagari)</option>
+                </select>
+              </Field>
+              <Field label={`Target duration · ${duration}s`}>
+                <input
+                  type="range"
+                  min={15}
+                  max={90}
+                  step={5}
+                  value={duration}
+                  onChange={(e) => setDuration(Number(e.target.value))}
+                />
+              </Field>
+              <Field label={`Target scenes · ${sceneCount}`}>
+                <input
+                  type="range"
+                  min={4}
+                  max={14}
+                  value={sceneCount}
+                  onChange={(e) => setSceneCount(Number(e.target.value))}
+                />
+              </Field>
+            </div>
+
+            <Field label="Creator notes (optional)">
+              <input
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Keep comedy sharp, twist ending in the boss cabin"
+              />
+            </Field>
+
+            <div style={{ marginBottom: 16 }}>
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <span className="field" style={{ margin: 0 }}>
+                  Active composable skills · {activeSkills.length}
+                </span>
+                <span className="tiny">Applies to Story, 3D Director & Publish Pack</span>
+              </div>
+              {allSkillGroups.map((group) => (
+                <div key={group.key} style={{ marginBottom: 10 }}>
+                  <div className="tiny" style={{ marginBottom: 6, letterSpacing: 0.8 }}>
+                    {group.label.toUpperCase()}
+                  </div>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 7 }}>
+                    {(groupedSkills[group.key] || []).map((sk) => (
+                      <button
+                        key={sk.id}
+                        type="button"
+                        className={`chip ${activeSkills.includes(sk.id) ? "selected" : ""}`}
+                        onClick={() => toggleSkill(sk.id)}
+                        title={sk.desc}
+                      >
+                        {sk.name}
+                      </button>
+                    ))}
+                    {(groupedSkills[group.key] || []).length === 0 && (
+                      <span className="tiny">No skills in this group.</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+              <Btn variant="ghost" onClick={handleGenerateHooks} disabled={busyAction !== "" || isRunning}>
+                {busyAction === "hooks" ? <Spinner /> : "Generate 8 Hooks"}
+              </Btn>
+              <Btn variant="primary" onClick={handleWriteStoryboard} disabled={busyAction !== "" || isRunning}>
+                {busyAction === "script" ? <Spinner /> : "Write Storyboard"}
+              </Btn>
+              {chosenHook && (
+                <Pill tone="accent">Hook locked: {chosenHook.slice(0, 48)}{chosenHook.length > 48 ? "…" : ""}</Pill>
+              )}
+            </div>
+          </Card>
+
+          {hooks.length > 0 && (
+            <Card
+              title={`8 Viral Hooks · Click one to lock for Scene 1`}
+              right={
+                chosenHook && (
+                  <Btn variant="ghost" sm onClick={() => setChosenHook("")}>
+                    Clear Selection
+                  </Btn>
+                )
+              }
+            >
+              <div className="hook-grid">
+                {hooks.map((h, i) => {
+                  const selected = chosenHook === h.hook;
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      className={`hook-card ${selected ? "selected" : ""}`}
+                      onClick={() => setChosenHook(selected ? "" : h.hook)}
+                    >
+                      <div className="row-between">
+                        <Pill tone={selected ? "accent" : undefined}>{h.angle || `Hook ${i + 1}`}</Pill>
+                        <Pill tone={h.score >= 88 ? "ok" : "warn"}>{h.score || 85}/100</Pill>
+                      </div>
+                      <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--text)" }}>{h.hook}</div>
+                      {h.visual_hook && <div className="tiny">Visual: {h.visual_hook}</div>}
+                      {h.why_it_works && <div className="tiny">{h.why_it_works}</div>}
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
+
+          <Card
+            title={`Inline Storyboard Editor · ${scenes.length} scenes`}
+            sub="Edit dialogue, speaker, expression, action, or duration inline. Add or delete scenes anytime."
+            right={
+              <div className="row" style={{ gap: 8 }}>
+                {scenesDirty && <Pill tone="warn">Unsaved edits</Pill>}
+                <Btn variant="ghost" sm onClick={addScene}>
+                  + Add Scene
+                </Btn>
+                <Btn variant="ok" sm onClick={handleSaveStoryboard} disabled={busyAction !== "" || scenes.length === 0}>
+                  {busyAction === "save_script" ? <Spinner /> : "Save Storyboard"}
+                </Btn>
+              </div>
+            }
+          >
+            {scenes.length === 0 ? (
+              <Empty>
+                Click <strong>Write Storyboard</strong> above (or <strong>+ Add Scene</strong>) to populate the editable scene table.
+              </Empty>
+            ) : (
+              <>
+                <div className="grid-2" style={{ marginBottom: 12 }}>
+                  <Field label="Episode Title">
+                    <input
+                      value={scriptTitle}
+                      onChange={(e) => {
+                        setScriptTitle(e.target.value);
+                        setScenesDirty(true);
+                      }}
+                    />
+                  </Field>
+                  <Field label="Thumbnail Headline">
+                    <input
+                      value={thumbnailText}
+                      onChange={(e) => {
+                        setThumbnailText(e.target.value);
+                        setThumbDirty(true);
+                        setScenesDirty(true);
+                      }}
+                      placeholder="BUNTY NE BOSS KO SUDHAARA?!"
+                    />
+                  </Field>
+                </div>
+
+                <div className="scene-table-wrap">
+                  <table className="scene-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 34 }}>#</th>
+                        <th style={{ width: 115 }}>Chapter</th>
+                        <th style={{ width: 115 }}>Speaker</th>
+                        <th>Voiceover Line</th>
+                        <th style={{ width: 115 }}>Expression</th>
+                        <th style={{ width: 100 }}>Action</th>
+                        <th style={{ width: 70 }}>Dur (s)</th>
+                        <th style={{ width: 42 }}></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {scenes.map((sc, idx) => (
+                        <tr key={idx}>
+                          <td className="tiny" style={{ paddingTop: 14, fontWeight: 700 }}>
+                            {idx + 1}
+                          </td>
+                          <td>
+                            <input
+                              value={sc.chapter || ""}
+                              onChange={(e) => updateScene(idx, { chapter: e.target.value })}
+                              placeholder="HOOK"
+                            />
+                            <select
+                              style={{ marginTop: 6 }}
+                              value={sc.light || "day"}
+                              onChange={(e) => updateScene(idx, { light: e.target.value })}
+                            >
+                              {catalog.lighting_presets.map((l) => (
+                                <option key={l} value={l}>
+                                  light: {l}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <select
+                              value={sc.speaker || "narrator"}
+                              onChange={(e) => updateScene(idx, { speaker: e.target.value })}
+                            >
+                              {sceneSpeakers.map((sp) => (
+                                <option key={sp} value={sp}>
+                                  {sp}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <textarea
+                              rows={2}
+                              value={sc.voiceover || ""}
+                              onChange={(e) => updateScene(idx, { voiceover: e.target.value })}
+                              placeholder="Spoken dialogue line…"
+                            />
+                            <input
+                              style={{ marginTop: 5, fontSize: 11.5 }}
+                              value={sc.prompt || ""}
+                              onChange={(e) => updateScene(idx, { prompt: e.target.value })}
+                              placeholder="Visual action prompt…"
+                            />
+                          </td>
+                          <td>
+                            <select
+                              value={sc.expr || "neutral"}
+                              onChange={(e) => updateScene(idx, { expr: e.target.value })}
+                            >
+                              {catalog.expressions.map((ex) => (
+                                <option key={ex} value={ex}>
+                                  {ex}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <select
+                              value={sc.action || "talk"}
+                              onChange={(e) => updateScene(idx, { action: e.target.value })}
+                            >
+                              {catalog.actions.map((ac) => (
+                                <option key={ac} value={ac}>
+                                  {ac}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min={1}
+                              max={30}
+                              step={0.5}
+                              value={sc.duration ?? 5}
+                              onChange={(e) => updateScene(idx, { duration: Number(e.target.value) || 5 })}
+                            />
+                          </td>
+                          <td>
+                            <Btn variant="danger" sm onClick={() => deleteScene(idx)} title="Delete scene">
+                              ✕
+                            </Btn>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="row-between" style={{ marginTop: 14 }}>
+                  <span className="tiny">
+                    Total storyboard runtime:{" "}
+                    <strong>{fmtTime(scenes.reduce((acc, s) => acc + Number(s.duration || 5), 0))}</strong>
+                  </span>
+                  <Btn
+                    variant="primary"
+                    onClick={async () => {
+                      if (scenesDirty) {
+                        try {
+                          const jid = await ensureDraftJob();
+                          await persistScriptIfNeeded(jid, true);
+                        } catch (e) {
+                          notify(String(e), "err");
+                          return;
+                        }
+                      }
+                      setStep(2);
+                    }}
+                  >
+                    Next: Layer 02 Voice →
+                  </Btn>
+                </div>
+              </>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* ============================================================ LAYER 02 */}
+      {step === 2 && (
+        <div>
+          <Card
+            className="hero"
+            title="Layer 02 · Voiceover & Cloned Cast"
+            sub="Map each character to a cloned voice from your Voice Clone library, synthesize every scene, and retake any single line in seconds."
+            right={
+              <Pill tone={worker.connected ? "ok" : "warn"}>
+                <Dot state={worker.connected ? "ok" : "warn"} />
+                {worker.connected ? `XTTS-v2 on ${worker.kind || "GPU"}` : "GPU offline · ElevenLabs / Edge-TTS fallback"}
+              </Pill>
+            }
+          >
+            <div className="voice-cast-grid" style={{ marginBottom: 14 }}>
+              {voiceMapRoles.map((role) => (
                 <div key={role.id}>
-                  <label className="tiny" title={role.hint}>{role.label}</label>
+                  <label className="field" title={role.hint}>
+                    {role.label}
+                  </label>
                   <select
                     value={speakerMap[role.id] || ""}
                     onChange={(e) => setSpeakerMap((m) => ({ ...m, [role.id]: e.target.value }))}
                   >
-                    <option value="">Default voice</option>
-                    {speakers.map((s) => (
-                      <option key={s} value={s}>{s}</option>
+                    <option value="">Default ({role.id})</option>
+                    {speakers.map((sp) => (
+                      <option key={sp} value={sp}>
+                        {sp} (cloned)
+                      </option>
                     ))}
                   </select>
                 </div>
               ))}
             </div>
-            {speakers.length === 0 && (
-              <div className="tiny" style={{ marginTop: 8 }}>
-                No cloned voices yet — add 6-10s clips in the Voice Clone tab to clone a character.
+
+            {voices.length === 0 && (
+              <div className="tiny" style={{ marginBottom: 12 }}>
+                No cloned clips in <code>/api/voices</code> yet — upload 6-10s clips in the <strong>Voice Clone</strong> tab or synthesize using ElevenLabs / Edge-TTS.
               </div>
             )}
-          </div>
 
-          <div className="row">
-            <Btn variant="primary" onClick={launch} disabled={busy}>
-              {busy ? "Queueing…" : `Generate episode · ${quality.toUpperCase()}`}
-            </Btn>
-            <span className="tiny">
-              {quality === "draft"
-                ? "Draft ≈ 0.5x pixels: fast staging review, upgrade to HD from the Frame Editor."
-                : "HD = 1080×1920 final upload master."}
-            </span>
-          </div>
-        </Card>
-      </div>
-
-      <div>
-        <Card
-          title={job ? job.title : "Live render"}
-          sub={job ? job.stage : "Nothing rendering yet — launch an episode to watch the 5 layers."}
-          right={
-            job && (
-              <span className={`pill ${statusClass(job.status)}`}>{job.status.toUpperCase()}</span>
-            )
-          }
-        >
-          {job ? (
-            <>
-              <Bar
-                value={job.progress || 0}
-                label={`${Math.round((job.progress || 0) * 100)}% · ${job.options?.quality?.toUpperCase() || "HD"} · ${
-                  job.options?.render_mode || "auto"
-                }`}
-              />
-              <div style={{ marginTop: 14 }}>
-                <LayerRail layers={job.layers || {}} />
+            <div className="row" style={{ flexWrap: "wrap", gap: 12 }}>
+              <div style={{ minWidth: 240 }}>
+                <label className="field">TTS Engine Priority</label>
+                <select value={ttsEngine} onChange={(e) => setTtsEngine(e.target.value)}>
+                  <option value="auto">Auto (GPU XTTS-v2 → ElevenLabs → Edge-TTS)</option>
+                  <option value="xtts_v2">Kaggle/Colab XTTS-v2</option>
+                  <option value="indic_parler">Indic-Parler TTS</option>
+                  <option value="elevenlabs">ElevenLabs Multilingual v2</option>
+                </select>
               </div>
-              {job.error && (
-                <pre style={{ marginTop: 12, color: "var(--bad)", fontSize: 11.5, whiteSpace: "pre-wrap" }}>{job.error}</pre>
+              <div style={{ alignSelf: "flex-end" }}>
+                <Btn
+                  variant="primary"
+                  onClick={handleSynthesizeAll}
+                  disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                >
+                  {busyAction === "voice_all" ? <Spinner /> : "Synthesize All Scenes"}
+                </Btn>
+              </div>
+              {masterAudioUrl && (
+                <div className="row" style={{ marginLeft: "auto", gap: 10 }}>
+                  <Pill tone="ok">
+                    {voiceEngine || "TTS"} · {fmtTime(voiceDuration)}
+                    {wordsCount > 0 ? ` · ${wordsCount} words` : ""}
+                  </Pill>
+                  <audio controls src={`${masterAudioUrl}?v=${audioBust}`} style={{ height: 36 }} />
+                </div>
               )}
-            </>
-          ) : (
-            <Empty>Layer progress will appear here.</Empty>
-          )}
-
-          <div className="preview-frame" style={{ marginTop: 16 }}>
-            {done && job?.video_url ? (
-              <video src={job.video_url} controls playsInline />
-            ) : (
-              <Empty>
-                <div style={{ fontSize: 28, marginBottom: 8 }}>9:16</div>
-                {job?.status === "running" ? "Rendering… the preview appears when the MP4 is ready." : "No render yet."}
-              </Empty>
-            )}
-          </div>
-
-          {done && (
-            <div className="row" style={{ marginTop: 12 }}>
-              <Btn variant="primary" sm onClick={() => onOpenEditor(job.id)}>
-                Open in Frame Editor
-              </Btn>
-              <a className="btn btn-ghost btn-sm" href={job.video_url} download>
-                Download MP4
-              </a>
-              <span className="tiny" style={{ marginLeft: "auto" }}>
-                {job.layers?.voice?.duration ? fmtTime(Number(job.layers.voice.duration)) : ""}
-              </span>
-            </div>
-          )}
-        </Card>
-
-        {done && job?.seo && (
-          <Card title="Publish pack">
-            <div className="kv">
-              <span>YouTube title</span>
-              <span>{job.seo.youtube?.title || "—"}</span>
-              <span>IG first line</span>
-              <span>{job.seo.instagram?.first_line || "—"}</span>
-              <span>Hashtags</span>
-              <span>{(job.seo.instagram?.hashtags || []).join(" ") || "—"}</span>
-              <span>Pinned comment</span>
-              <span>{job.seo.pinned_comment || "—"}</span>
             </div>
           </Card>
-        )}
-      </div>
+
+          <Card
+            title={`Per-Scene Audio & Retakes · ${scenes.length} scenes`}
+            sub="Edit any line's text, speaker, or emotion and click Retake to re-synthesize just that scene and re-stitch voice_master.wav."
+            right={
+              <Btn variant="primary" sm onClick={() => setStep(3)}>
+                Next: Layer 03 Visuals & 3D →
+              </Btn>
+            }
+          >
+            {scenes.length === 0 ? (
+              <Empty>Go to Layer 01 to write or add storyboard scenes first.</Empty>
+            ) : (
+              scenes.map((sc, idx) => {
+                const vo = voiceovers.find((v) => v.scene === idx + 1) || voiceovers[idx];
+                const sceneAudio = vo?.audio_url
+                  ? `${vo.audio_url}?v=${audioBust}`
+                  : studioJobId && activeJob?.has_master
+                    ? `/api/jobs/${studioJobId}/assets/scene_${String(idx + 1).padStart(2, "0")}_norm.wav?v=${audioBust}`
+                    : "";
+                return (
+                  <div key={idx} className="voice-scene-row">
+                    <div>
+                      <Pill tone="accent">#{idx + 1}</Pill>
+                      {vo?.duration && (
+                        <div className="tiny" style={{ marginTop: 4, textAlign: "center" }}>
+                          {vo.duration.toFixed(1)}s
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <div className="tiny" style={{ marginBottom: 4 }}>
+                        {sc.chapter || `Scene ${idx + 1}`}
+                      </div>
+                      <input
+                        value={sc.voiceover || ""}
+                        onChange={(e) => updateScene(idx, { voiceover: e.target.value })}
+                        placeholder="Spoken line…"
+                      />
+                    </div>
+                    <div>
+                      <label className="tiny">Speaker</label>
+                      <select
+                        value={sc.speaker || "narrator"}
+                        onChange={(e) => updateScene(idx, { speaker: e.target.value })}
+                      >
+                        {sceneSpeakers.map((sp) => (
+                          <option key={sp} value={sp}>
+                            {sp}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="tiny">Emotion</label>
+                      <select
+                        value={sc.expr || "neutral"}
+                        onChange={(e) => updateScene(idx, { expr: e.target.value })}
+                      >
+                        {catalog.expressions.map((ex) => (
+                          <option key={ex} value={ex}>
+                            {ex}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      {sceneAudio ? (
+                        <audio controls src={sceneAudio} />
+                      ) : (
+                        <span className="tiny">Not synthesized yet</span>
+                      )}
+                    </div>
+                    <div>
+                      <Btn
+                        variant="ghost"
+                        sm
+                        onClick={() => handleRetakeScene(idx)}
+                        disabled={retakingIdx !== null || busyAction !== "" || isRunning}
+                      >
+                        {retakingIdx === idx ? <Spinner /> : "Retake"}
+                      </Btn>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* ============================================================ LAYER 03 */}
+      {step === 3 && (
+        <div className="grid-2">
+          <div>
+            <Card
+              className="hero"
+              title="Layer 03 · 3D Director & Blueprint"
+              sub="Preview and tweak every shot's 3D set, camera preset, lighting, and actors BEFORE spending GPU render time."
+              right={
+                <Btn
+                  variant="primary"
+                  onClick={handleDirectBlueprint}
+                  disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                >
+                  {busyAction === "direct" ? <Spinner /> : "Direct 3D Blueprint"}
+                </Btn>
+              }
+            >
+              {!blueprint ? (
+                <Empty>
+                  Click <strong>Direct 3D Blueprint</strong> to generate editable <code>episode.json</code> shots from your storyboard and word timings.
+                </Empty>
+              ) : (
+                <>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+                    <Pill tone="accent">Default set: {blueprint.set_id}</Pill>
+                    <Pill>{blueprint.shots.length} shots</Pill>
+                    <Pill>{fmtTime(blueprint.total_frames / Math.max(1, blueprint.fps || 30))}</Pill>
+                    {blueprintDirty && <Pill tone="warn">Edited blueprint</Pill>}
+                  </div>
+
+                  <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                    {(blueprint.cast || []).map((c) => (
+                      <span key={c.id} className="pill">
+                        <span
+                          className="dot"
+                          style={{ background: c.outfit_color || "var(--brand)", width: 9, height: 9 }}
+                        />
+                        <strong>{c.id}</strong> · {c.role}
+                      </span>
+                    ))}
+                  </div>
+
+                  {blueprint.shots.map((shot, sIdx) => {
+                    const shotSet = shot.set_id || blueprint.set_id;
+                    const anchors = catalog.sets[shotSet]?.anchors || catalog.sets[blueprint.set_id]?.anchors || [];
+                    const fps = blueprint.fps || 30;
+                    return (
+                      <div key={shot.id || sIdx} className="shot-card">
+                        <div className="row-between" style={{ marginBottom: 8 }}>
+                          <div className="row" style={{ gap: 8 }}>
+                            <Pill tone="accent">{shot.id}</Pill>
+                            <span className="tiny">
+                              {(shot.a / fps).toFixed(1)}s – {(shot.b / fps).toFixed(1)}s (f{shot.a}–{shot.b})
+                            </span>
+                          </div>
+                          <div className="row" style={{ gap: 10 }}>
+                            <label className="tiny row" style={{ gap: 4, cursor: "pointer" }}>
+                              <input
+                                type="checkbox"
+                                style={{ width: "auto" }}
+                                checked={Boolean(shot.flash_at_start)}
+                                onChange={(e) => updateShot(sIdx, { flash_at_start: e.target.checked })}
+                              />
+                              Flash
+                            </label>
+                            <label className="tiny row" style={{ gap: 4, cursor: "pointer" }}>
+                              <input
+                                type="checkbox"
+                                style={{ width: "auto" }}
+                                checked={Boolean(shot.impact_kick)}
+                                onChange={(e) => updateShot(sIdx, { impact_kick: e.target.checked })}
+                              />
+                              Impact
+                            </label>
+                          </div>
+                        </div>
+
+                        <div className="grid-3" style={{ marginBottom: 8 }}>
+                          <div>
+                            <label className="tiny">3D Set</label>
+                            <select value={shotSet} onChange={(e) => updateShotSet(sIdx, e.target.value)}>
+                              {Object.keys(catalog.sets).map((sid) => (
+                                <option key={sid} value={sid}>
+                                  {sid}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="tiny">Camera Preset</label>
+                            <select
+                              value={shot.camera_preset}
+                              onChange={(e) => updateShot(sIdx, { camera_preset: e.target.value })}
+                            >
+                              {catalog.camera_presets.map((cp) => (
+                                <option key={cp} value={cp}>
+                                  {cp}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="tiny">Lighting</label>
+                            <select
+                              value={shot.light || "day"}
+                              onChange={(e) => updateShot(sIdx, { light: e.target.value })}
+                            >
+                              {catalog.lighting_presets.map((lp) => (
+                                <option key={lp} value={lp}>
+                                  {lp}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="row-between" style={{ marginTop: 6 }}>
+                          <span className="tiny">{shot.beat_note || "Actors staged in this shot:"}</span>
+                          <Btn variant="ghost" sm onClick={() => addShotActor(sIdx)}>
+                            + Actor
+                          </Btn>
+                        </div>
+
+                        {(shot.actors || []).map((act, aIdx) => (
+                          <div key={aIdx} className="shot-actor-row">
+                            <select
+                              value={act.cast_id}
+                              onChange={(e) => updateShotActor(sIdx, aIdx, { cast_id: e.target.value })}
+                            >
+                              {(blueprint.cast || []).map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.id}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              value={act.anchor}
+                              onChange={(e) => updateShotActor(sIdx, aIdx, { anchor: e.target.value })}
+                            >
+                              {anchors.map((anc) => (
+                                <option key={anc} value={anc}>
+                                  {anc}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              value={act.expression}
+                              onChange={(e) => updateShotActor(sIdx, aIdx, { expression: e.target.value })}
+                            >
+                              {catalog.expressions.map((ex) => (
+                                <option key={ex} value={ex}>
+                                  {ex}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              value={act.action}
+                              onChange={(e) => updateShotActor(sIdx, aIdx, { action: e.target.value })}
+                            >
+                              {catalog.actions.map((ac) => (
+                                <option key={ac} value={ac}>
+                                  {ac}
+                                </option>
+                              ))}
+                            </select>
+                            <Btn
+                              variant="danger"
+                              sm
+                              onClick={() => removeShotActor(sIdx, aIdx)}
+                              disabled={(shot.actors || []).length <= 1}
+                              title="Remove actor"
+                            >
+                              ✕
+                            </Btn>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </Card>
+          </div>
+
+          <div>
+            <Card
+              title="Render 3D Video"
+              sub="Choose Draft (0.5x fast review) or HD (1.0x final 1080×1920) on Kaggle/Colab GPU or local Remotion."
+            >
+              <div className="row" style={{ flexWrap: "wrap", gap: 14, marginBottom: 14 }}>
+                <div>
+                  <label className="field">Render quality</label>
+                  <div className="toggle">
+                    <button className={quality === "draft" ? "active" : ""} onClick={() => setQuality("draft")}>
+                      Draft · 0.5x
+                    </button>
+                    <button className={quality === "hd" ? "active" : ""} onClick={() => setQuality("hd")}>
+                      Final HD · 1.0x
+                    </button>
+                  </div>
+                </div>
+                <div style={{ flex: 1, minWidth: 180 }}>
+                  <label className="field">Worker</label>
+                  <select value={renderMode} onChange={(e) => setRenderMode(e.target.value as typeof renderMode)}>
+                    <option value="auto">Auto ({worker.connected ? `GPU ${worker.kind || ""}` : "local CPU/ANGLE"})</option>
+                    <option value="kaggle">Kaggle T4 x2</option>
+                    <option value="colab">Google Colab T4</option>
+                    <option value="local">This PC (ANGLE, CPU)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="row" style={{ gap: 10, marginBottom: 14 }}>
+                <Btn
+                  variant="primary"
+                  onClick={handleRenderVideo}
+                  disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                >
+                  {busyAction === "render" ? <Spinner /> : `Render 3D Video · ${quality.toUpperCase()}`}
+                </Btn>
+                <span className="tiny">
+                  {quality === "draft" ? "Half-res fast staging pass." : "Full 1080×1920 upload master."}
+                </span>
+              </div>
+
+              <div className="preview-frame">
+                {activeJob?.has_video && activeJob.video_url ? (
+                  <video src={`${activeJob.video_url}?v=${videoBust}`} controls playsInline />
+                ) : (
+                  <Empty>
+                    <div style={{ fontSize: 26, marginBottom: 8 }}>9:16</div>
+                    {busyAction === "render" || isRunning
+                      ? "Rendering 3D shots… the MP4 preview will appear here."
+                      : "No 3D render yet."}
+                  </Empty>
+                )}
+              </div>
+
+              {activeJob?.has_video && activeJob.video_url && (
+                <div className="row" style={{ marginTop: 12, flexWrap: "wrap", gap: 8 }}>
+                  <a className="btn btn-ghost btn-sm" href={activeJob.video_url} download>
+                    Download MP4
+                  </a>
+                  <Btn variant="ghost" sm onClick={() => onOpenEditor(activeJob.id)}>
+                    Open in Frame Editor
+                  </Btn>
+                  <Btn variant="primary" sm onClick={() => setStep(4)} style={{ marginLeft: "auto" }}>
+                    Next: Layer 04 Thumbnail →
+                  </Btn>
+                </div>
+              )}
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ LAYER 04 */}
+      {step === 4 && (
+        <div className="grid-2">
+          <Card
+            className="hero"
+            title="Layer 04 · Thumbnail & Frame Polish"
+            sub="Extract a frame from the rendered MP4, burn a bold high-CTR headline onto clips/final.jpg, or jump to the Frame Editor to tweak captions, FX, and AI edit pins."
+          >
+            <Field label="Thumbnail headline (thumbnail_text)">
+              <input
+                value={thumbnailText}
+                onChange={(e) => {
+                  setThumbnailText(e.target.value);
+                  setThumbDirty(true);
+                }}
+                placeholder="BUNTY NE BOSS KO SUDHAARA?!"
+              />
+            </Field>
+
+            <Field
+              label="Frame timestamp (seconds)"
+              hint="Leave blank or -1 to auto-pick a strong frame from final.mp4."
+            >
+              <input
+                type="number"
+                step={0.2}
+                min={-1}
+                value={thumbAtSec}
+                onChange={(e) => setThumbAtSec(e.target.value)}
+                placeholder="1.0"
+              />
+            </Field>
+
+            <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+              <Btn
+                variant="primary"
+                onClick={handleGenerateThumbnail}
+                disabled={busyAction !== "" || isRunning || !activeJob?.has_video}
+              >
+                {busyAction === "thumbnail" ? <Spinner /> : resolvedThumbUrl ? "Re-generate Thumbnail" : "Generate Thumbnail"}
+              </Btn>
+              {activeJob?.has_video && (
+                <Btn variant="ok" onClick={() => onOpenEditor(activeJob.id)}>
+                  Open in Frame Editor
+                </Btn>
+              )}
+              <Btn variant="ghost" onClick={() => setStep(5)} style={{ marginLeft: "auto" }}>
+                Next: Layer 05 Publish →
+              </Btn>
+            </div>
+
+            {!activeJob?.has_video && (
+              <div className="tiny" style={{ marginTop: 12 }}>
+                Render Layer 03 first so Layer 04 can extract a frame from <code>final.mp4</code>.
+              </div>
+            )}
+          </Card>
+
+          <Card title="Thumbnail Preview (9:16)">
+            <div className="thumb-preview-stage">
+              {resolvedThumbUrl ? (
+                <img src={`${resolvedThumbUrl}?v=${thumbBust}`} alt="Generated episode thumbnail" />
+              ) : (
+                <Empty>No thumbnail generated yet.</Empty>
+              )}
+            </div>
+            {resolvedThumbUrl && (
+              <div className="row-between" style={{ marginTop: 12 }}>
+                <a className="btn btn-ghost btn-sm" href={resolvedThumbUrl} download={`thumbnail-${studioJobId}.jpg`}>
+                  Download JPG
+                </a>
+                {activeJob?.has_video && (
+                  <Btn variant="primary" sm onClick={() => onOpenEditor(activeJob.id)}>
+                    Tweak Captions & FX →
+                  </Btn>
+                )}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* ============================================================ LAYER 05 */}
+      {step === 5 && (
+        <div>
+          <Card
+            className="hero"
+            title="Layer 05 · YouTube & Instagram Publish Pack"
+            sub="Generate platform-native titles, SEO tags, ...more-safe Instagram hooks, 3 focused hashtags, and a pinned comment using your active skills."
+            right={
+              <div className="row" style={{ gap: 8 }}>
+                {seoDirty && (
+                  <Btn variant="ok" sm onClick={handleSaveSeo} disabled={busyAction !== ""}>
+                    {busyAction === "save_seo" ? <Spinner /> : "Save Edits"}
+                  </Btn>
+                )}
+                <Btn
+                  variant="primary"
+                  onClick={handleGenerateSeo}
+                  disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                >
+                  {busyAction === "seo" ? <Spinner /> : "Generate SEO & Captions"}
+                </Btn>
+              </div>
+            }
+          >
+            <div className="grid-2">
+              <div>
+                <div className="copy-card-head">
+                  <label className="field" style={{ margin: 0 }}>
+                    YouTube Shorts Title ({ytTitle.length}/70)
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("yt_title", ytTitle, "YouTube title")} disabled={!ytTitle}>
+                    {copiedKey === "yt_title" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={ytTitle}
+                  onChange={(e) => {
+                    setYtTitle(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="Bunty Never Outshines the Boss Again! #Shorts"
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    YouTube Description
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("yt_desc", ytDesc, "YouTube description")} disabled={!ytDesc}>
+                    {copiedKey === "yt_desc" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <textarea
+                  rows={4}
+                  value={ytDesc}
+                  onChange={(e) => {
+                    setYtDesc(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="2-3 punchy SEO lines + CTA…"
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    YouTube Tags (comma-separated)
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("yt_tags", ytTags, "YouTube tags")} disabled={!ytTags}>
+                    {copiedKey === "yt_tags" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={ytTags}
+                  onChange={(e) => {
+                    setYtTags(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="office comedy, 3d animation, hinglish shorts, bunty"
+                />
+              </div>
+
+              <div>
+                <div className="copy-card-head">
+                  <label className="field" style={{ margin: 0 }}>
+                    Instagram First Line (...more-safe hook)
+                  </label>
+                  <Btn
+                    variant="ghost"
+                    sm
+                    onClick={() => copyText("ig_all", fullIgCaption, "full Instagram caption")}
+                    disabled={!fullIgCaption}
+                  >
+                    {copiedKey === "ig_all" ? "Copied!" : "Copy Full IG Caption"}
+                  </Btn>
+                </div>
+                <input
+                  value={igFirstLine}
+                  onChange={(e) => {
+                    setIgFirstLine(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="Boss ke saamne smart banna Bunty ko mehenga pad gaya..."
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    Instagram Caption Body
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("ig_cap", igCaption, "Instagram caption")} disabled={!igCaption}>
+                    {copiedKey === "ig_cap" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <textarea
+                  rows={4}
+                  value={igCaption}
+                  onChange={(e) => {
+                    setIgCaption(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="Natural human body + single question to spark comments…"
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    Instagram Hashtags (3 focused)
+                  </label>
+                  <Btn
+                    variant="ghost"
+                    sm
+                    onClick={() => copyText("ig_tags", igHashtags, "Instagram hashtags")}
+                    disabled={!igHashtags}
+                  >
+                    {copiedKey === "ig_tags" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={igHashtags}
+                  onChange={(e) => {
+                    setIgHashtags(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="officehumor, 3danimation, hinglishreels"
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    Pinned Comment
+                  </label>
+                  <Btn
+                    variant="ghost"
+                    sm
+                    onClick={() => copyText("pinned", pinnedComment, "pinned comment")}
+                    disabled={!pinnedComment}
+                  >
+                    {copiedKey === "pinned" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={pinnedComment}
+                  onChange={(e) => {
+                    setPinnedComment(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="Aapke office mein bhi aisa boss hai kya? 👇"
+                />
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
     </div>
   );
 };

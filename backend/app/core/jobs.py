@@ -43,7 +43,12 @@ class JobStore:
                     pass
             self._jobs[data["id"]] = data
 
-    def create(self, options: dict[str, Any]) -> dict[str, Any]:
+    def create(
+        self,
+        options: dict[str, Any],
+        status: str = "queued",
+        stage: str = "Queued",
+    ) -> dict[str, Any]:
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]
         jdir = settings.jobs_dir / jid
         (jdir / "clips").mkdir(parents=True, exist_ok=True)
@@ -53,8 +58,8 @@ class JobStore:
             "id": jid,
             "dir": str(jdir),
             "created": time.time(),
-            "status": "queued",
-            "stage": "Queued",
+            "status": status,
+            "stage": stage,
             "progress": 0.0,
             "title": str(options.get("topic") or "Untitled Short")[:120],
             "options": options,

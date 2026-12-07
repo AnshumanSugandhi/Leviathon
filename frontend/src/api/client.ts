@@ -22,10 +22,111 @@ export interface LayerState {
   [k: string]: unknown;
 }
 
+export interface HookOption {
+  hook: string;
+  angle: string;
+  visual_hook: string;
+  score: number;
+  why_it_works: string;
+}
+
+export interface StoryboardScene {
+  chapter: string;
+  speaker: string;
+  voiceover: string;
+  expr: string;
+  action: string;
+  light: string;
+  prompt: string;
+  duration: number;
+  image_prompt?: string;
+}
+
+export interface ScriptData {
+  title: string;
+  description?: string;
+  hashtags?: string[];
+  thumbnail_prompt?: string;
+  thumbnail_text?: string;
+  scenes: StoryboardScene[];
+}
+
+export interface VoiceoverScene {
+  scene: number;
+  speaker: string;
+  emotion: string;
+  path: string;
+  duration: number;
+  audio_url: string;
+  filename?: string;
+  text?: string;
+}
+
+export interface BlueprintActor {
+  cast_id: string;
+  anchor: string;
+  expression: string;
+  action: string;
+  facing?: string;
+}
+
+export interface BlueprintShot {
+  id: string;
+  a: number;
+  b: number;
+  set_id?: string;
+  light: string;
+  camera_preset: string;
+  camera_roll_deg?: number;
+  dof_blur_px?: number;
+  xfade?: boolean;
+  flash_at_start?: boolean;
+  impact_kick?: boolean;
+  foreground_prop?: string;
+  crowd_mode?: string;
+  actors: BlueprintActor[];
+  sfx?: string[];
+  beat_note?: string;
+}
+
+export interface BlueprintCastMember {
+  id: string;
+  role: string;
+  outfit_color: string;
+  hat?: string;
+  scale?: number;
+}
+
+export interface EpisodeBlueprint {
+  title: string;
+  set_id: string;
+  fps: number;
+  total_frames: number;
+  aspect?: string;
+  cast: BlueprintCastMember[];
+  shots: BlueprintShot[];
+  _meta?: Record<string, unknown>;
+}
+
+export interface AssetCatalog {
+  sets: Record<string, { desc: string; anchors: string[]; default_light?: string }>;
+  lighting_presets: string[];
+  expressions: string[];
+  actions: string[];
+  camera_presets: string[];
+  sfx_cues: string[];
+}
+
+export interface PublishPack {
+  youtube?: { title: string; description: string; tags: string[] };
+  instagram?: { first_line: string; caption: string; hashtags: string[] };
+  pinned_comment?: string;
+}
+
 export interface StudioJob {
   id: string;
   title: string;
-  status: "queued" | "running" | "done" | "error";
+  status: "queued" | "running" | "done" | "error" | "draft";
   stage: string;
   progress: number;
   created?: number;
@@ -34,21 +135,30 @@ export interface StudioJob {
   options?: {
     topic?: string;
     duration?: number;
+    scenes?: number;
     lang?: string;
     aspect?: string;
+    chosen_hook?: string;
     skill_ids?: string[];
     render_mode?: string;
     quality?: string;
+    notes?: string;
+    speaker_map?: Record<string, string>;
   };
+  script?: ScriptData | null;
+  blueprint?: EpisodeBlueprint | null;
+  speaker_map?: Record<string, string>;
+  voiceovers?: VoiceoverScene[];
+  thumbnail_text?: string;
   has_video?: boolean;
   has_episode?: boolean;
+  has_script?: boolean;
+  has_master?: boolean;
+  has_words?: boolean;
+  has_thumbnail?: boolean;
   video_url?: string;
   thumbnail_url?: string;
-  seo?: {
-    youtube?: { title: string; description: string; tags: string[] };
-    instagram?: { first_line: string; caption: string; hashtags: string[] };
-    pinned_comment?: string;
-  } | null;
+  seo?: PublishPack | null;
 }
 
 export interface WorkerSlot {
@@ -217,7 +327,102 @@ export const api = {
   listJobs: () => req<{ jobs: StudioJob[] }>("/api/jobs"),
   getJob: (id: string) => req<StudioJob>(`/api/jobs/${id}`),
   createJob: (payload: Record<string, unknown>) =>
-    req<{ ok: boolean; job: StudioJob }>("/api/jobs", jsonInit(payload)),
+    req<{ ok: boolean; job: StudioJob; draft?: boolean }>("/api/jobs", jsonInit(payload)),
+  runJob: (jobId: string, payload: Record<string, unknown>) =>
+    req<{ ok: boolean; job: StudioJob }>(`/api/jobs/${jobId}/run`, jsonInit(payload)),
+  hooks: (payload: Record<string, unknown>) =>
+    req<{ hooks: HookOption[]; model: string; provider: string; tokens: number }>("/api/hooks", jsonInit(payload)),
+  script: (payload: Record<string, unknown>) =>
+    req<{
+      script: ScriptData;
+      model: string;
+      provider: string;
+      tokens: number;
+      scenes: StoryboardScene[];
+      saved_to_job?: string;
+    }>("/api/script", jsonInit(payload)),
+  saveScript: (jobId: string, payload: Record<string, unknown>) =>
+    req<{ ok: boolean; job_id: string; script: ScriptData; scenes: StoryboardScene[] }>(`/api/jobs/${jobId}/script`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  // --- per-layer stepper endpoints
+  layer2Voice: (jobId: string, payload: Record<string, unknown>) =>
+    req<{
+      ok: boolean;
+      job_id: string;
+      engine: string;
+      duration: number;
+      words: Array<{ w: string; s: number; e: number }>;
+      voiceovers: VoiceoverScene[];
+      scene_audio_urls: string[];
+      master_wav: string;
+      audio_url: string;
+      scenes: number;
+    }>(`/api/jobs/${jobId}/layer2-voice`, jsonInit(payload)),
+  layer2Scene: (jobId: string, sceneIdx: number, payload: Record<string, unknown>) =>
+    req<{
+      ok: boolean;
+      job_id: string;
+      scene: number;
+      retake_index: number;
+      engine: string;
+      duration: number;
+      words: Array<{ w: string; s: number; e: number }>;
+      voiceovers: VoiceoverScene[];
+      scene_audio_urls: string[];
+      master_wav: string;
+      audio_url: string;
+    }>(`/api/jobs/${jobId}/layer2-scene/${sceneIdx}`, jsonInit(payload)),
+  layer3Direct: (jobId: string, payload: Record<string, unknown>) =>
+    req<{
+      ok: boolean;
+      job_id: string;
+      blueprint: EpisodeBlueprint;
+      shots: BlueprintShot[];
+      set_id: string;
+      total_frames: number;
+      meta: Record<string, unknown>;
+      catalog?: AssetCatalog;
+    }>(`/api/jobs/${jobId}/layer3-direct`, jsonInit(payload)),
+  layer3Render: (jobId: string, payload: Record<string, unknown>) =>
+    req<{
+      ok: boolean;
+      job_id: string;
+      quality: string;
+      render_mode: string;
+      scale: number;
+      status: string;
+      blueprint?: EpisodeBlueprint;
+      video_url: string;
+    }>(`/api/jobs/${jobId}/layer3-render`, jsonInit(payload)),
+  layer4Thumbnail: (jobId: string, payload: Record<string, unknown>) =>
+    req<{
+      ok: boolean;
+      job_id: string;
+      thumbnail_url: string;
+      thumbnail_text: string;
+      at_sec: number;
+      width: number;
+      height: number;
+    }>(`/api/jobs/${jobId}/layer4-thumbnail`, jsonInit(payload)),
+  layer5Publish: (jobId: string, payload: Record<string, unknown>) =>
+    req<{
+      ok: boolean;
+      job_id: string;
+      pack: PublishPack;
+      model: string;
+      provider: string;
+      tokens: number;
+    }>(`/api/jobs/${jobId}/layer5-publish`, jsonInit(payload)),
+  saveSeo: (jobId: string, pack: PublishPack) =>
+    req<{ ok: boolean; job_id: string; pack: PublishPack }>(`/api/jobs/${jobId}/seo`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pack }),
+    }),
 
   // --- frame editor
   frames: (jobId: string, fps = 2, force = false) =>

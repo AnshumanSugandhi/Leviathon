@@ -65,81 +65,108 @@ def _estimate_words(text: str, start_s: float, dur_s: float) -> list[dict[str, A
     ]
 
 
-def synthesize(
-    scenes: list[dict[str, Any]],
-    job_dir: Path,
-    lang: str = "hinglish",
-    cast_voices: dict[str, str] | None = None,
-    speaker_map: dict[str, str] | None = None,
-    tts_engine: str = "auto",
-    on_progress: Callable[[float], None] | None = None,
-) -> dict[str, Any]:
-    """Synthesize per-scene character audio.
+def _engine_voice(lang: str) -> str:
+    return "hi-IN-MadhurNeural" if lang in ("hi", "hinglish", "hi-en") else "en-US-AndrewNeural"
+
+
+def _tts_one(
+    scene: dict[str, Any],
+    idx: int,
+    assets_dir: Path,
+    voice_map: dict[str, str],
+    speaker_map: dict[str, str] | None,
+    lang: str,
+    worker_url: str,
+    tts_engine: str,
+) -> tuple[Path, str, str, str]:
+    """Synthesize exactly one scene and normalize it to 48 kHz stereo.
 
     Priority when `tts_engine == "auto"`:
-    1. Free Google Colab T4 GPU TTS (XTTS-v2 voice cloning / Indic-Parler-TTS Hinglish) if Colab worker is connected.
-    2. ElevenLabs multilingual v2 (if API key configured).
-    3. Free Edge-TTS fallback (hi-IN-MadhurNeural / en-US-AndrewNeural).
+    1. GPU worker XTTS-v2 / Indic-Parler-TTS (cloned voices).
+    2. ElevenLabs multilingual v2 (if an API key is configured).
+    3. Free Edge-TTS fallback.
+
+    Returns `(norm_wav, speaker, emotion, engine)`.
+    """
+    text = str(scene.get("voiceover") or "").strip()
+    speaker = str(scene.get("speaker") or "narrator").strip().lower()
+    # A cast role can be pointed at a cloned reference clip (bunty -> "boss_clone").
+    speaker = str((speaker_map or {}).get(speaker) or speaker).strip().lower()
+    emotion = str(scene.get("expr") or scene.get("emotion") or "neutral").strip().lower()
+    vid = voice_map.get(speaker, voice_map["narrator"])
+    edge_voice = _engine_voice(lang)
+    out_wav = assets_dir / f"scene_{idx + 1:02d}.wav"
+    out_mp3 = assets_dir / f"scene_{idx + 1:02d}.mp3"
+
+    ok = False
+    chosen_path = out_mp3
+    used_engine = "edge-tts"
+    if text:
+        if worker_url and tts_engine in ("auto", "xtts_v2", "indic_parler"):
+            eng_name = "indic_parler" if tts_engine == "indic_parler" else "xtts_v2"
+            if worker_client.tts(
+                text=text, out_wav=out_wav, speaker=speaker, emotion=emotion,
+                lang=lang, engine=eng_name, url=worker_url,
+            ):
+                used_engine = f"gpu:{eng_name}"
+                chosen_path = out_wav
+                ok = True
+        if not ok and tts_engine in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, out_mp3):
+            used_engine = "elevenlabs"
+            chosen_path = out_mp3
+            ok = True
+        if not ok and _edge_tts(text, edge_voice, out_mp3):
+            used_engine = "edge-tts"
+            chosen_path = out_mp3
+            ok = True
+
+    if not ok:
+        dur_fb = max(2.0, float(scene.get("duration") or 5.0))
+        run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", f"{dur_fb:.2f}", "-b:a", "192k", str(out_mp3)])
+        chosen_path = out_mp3
+
+    # Normalize every scene clip to 48kHz stereo WAV so concat never mismatches codecs.
+    norm_wav = assets_dir / f"scene_{idx + 1:02d}_norm.wav"
+    run_ffmpeg(["-i", str(chosen_path), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(norm_wav)])
+    return norm_wav, speaker, emotion, used_engine
+
+
+def _rebuild_from_disk(
+    scenes: list[dict[str, Any]],
+    job_dir: Path,
+    speaker_map: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Re-stitch voice_master.wav + words.json from the normalized per-scene WAVs.
+
+    Untouched scenes keep their exact duration because it is probed from the same file, so a
+    single-scene retake shifts only the scenes that come after it.
     """
     assets_dir = Path(job_dir) / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
-    voice_map = {**DEFAULT_CAST_VOICES, **(cast_voices or {})}
-    edge_voice = "hi-IN-MadhurNeural" if lang in ("hi", "hinglish", "hi-en") else "en-US-AndrewNeural"
-    worker_url = get_worker_url()
-
     voiceovers: list[dict[str, Any]] = []
     words: list[dict[str, Any]] = []
     concat_parts: list[Path] = []
     cursor = 0.0
-    used_engine = "edge-tts"
 
-    total = max(1, len(scenes))
     for i, sc in enumerate(scenes):
-        text = str(sc.get("voiceover") or "").strip()
-        speaker = str(sc.get("speaker") or "narrator").strip().lower()
-        # A cast role can be pointed at a cloned reference clip (bunty -> "boss_clone").
-        speaker = str((speaker_map or {}).get(speaker) or speaker).strip().lower()
-        emotion = str(sc.get("expr") or "neutral").strip().lower()
-        vid = voice_map.get(speaker, voice_map["narrator"])
-        out_wav = assets_dir / f"scene_{i+1:02d}.wav"
-        out_mp3 = assets_dir / f"scene_{i+1:02d}.mp3"
-
-        ok = False
-        chosen_path = out_mp3
-        if text:
-            if worker_url and tts_engine in ("auto", "xtts_v2", "indic_parler"):
-                eng_name = "indic_parler" if tts_engine == "indic_parler" else "xtts_v2"
-                if worker_client.tts(
-                    text=text, out_wav=out_wav, speaker=speaker, emotion=emotion,
-                    lang=lang, engine=eng_name, url=worker_url,
-                ):
-                    used_engine = f"gpu:{eng_name}"
-                    chosen_path = out_wav
-                    ok = True
-            if not ok and tts_engine in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, out_mp3):
-                used_engine = "elevenlabs"
-                chosen_path = out_mp3
-                ok = True
-            if not ok and _edge_tts(text, edge_voice, out_mp3):
-                used_engine = "edge-tts"
-                chosen_path = out_mp3
-                ok = True
-
-        if not ok:
-            dur_fb = max(2.0, float(sc.get("duration") or 5.0))
-            run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", f"{dur_fb:.2f}", "-b:a", "192k", str(out_mp3)])
-            chosen_path = out_mp3
-
-        # Normalize every scene clip to 48kHz stereo WAV so concat never mismatches codecs
-        norm_wav = assets_dir / f"scene_{i+1:02d}_norm.wav"
-        run_ffmpeg(["-i", str(chosen_path), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(norm_wav)])
+        norm_wav = assets_dir / f"scene_{i + 1:02d}_norm.wav"
+        if not norm_wav.is_file():
+            raise RuntimeError(f"Scene {i + 1} has no synthesized audio yet. Synthesize all scenes first.")
         dur = max(1.0, float(probe(norm_wav).get("duration") or sc.get("duration") or 4.0))
+        text = str(sc.get("voiceover") or "")
+        speaker = str(sc.get("speaker") or "narrator").strip().lower()
+        speaker = str((speaker_map or {}).get(speaker) or speaker).strip().lower()
+        emotion = str(sc.get("expr") or sc.get("emotion") or "neutral").strip().lower()
         words.extend(_estimate_words(text, cursor, dur))
-        voiceovers.append({"scene": i + 1, "speaker": speaker, "emotion": emotion, "path": str(norm_wav), "duration": dur})
+        voiceovers.append({
+            "scene": i + 1,
+            "speaker": speaker,
+            "emotion": emotion,
+            "path": str(norm_wav),
+            "duration": dur,
+        })
         concat_parts.append(norm_wav)
         cursor += dur
-        if on_progress:
-            on_progress((i + 1) / total)
 
     concat_list = assets_dir / "concat.txt"
     concat_list.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in concat_parts), encoding="utf-8")
@@ -152,8 +179,63 @@ def synthesize(
         "words": words,
         "duration": round(cursor, 2),
         "master_wav": str(master_wav),
-        "engine": used_engine,
     }
+
+
+def synthesize(
+    scenes: list[dict[str, Any]],
+    job_dir: Path,
+    lang: str = "hinglish",
+    cast_voices: dict[str, str] | None = None,
+    speaker_map: dict[str, str] | None = None,
+    tts_engine: str = "auto",
+    on_progress: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    """Synthesize per-scene character audio, then stitch the master + word timeline."""
+    assets_dir = Path(job_dir) / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    voice_map = {**DEFAULT_CAST_VOICES, **(cast_voices or {})}
+    worker_url = get_worker_url()
+
+    used_engine = "edge-tts"
+    total = max(1, len(scenes))
+    for i, sc in enumerate(scenes):
+        _, _, _, engine = _tts_one(
+            sc, i, assets_dir, voice_map, speaker_map, lang, worker_url, tts_engine,
+        )
+        used_engine = engine or used_engine
+        if on_progress:
+            on_progress((i + 1) / total)
+
+    result = _rebuild_from_disk(scenes, job_dir, speaker_map=speaker_map)
+    result["engine"] = used_engine
+    return result
+
+
+def retake_scene(
+    scenes: list[dict[str, Any]],
+    scene_idx: int,
+    job_dir: Path,
+    lang: str = "hinglish",
+    cast_voices: dict[str, str] | None = None,
+    speaker_map: dict[str, str] | None = None,
+    tts_engine: str = "auto",
+) -> dict[str, Any]:
+    """Re-record just one scene, then re-stitch the master + word timeline in seconds."""
+    if scene_idx < 0 or scene_idx >= len(scenes):
+        raise ValueError(f"Scene {scene_idx + 1} does not exist (storyboard has {len(scenes)} scenes).")
+    assets_dir = Path(job_dir) / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    voice_map = {**DEFAULT_CAST_VOICES, **(cast_voices or {})}
+    worker_url = get_worker_url()
+
+    _, _, _, engine = _tts_one(
+        scenes[scene_idx], scene_idx, assets_dir, voice_map, speaker_map, lang, worker_url, tts_engine,
+    )
+    result = _rebuild_from_disk(scenes, job_dir, speaker_map=speaker_map)
+    result["engine"] = engine
+    result["retake_index"] = scene_idx
+    return result
 
 
 def synthesize_preview(

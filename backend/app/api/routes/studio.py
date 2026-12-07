@@ -1,6 +1,9 @@
-"""Studio & Jobs API routes: hooks, storyboards, 5-layer jobs, video + thumbnail streaming."""
+"""Studio & Jobs API routes: hooks, storyboards, 5-layer jobs, per-layer stepper endpoints, video + thumbnail streaming."""
 from __future__ import annotations
 
+import json
+import shutil
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -9,12 +12,19 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ...core.jobs import job_store
-from ...layers import story
-from ...pipeline import create_and_queue_job
+from ...core.media import probe, run_ffmpeg
+from ...engines import worker_client
+from ...engines.remotion_3d import director
+from ...engines.remotion_3d import renderer as remotion_renderer
+from ...engines.remotion_3d.schema import ASSET_CATALOG, validate_blueprint
+from ...layers import publish, story, thumbnail as thumbnail_layer, voice
+from ...pipeline import LAYER3_START, LAYER3_SPAN, _job_dir, _stage_writer, create_and_queue_job, run_pipeline
 
 router = APIRouter(prefix="/api", tags=["studio"])
 
 DEFAULT_SKILLS = ["cartoon_3d_short", "ig_reel", "youtube_publishing"]
+
+CAST_ROLES = ["narrator", "viraj", "bunty", "boss", "coworker"]
 
 
 class HooksRequest(BaseModel):
@@ -36,6 +46,69 @@ class StoryboardRequest(BaseModel):
     skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
     cast: list[dict[str, Any]] | None = None
     notes: str = ""
+    job_id: str | None = None  # when passed, the generated storyboard is saved to this draft job
+
+
+class Layer2Request(BaseModel):
+    speaker_map: dict[str, str] | None = None  # cast role -> cloned speaker name
+    tts_engine: str = "auto"  # auto | xtts_v2 | indic_parler | elevenlabs | edge-tts
+    cast_voices: dict[str, str] | None = None
+    scenes: list[dict[str, Any]] | None = None
+    script: dict[str, Any] | None = None
+
+
+class Layer2SceneRequest(BaseModel):
+    text: str | None = None
+    speaker: str | None = None
+    emotion: str | None = None
+    duration: float | None = None
+    tts_engine: str = "auto"
+    speaker_map: dict[str, str] | None = None
+    cast_voices: dict[str, str] | None = None
+
+
+class SaveScriptRequest(BaseModel):
+    title: str | None = None
+    thumbnail_text: str | None = None
+    scenes: list[dict[str, Any]] | None = None
+    script: dict[str, Any] | None = None
+
+
+class SaveSeoRequest(BaseModel):
+    pack: dict[str, Any]
+
+
+class RunJobRequest(BaseModel):
+    topic: str | None = None
+    duration: int | None = None
+    scenes: int | None = None
+    lang: str | None = None
+    chosen_hook: str | None = None
+    skill_ids: list[str] | None = None
+    render_mode: str | None = None
+    quality: str | None = None
+    speaker_map: dict[str, str] | None = None
+    script: dict[str, Any] | None = None
+    notes: str | None = None
+
+
+class Layer3DirectRequest(BaseModel):
+    quality: str = "hd"
+
+
+class Layer3RenderRequest(BaseModel):
+    episode: dict[str, Any] | None = None  # optionally hand-edited blueprint
+    quality: str = "hd"
+    render_mode: str = "auto"  # auto | local | colab | kaggle
+
+
+class Layer4Request(BaseModel):
+    text: str | None = None
+    at_sec: float | None = None
+
+
+class Layer5Request(BaseModel):
+    skill_ids: list[str] | None = None
 
 
 class CreateJobRequest(BaseModel):
@@ -53,20 +126,105 @@ class CreateJobRequest(BaseModel):
     speaker_map: dict[str, str] | None = None  # cast role -> cloned speaker name
     script: dict[str, Any] | None = None
     notes: str = ""
+    run: bool = True  # when false, create a draft job record without running the pipeline
+
+
+def _normalize_scenes(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for sc in scenes or []:
+        if not isinstance(sc, dict):
+            continue
+        item = dict(sc)
+        item.setdefault("chapter", "")
+        item.setdefault("speaker", "narrator")
+        item.setdefault("voiceover", "")
+        item.setdefault("expr", "neutral")
+        item.setdefault("action", "talk")
+        item.setdefault("light", "day")
+        item.setdefault("prompt", "")
+        try:
+            item["duration"] = max(1.0, float(item.get("duration") or 6.0))
+        except (TypeError, ValueError):
+            item["duration"] = 6.0
+        out.append(item)
+    return out
+
+
+def _enrich_voiceovers(job_id: str, voiceovers: list[dict[str, Any]], scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    enriched: list[dict[str, Any]] = []
+    for idx, v in enumerate(voiceovers or []):
+        item = dict(v)
+        fname = Path(str(item.get("path") or f"scene_{idx + 1:02d}_norm.wav")).name
+        item["filename"] = fname
+        item["audio_url"] = f"/api/jobs/{job_id}/assets/{fname}"
+        if idx < len(scenes) and "text" not in item:
+            item["text"] = str(scenes[idx].get("voiceover") or "")
+        enriched.append(item)
+    return enriched
 
 
 def _decorate(job: dict[str, Any]) -> dict[str, Any]:
     """Add the URLs/flags the UI needs without mutating the stored job."""
     jdir = Path(job.get("dir") or "")
     has_video = (jdir / "clips" / "final.mp4").is_file()
-    thumb = jdir / "thumbnail.jpg"
+    thumb = jdir / "clips" / "thumbnail.jpg"
+    final_thumb = jdir / "clips" / "final.jpg"
+    fallback_thumb = jdir / "thumbnail.jpg"
+    has_thumb = thumb.is_file() or final_thumb.is_file() or fallback_thumb.is_file()
     return {
         **job,
         "has_video": has_video,
         "has_episode": (jdir / "episode.json").is_file(),
+        "has_script": (jdir / "script.json").is_file(),
+        "has_master": (jdir / "assets" / "voice_master.wav").is_file(),
+        "has_words": (jdir / "words.json").is_file(),
+        "has_thumbnail": has_thumb,
         "video_url": f"/api/jobs/{job['id']}/video" if has_video else "",
-        "thumbnail_url": f"/api/jobs/{job['id']}/thumbnail" if thumb.is_file() else "",
+        "thumbnail_url": f"/api/jobs/{job['id']}/thumbnail" if has_thumb else "",
     }
+
+
+def _guard_idle(job: dict[str, Any]) -> None:
+    if job.get("status") in ("queued", "running"):
+        raise HTTPException(409, "This job is already working. Wait for it to finish before editing a layer.")
+
+
+def _read_script(job: dict[str, Any]) -> dict[str, Any]:
+    jdir = Path(job["dir"])
+    p = jdir / "script.json"
+    if not p.is_file():
+        raise HTTPException(409, "No storyboard for this job yet. Run Layer 1 first.")
+    try:
+        script = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise HTTPException(400, f"Storyboard is unreadable: {e}") from e
+    if not isinstance(script, dict) or not script.get("scenes"):
+        raise HTTPException(400, "Storyboard has no scenes.")
+    return script
+
+
+def _read_blueprint(job: dict[str, Any]) -> dict[str, Any]:
+    jdir = Path(job["dir"])
+    p = jdir / "episode.json"
+    if not p.is_file():
+        raise HTTPException(409, "No 3D blueprint for this job yet. Run Layer 3 first.")
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise HTTPException(400, f"Blueprint is unreadable: {e}") from e
+
+
+@router.get("/jobs")
+def api_list_jobs():
+    return {"jobs": [_decorate(j) for j in job_store.list_all()]}
+
+
+@router.get("/jobs/{job_id}")
+def api_get_job(job_id: str):
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    return _decorate(job)
 
 
 @router.post("/hooks")
@@ -88,7 +246,74 @@ def api_script(req: StoryboardRequest):
         lang=req.lang, aspect=req.aspect, chosen_hook=req.chosen_hook,
         skill_ids=req.skill_ids, cast=req.cast, notes=req.notes,
     )
-    return {"script": sb, "model": model, "provider": prov, "tokens": tokens}
+
+    scenes = _normalize_scenes(sb.get("scenes") or [])
+    sb["scenes"] = scenes
+
+    result = {
+        "script": sb,
+        "model": model,
+        "provider": prov,
+        "tokens": tokens,
+        "scenes": scenes,
+    }
+
+    if req.job_id:
+        job = job_store.get(req.job_id)
+        if not job:
+            raise HTTPException(404, "Draft job not found.")
+        _guard_idle(job)
+        jdir = Path(job["dir"])
+        sb["title"] = sb.get("title") or job["title"]
+        job["script"] = sb
+        (jdir / "script.json").write_text(json.dumps(sb, indent=2, ensure_ascii=False), encoding="utf-8")
+        job["layers"]["story"].update(status="done", model=f"{prov}/{model}")
+        _stage_writer(job)(script=sb, title=sb.get("title") or job["title"], progress=0.22)
+        result["saved_to_job"] = job["id"]
+
+    return result
+
+
+@router.put("/jobs/{job_id}/script")
+def api_save_script(job_id: str, req: SaveScriptRequest):
+    """Persist inline storyboard edits (scenes, title, thumbnail_text) onto a job."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    _guard_idle(job)
+    jdir = Path(job["dir"])
+
+    existing: dict[str, Any] = {}
+    if (jdir / "script.json").is_file():
+        try:
+            existing = json.loads((jdir / "script.json").read_text(encoding="utf-8"))
+        except Exception:
+            existing = {}
+    if not existing and isinstance(job.get("script"), dict):
+        existing = dict(job["script"])
+
+    sb = dict(req.script) if isinstance(req.script, dict) else dict(existing)
+    if req.scenes is not None:
+        sb["scenes"] = _normalize_scenes(req.scenes)
+    else:
+        sb["scenes"] = _normalize_scenes(sb.get("scenes") or [])
+    if req.title is not None:
+        sb["title"] = req.title
+    if req.thumbnail_text is not None:
+        sb["thumbnail_text"] = req.thumbnail_text
+        job["thumbnail_text"] = req.thumbnail_text
+
+    if not sb["scenes"]:
+        raise HTTPException(400, "Storyboard must contain at least one scene.")
+
+    sb["title"] = sb.get("title") or job["title"]
+    job["script"] = sb
+    job["title"] = sb["title"]
+    (jdir / "script.json").write_text(json.dumps(sb, indent=2, ensure_ascii=False), encoding="utf-8")
+    if job["layers"]["story"].get("status") == "pending":
+        job["layers"]["story"].update(status="done", model="custom-script")
+    job_store.save(job)
+    return {"ok": True, "job_id": job_id, "script": sb, "scenes": sb["scenes"]}
 
 
 @router.post("/jobs")
@@ -102,21 +327,218 @@ def api_create_job(req: CreateJobRequest):
         raise HTTPException(400, "render_mode must be auto, local, colab or kaggle.")
     options = req.model_dump()
     options["quality"] = quality
+    if not req.run:
+        # Draft-only: create the job record (storyboard can be saved via /api/script with job_id)
+        # without submitting anything to the render pool.
+        job = job_store.create(options, status="draft", stage="Draft")
+        if req.speaker_map:
+            job["speaker_map"] = req.speaker_map
+        if req.script and isinstance(req.script, dict) and req.script.get("scenes"):
+            sb = dict(req.script)
+            sb["scenes"] = _normalize_scenes(sb["scenes"])
+            job["script"] = sb
+            (Path(job["dir"]) / "script.json").write_text(json.dumps(sb, indent=2, ensure_ascii=False), encoding="utf-8")
+            job["layers"]["story"].update(status="done", model="custom-script")
+        job_store.save(job)
+        return {"ok": True, "job": _decorate(job), "draft": True}
     job = create_and_queue_job(options)
     return {"ok": True, "job": _decorate(job)}
 
 
-@router.get("/jobs")
-def api_list_jobs():
-    return {"jobs": [_decorate(j) for j in job_store.list_all()]}
-
-
-@router.get("/jobs/{job_id}")
-def api_get_job(job_id: str):
+@router.post("/jobs/{job_id}/run")
+def api_run_job(job_id: str, req: RunJobRequest):
+    """Run all 5 layers automatically on an existing draft/idle job (preserving edited storyboard & speaker_map)."""
     job = job_store.get(job_id)
     if not job:
         raise HTTPException(404, "Job not found.")
-    return _decorate(job)
+    _guard_idle(job)
+
+    o = job["options"]
+    if req.topic is not None:
+        o["topic"] = req.topic
+        job["title"] = str(req.topic or job["title"])[:120]
+    if req.duration is not None:
+        o["duration"] = req.duration
+    if req.scenes is not None:
+        o["scenes"] = req.scenes
+    if req.lang is not None:
+        o["lang"] = req.lang
+    if req.chosen_hook is not None:
+        o["chosen_hook"] = req.chosen_hook
+    if req.skill_ids is not None:
+        o["skill_ids"] = req.skill_ids
+    if req.notes is not None:
+        o["notes"] = req.notes
+    if req.quality is not None:
+        q = req.quality.lower()
+        if q not in ("draft", "hd"):
+            raise HTTPException(400, "quality must be 'draft' or 'hd'.")
+        o["quality"] = q
+    if req.render_mode is not None:
+        if req.render_mode not in ("auto", "local", "colab", "kaggle"):
+            raise HTTPException(400, "render_mode must be auto, local, colab or kaggle.")
+        o["render_mode"] = req.render_mode
+    if req.speaker_map is not None:
+        o["speaker_map"] = req.speaker_map
+        job["speaker_map"] = req.speaker_map
+    if req.script is not None and isinstance(req.script, dict) and req.script.get("scenes"):
+        sb = dict(req.script)
+        sb["scenes"] = _normalize_scenes(sb["scenes"])
+        job["script"] = sb
+        (Path(job["dir"]) / "script.json").write_text(json.dumps(sb, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    job["status"] = "queued"
+    job["stage"] = "Queued"
+    job["progress"] = 0.0
+    job["error"] = None
+    job_store.save(job)
+    job_store.submit(lambda: run_pipeline(job))
+    return {"ok": True, "job": _decorate(job)}
+
+
+# --------------------------------------------------------------------------------------------
+# Per-layer stepper endpoints
+# --------------------------------------------------------------------------------------------
+
+
+@router.post("/jobs/{job_id}/layer1-script")
+def api_layer1_script(job_id: str, req: StoryboardRequest):
+    """Regenerate or replace the storyboard for a draft job (Layer 1, hand-editable afterwards)."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    _guard_idle(job)
+    req.job_id = job_id
+    return api_script(req)
+
+
+@router.post("/jobs/{job_id}/layer2-voice")
+def api_layer2_voice(job_id: str, req: Layer2Request):
+    """Synthesize every scene of the stored storyboard and re-stitch voice_master.wav + words.json."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    _guard_idle(job)
+    jdir = Path(job["dir"])
+
+    if req.script is not None and isinstance(req.script, dict) and req.script.get("scenes"):
+        script = dict(req.script)
+        script["scenes"] = _normalize_scenes(script["scenes"])
+        job["script"] = script
+        (jdir / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
+    elif req.scenes is not None:
+        script = _read_script(job) if (jdir / "script.json").is_file() else {"title": job["title"], "scenes": []}
+        script["scenes"] = _normalize_scenes(req.scenes)
+        job["script"] = script
+        (jdir / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
+    else:
+        script = _read_script(job)
+
+    scenes = script.get("scenes") or []
+    lang = str(job["options"].get("lang") or "hinglish")
+
+    job["layers"]["voice"]["status"] = "running"
+    job_store.save(job)
+    try:
+        vo = voice.synthesize(
+            scenes=scenes,
+            job_dir=jdir,
+            lang=lang,
+            cast_voices=req.cast_voices,
+            speaker_map=req.speaker_map,
+            tts_engine=req.tts_engine,
+        )
+    except Exception as e:
+        job["layers"]["voice"]["status"] = "error"
+        job_store.save(job)
+        raise HTTPException(500, str(e)) from e
+
+    voiceovers = _enrich_voiceovers(job_id, vo.get("voiceovers") or [], scenes)
+    job["layers"]["voice"].update(status="done", engine=vo["engine"], duration=vo["duration"])
+    job["speaker_map"] = req.speaker_map or {}
+    job["options"]["speaker_map"] = req.speaker_map or {}
+    job["voiceovers"] = voiceovers
+    job_store.save(job)
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "engine": vo["engine"],
+        "duration": vo["duration"],
+        "words": vo["words"],
+        "voiceovers": voiceovers,
+        "scene_audio_urls": [v["audio_url"] for v in voiceovers],
+        "master_wav": vo["master_wav"],
+        "audio_url": f"/api/jobs/{job_id}/assets/voice_master.wav",
+        "scenes": len(scenes),
+    }
+
+
+@router.post("/jobs/{job_id}/layer2-scene/{scene_idx}")
+def api_layer2_scene(job_id: str, scene_idx: int, req: Layer2SceneRequest):
+    """Re-record one scene (custom text/speaker/emotion/duration) and re-stitch voice_master.wav + words.json in seconds."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    _guard_idle(job)
+    jdir = Path(job["dir"])
+    script = _read_script(job)
+    scenes = script.get("scenes") or []
+    if scene_idx < 0 or scene_idx >= len(scenes):
+        raise HTTPException(400, f"Scene {scene_idx + 1} does not exist (storyboard has {len(scenes)} scenes).")
+
+    if req.text is not None:
+        scenes[scene_idx]["voiceover"] = req.text
+    if req.speaker is not None:
+        scenes[scene_idx]["speaker"] = req.speaker
+    if req.emotion is not None:
+        scenes[scene_idx]["expr"] = req.emotion
+    if req.duration is not None:
+        scenes[scene_idx]["duration"] = float(req.duration)
+    if req.speaker_map is not None:
+        job["speaker_map"] = req.speaker_map
+        job["options"]["speaker_map"] = req.speaker_map
+
+    # Persist the edited storyboard so a later "Run All" keeps the retake.
+    job["script"] = script
+    (jdir / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    lang = str(job["options"].get("lang") or "hinglish")
+    job["layers"]["voice"]["status"] = "running"
+    job_store.save(job)
+    try:
+        result = voice.retake_scene(
+            scenes=scenes,
+            scene_idx=scene_idx,
+            job_dir=jdir,
+            lang=lang,
+            cast_voices=req.cast_voices,
+            speaker_map=job.get("speaker_map") or {},
+            tts_engine=req.tts_engine,
+        )
+    except Exception as e:
+        job["layers"]["voice"]["status"] = "error"
+        job_store.save(job)
+        raise HTTPException(500, str(e)) from e
+
+    voiceovers = _enrich_voiceovers(job_id, result.get("voiceovers") or [], scenes)
+    job["layers"]["voice"].update(status="done", engine=result.get("engine"), duration=result.get("duration"))
+    job["voiceovers"] = voiceovers
+    job_store.save(job)
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "scene": scene_idx + 1,
+        "retake_index": result.get("retake_index"),
+        "engine": result.get("engine"),
+        "duration": result.get("duration"),
+        "words": result.get("words"),
+        "voiceovers": voiceovers,
+        "scene_audio_urls": [v["audio_url"] for v in voiceovers],
+        "master_wav": result.get("master_wav"),
+        "audio_url": f"/api/jobs/{job_id}/assets/voice_master.wav",
+    }
 
 
 @router.get("/jobs/{job_id}/video")
@@ -127,7 +549,12 @@ def api_job_video(job_id: str):
     mp4 = Path(job["dir"]) / "clips" / "final.mp4"
     if not mp4.is_file():
         raise HTTPException(404, "Video not rendered yet.")
-    return FileResponse(mp4, media_type="video/mp4", filename=f"leviathon-{job_id}.mp4")
+    return FileResponse(
+        mp4,
+        media_type="video/mp4",
+        filename=f"leviathon-{job_id}.mp4",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/jobs/{job_id}/thumbnail")
@@ -135,7 +562,298 @@ def api_job_thumbnail(job_id: str):
     job = job_store.get(job_id)
     if not job:
         raise HTTPException(404, "Job not found.")
-    thumb = Path(job["dir"]) / "thumbnail.jpg"
-    if not thumb.is_file():
-        raise HTTPException(404, "No thumbnail for this job.")
-    return FileResponse(thumb, media_type="image/jpeg")
+    jdir = Path(job["dir"])
+    for cand in (jdir / "clips" / "thumbnail.jpg", jdir / "clips" / "final.jpg", jdir / "thumbnail.jpg"):
+        if cand.is_file():
+            return FileResponse(cand, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    raise HTTPException(404, "No thumbnail for this job.")
+
+
+@router.post("/jobs/{job_id}/layer3-direct")
+def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
+    """Run the AI Shot Director on the stored storyboard and return the editable episode.json blueprint (no GPU time spent yet)."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    _guard_idle(job)
+    jdir = Path(job["dir"])
+    script = _read_script(job)
+    skill_ids = list(job["options"].get("skill_ids") or ["cartoon_3d_short"])
+    aspect = str(job["options"].get("aspect") or "9:16")
+
+    words_file = jdir / "words.json"
+    words: list[dict[str, Any]] = []
+    if words_file.is_file():
+        try:
+            words = json.loads(words_file.read_text(encoding="utf-8"))
+        except Exception:
+            words = []
+
+    total_dur = sum(float(s.get("duration") or 5.0) for s in (script.get("scenes") or [])) or 60.0
+    job["layers"]["visuals"]["status"] = "running"
+    job_store.save(job)
+    try:
+        blueprint = director.direct_episode(
+            script=script,
+            words=words,
+            total_duration=total_dur,
+            job_dir=jdir,
+            aspect=aspect,
+            fps=30,
+            skill_ids=skill_ids,
+        )
+    except Exception as e:
+        job["layers"]["visuals"]["status"] = "error"
+        job_store.save(job)
+        raise HTTPException(500, str(e)) from e
+
+    job["layers"]["visuals"].update(status="done", model=blueprint.get("_meta", {}).get("model"))
+    job["blueprint"] = blueprint
+    job_store.save(job)
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "blueprint": blueprint,
+        "shots": blueprint.get("shots", []),
+        "set_id": blueprint.get("set_id"),
+        "total_frames": blueprint.get("total_frames"),
+        "meta": blueprint.get("_meta", {}),
+        "catalog": ASSET_CATALOG,
+    }
+
+
+def _prepare_edited_episode(raw_ep: dict[str, Any], total_dur: float) -> dict[str, Any]:
+    """Convert frame-indexed shots (`a`/`b`) to seconds (`start_sec`/`end_sec`) so edits keep exact timing."""
+    ep = dict(raw_ep)
+    fps = int(ep.get("fps") or 30)
+    shots = []
+    for s in ep.get("shots") or []:
+        if not isinstance(s, dict):
+            continue
+        sc = dict(s)
+        if sc.get("start_sec") is None and sc.get("a") is not None:
+            sc["start_sec"] = round(float(sc["a"]) / max(1, fps), 3)
+            if sc.get("b") is not None:
+                sc["end_sec"] = round(float(sc["b"]) / max(1, fps), 3)
+            sc.pop("trigger_word_index", None)
+        shots.append(sc)
+    ep["shots"] = shots
+    return ep
+
+
+@router.post("/jobs/{job_id}/layer3-render")
+def api_layer3_render(job_id: str, req: Layer3RenderRequest):
+    """Render Layer 3 from the stored (optionally hand-edited) blueprint: draft 0.5x or HD 1.0x, local or GPU worker."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    _guard_idle(job)
+    jdir = Path(job["dir"])
+    script = _read_script(job)
+
+    quality = req.quality.lower()
+    if quality not in ("draft", "hd"):
+        quality = "hd"
+    if req.render_mode not in ("auto", "local", "colab", "kaggle"):
+        raise HTTPException(400, "render_mode must be auto, local, colab or kaggle.")
+
+    render_mode = req.render_mode if req.render_mode != "auto" else "auto"
+    aspect = str(job["options"].get("aspect") or "9:16")
+
+    words_file = jdir / "words.json"
+    words: list[dict[str, Any]] = []
+    if words_file.is_file():
+        try:
+            words = json.loads(words_file.read_text(encoding="utf-8"))
+        except Exception:
+            words = []
+
+    master_wav = jdir / "assets" / "voice_master.wav"
+    total_dur = sum(float(s.get("duration") or 5.0) for s in (script.get("scenes") or [])) or 60.0
+
+    # Accept a hand-edited blueprint; otherwise use existing episode.json or direct from storyboard.
+    if req.episode is not None:
+        prepared = _prepare_edited_episode(req.episode, total_dur)
+        blueprint = validate_blueprint(
+            prepared,
+            total_duration=total_dur,
+            words=words,
+            aspect=aspect,
+            fps=int(prepared.get("fps") or 30),
+        )
+        blueprint["_meta"] = {"model": "hand-edited", "provider": "user", "tokens": 0, "mode": "user_blueprint"}
+        (jdir / "episode.json").write_text(json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8")
+        job["blueprint"] = blueprint
+    elif (jdir / "episode.json").is_file():
+        blueprint = json.loads((jdir / "episode.json").read_text(encoding="utf-8"))
+    else:
+        blueprint = director.direct_episode(
+            script=script,
+            words=words,
+            total_duration=total_dur,
+            job_dir=jdir,
+            aspect=aspect,
+            fps=30,
+            skill_ids=list(job["options"].get("skill_ids") or ["cartoon_3d_short"]),
+        )
+
+    job["options"]["quality"] = quality
+    job["options"]["render_mode"] = render_mode
+    job["layers"]["visuals"]["status"] = "running"
+    job["layers"]["visuals"]["quality"] = quality
+
+    _update = _stage_writer(job)
+    _update(
+        status="running",
+        stage=f"Layer 3 · Rendering 3D ({quality.upper()})",
+        progress=LAYER3_START,
+        error=None,
+    )
+    try:
+        vis = remotion_renderer.render_blueprint(
+            blueprint=blueprint,
+            words=words,
+            job_dir=jdir,
+            master_wav=str(master_wav) if master_wav.is_file() else "",
+            render_mode=render_mode,
+            quality=quality,
+            on_progress=lambda f: _update(progress=LAYER3_START + LAYER3_SPAN * f),
+            on_stage=lambda s: _update(stage=f"Layer 3 - {s}"),
+        )
+        job["layers"]["visuals"].update(
+            status="done",
+            engine=vis["engine"],
+            render_mode=vis["render_mode"],
+            scale=vis.get("scale"),
+        )
+        _update(blueprint=vis["blueprint"], progress=1.0, status="done", stage="Ready", error=None)
+    except Exception as e:
+        (jdir / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
+        job["layers"]["visuals"]["status"] = "error"
+        _update(status="error", stage="Failed", error=str(e))
+        raise HTTPException(500, str(e)) from e
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "quality": quality,
+        "render_mode": vis["render_mode"],
+        "scale": vis.get("scale"),
+        "status": "done",
+        "blueprint": vis["blueprint"],
+        "video_url": f"/api/jobs/{job_id}/video",
+    }
+
+
+@router.post("/jobs/{job_id}/layer4-thumbnail")
+def api_layer4_thumbnail(job_id: str, req: Layer4Request):
+    """Extract a frame from final.mp4 and burn a bold High-CTR headline onto clips/final.jpg & clips/thumbnail.jpg via Pillow."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    _guard_idle(job)
+    jdir = Path(job["dir"])
+    final_mp4 = jdir / "clips" / "final.mp4"
+    if not final_mp4.is_file():
+        raise HTTPException(409, "No rendered MP4 yet — render Layer 3 first.")
+
+    script = _read_script(job)
+    text = req.text if req.text is not None else str(script.get("thumbnail_text") or job["options"].get("topic") or "")
+    at_sec = req.at_sec
+    if at_sec is None or at_sec < 0:
+        dur = float(probe(final_mp4).get("duration") or 4.0)
+        at_sec = round(min(max(0.5, dur * 0.25), max(0.5, dur - 0.5)), 2)
+
+    thumb_path = jdir / "clips" / "thumbnail.jpg"
+    final_jpg = jdir / "clips" / "final.jpg"
+    try:
+        tg = thumbnail_layer.render_thumbnail(
+            video=final_mp4, out_jpg=thumb_path, text=text, at_sec=at_sec, width=1080,
+        )
+    except Exception:
+        from ...core.media import extract_frame
+
+        if not extract_frame(final_mp4, thumb_path, at_sec=max(0.0, float(at_sec)), width=1080):
+            raise HTTPException(500, "Could not extract a frame for the thumbnail.")
+        tg = {"width": 1080, "height": 1920, "text": text, "at_sec": round(float(at_sec), 3)}
+
+    shutil.copy2(thumb_path, final_jpg)
+    script["thumbnail_text"] = text
+    (jdir / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
+    job["script"] = script
+    job["layers"]["thumbnail"].update(status="done", engine="pillow-headline")
+    job["thumbnail_text"] = text
+    job["thumbnail_url"] = f"/api/jobs/{job_id}/thumbnail"
+    job_store.save(job)
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "thumbnail_url": f"/api/jobs/{job_id}/thumbnail",
+        "thumbnail_text": text,
+        "at_sec": tg.get("at_sec"),
+        "width": tg.get("width"),
+        "height": tg.get("height"),
+    }
+
+
+@router.post("/jobs/{job_id}/layer5-publish")
+def api_layer5_publish(job_id: str, req: Layer5Request):
+    """Generate the YouTube + Instagram publish pack from the stored storyboard."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    _guard_idle(job)
+    script = _read_script(job)
+    skill_ids = list(req.skill_ids or job["options"].get("skill_ids") or DEFAULT_SKILLS)
+    lang = str(job["options"].get("lang") or "hinglish")
+
+    job["layers"]["publish"]["status"] = "running"
+    job_store.save(job)
+    pub = publish.optimize_publish_pack(
+        topic=str(job["options"].get("topic") or ""),
+        script=script,
+        lang=lang,
+        skill_ids=skill_ids,
+    )
+    job["layers"]["publish"].update(status="done", model=pub["model"])
+    job["seo"] = pub["pack"]
+    job_store.save(job)
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "pack": pub["pack"],
+        "model": pub["model"],
+        "provider": pub["provider"],
+        "tokens": pub["tokens"],
+    }
+
+
+@router.put("/jobs/{job_id}/seo")
+def api_save_seo(job_id: str, req: SaveSeoRequest):
+    """Persist user edits to the YouTube + Instagram publish pack."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    _guard_idle(job)
+    job["seo"] = req.pack
+    job_store.save(job)
+    return {"ok": True, "job_id": job_id, "pack": req.pack}
+
+
+@router.get("/jobs/{job_id}/assets/{filename}")
+def api_job_asset(job_id: str, filename: str):
+    """Serve a job asset (e.g. voice_master.wav or scene_01_norm.wav) for inline playback."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    if Path(filename).name != filename or ".." in filename:
+        raise HTTPException(400, "Invalid asset filename.")
+    assets_dir = (Path(job["dir"]) / "assets").resolve()
+    asset = (assets_dir / filename).resolve()
+    if asset.parent != assets_dir or not asset.is_file():
+        raise HTTPException(404, "Asset not found.")
+    media = "audio/wav" if filename.lower().endswith(".wav") else "audio/mpeg"
+    return FileResponse(asset, media_type=media, filename=filename, headers={"Cache-Control": "no-store"})

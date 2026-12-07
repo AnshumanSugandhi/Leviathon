@@ -20,7 +20,7 @@ const DEFAULT_SKILLS = ["cartoon_3d_short", "ig_reel", "youtube_shorts"];
 const HEADINGS: Record<Workspace, { title: string; sub: string }> = {
   studio: {
     title: "Studio",
-    sub: "Five layers, one click: script → cast voiceover → 3D render → thumbnail → publish pack.",
+    sub: "Step through all 5 layers interactively (01 Story → 05 Publish) or run every layer in one click.",
   },
   editor: {
     title: "Frame Editor",
@@ -180,13 +180,17 @@ export const App: React.FC = () => {
         {workspace === "studio" && (
           <StudioWorkspace
             skills={skills}
+            selectedSkills={selectedSkills}
+            onToggleSkill={toggleSkill}
             voices={voices}
             worker={worker}
+            jobs={jobs}
             latestJob={latestJob}
             onLaunched={(job) => {
               setActiveJobId(job.id);
               refreshJobs();
             }}
+            onRefreshJobs={refreshJobs}
             onOpenEditor={openEditor}
             notify={notify}
           />

@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import json
+import shutil
 import traceback
 from pathlib import Path
 from typing import Any
 
 from .core.jobs import job_store
+from .core.media import probe
 from .engines.remotion_3d import director
 from .engines.remotion_3d import renderer as remotion_renderer
-from .layers import publish, story, voice
+from .engines.remotion_3d.schema import validate_blueprint
+from .layers import publish, story, thumbnail as thumbnail_layer, voice
 
 # Layer 3 alone occupies most of the wall clock, so its slice of the progress bar is wide.
 LAYER3_START = 0.50
@@ -49,8 +52,11 @@ def run_pipeline(job: dict[str, Any]) -> None:
         job["layers"]["story"]["skills"] = skill_ids
         _update(status="running", stage="Layer 1 · Writing Script with Active Skills", progress=0.08)
 
-        if o.get("script"):
-            script = o["script"]
+        # A draft job from the Studio stepper already carries the hand-edited storyboard: never
+        # overwrite it with a fresh LLM script when the user clicks "Run All 5 Layers".
+        existing_script = job.get("script") if isinstance(job.get("script"), dict) else o.get("script")
+        if isinstance(existing_script, dict) and existing_script.get("scenes"):
+            script = existing_script
             job["layers"]["story"].update(status="done", model="custom-script")
         else:
             script, model, prov, _ = story.generate_storyboard(
@@ -65,6 +71,8 @@ def run_pipeline(job: dict[str, Any]) -> None:
                 notes=str(o.get("notes") or ""),
             )
             job["layers"]["story"].update(status="done", model=f"{prov}/{model}")
+        job["script"] = script
+        (jdir / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
         _update(script=script, title=script.get("title") or job["title"], progress=0.22)
 
         # Layer 2: Expressive Multi-Cast Voiceover + Word Timing
@@ -75,9 +83,15 @@ def run_pipeline(job: dict[str, Any]) -> None:
             job_dir=jdir,
             lang=lang,
             cast_voices=o.get("cast_voices"),
-            speaker_map=o.get("speaker_map"),
+            speaker_map=o.get("speaker_map") or job.get("speaker_map"),
             on_progress=lambda f: _update(progress=0.28 + 0.18 * f),
         )
+        jid = job["id"]
+        for item in vo.get("voiceovers") or []:
+            fname = Path(str(item.get("path") or "")).name
+            if fname:
+                item["audio_url"] = f"/api/jobs/{jid}/assets/{fname}"
+        job["voiceovers"] = vo.get("voiceovers") or []
         job["layers"]["voice"].update(status="done", engine=vo["engine"], duration=vo["duration"])
         _update(progress=0.46)
 
@@ -109,17 +123,33 @@ def run_pipeline(job: dict[str, Any]) -> None:
         )
         _update(blueprint=vis["blueprint"], progress=0.88)
 
-        # Layer 4: Thumbnail (frame extract from the rendered MP4)
-        _update(stage="Layer 4 · Extracting Thumbnail", progress=0.90)
-        thumb = Path(vis["final_mp4"]).parent.parent / "thumbnail.jpg"
-        from .core.media import extract_frame
+        # Layer 4: Thumbnail (frame extract + bold High-CTR headline burned in with Pillow)
+        _update(stage="Layer 4 · Cooking Thumbnail", progress=0.90)
+        final_mp4 = Path(vis["final_mp4"])
+        thumb_path = jdir / "clips" / "thumbnail.jpg"
+        try:
+            tg = thumbnail_layer.render_thumbnail(
+                video=final_mp4,
+                out_jpg=thumb_path,
+                text=str(script.get("thumbnail_text") or str(o.get("topic") or "") or ""),
+                at_sec=1.0,
+                width=1080,
+            )
+            shutil.copy2(thumb_path, jdir / "clips" / "final.jpg")
+            job["layers"]["thumbnail"].update(status="done", engine="pillow-headline", duration=tg.get("height") or 0)
+            _update(thumbnail_url=f"/api/jobs/{job['id']}/thumbnail", progress=0.92)
+        except Exception:
+            # Fall back to a plain frame extract so Layer 5 still has something to show.
+            thumb_path = jdir / "thumbnail.jpg"
+            from .core.media import extract_frame
 
-        extract_frame(Path(vis["final_mp4"]), thumb, at_sec=1.0)
-        job["layers"]["thumbnail"].update(status="done" if thumb.is_file() else "pending", engine="frame-extract")
+            extract_frame(final_mp4, thumb_path, at_sec=1.0)
+            job["layers"]["thumbnail"].update(status="done", engine="frame-extract")
+            _update(thumbnail_url=f"/api/jobs/{job['id']}/thumbnail" if thumb_path.is_file() else "", progress=0.92)
 
         # Layer 5: YouTube + Instagram Publish Pack
         job["layers"]["publish"]["status"] = "running"
-        _update(stage="Layer 5 · Generating YouTube & Instagram Publish Pack", progress=0.92)
+        _update(stage="Layer 5 · Generating YouTube & Instagram Publish Pack", progress=0.94)
         pub = publish.optimize_publish_pack(
             topic=str(o.get("topic") or ""),
             script=script,

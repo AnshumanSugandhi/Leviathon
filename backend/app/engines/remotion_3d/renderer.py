@@ -96,6 +96,68 @@ def _local_render(props_file: Path, job_dir: Path, raw_mp4: Path, scale: float) 
         shutil.rmtree(remotion_tmp, ignore_errors=True)
 
 
+def _write_props(
+    blueprint: dict[str, Any],
+    words: list[dict[str, Any]],
+    job_dir: Path,
+    master_wav: str = "",
+    reset_style: bool = False,
+) -> Path:
+    """Write remotion_props.json + mix.wav from a validated blueprint and word timeline."""
+    job_dir = Path(job_dir)
+    props_file = job_dir / "remotion_props.json"
+    caption = dict(DEFAULT_CAPTION_CONFIG)
+    fx = dict(DEFAULT_FX_CONFIG)
+    # A blueprint re-render from the Studio stepper must not wipe captions/FX the user already
+    # restyled in the Frame Editor; a fresh full-pipeline render starts from the defaults.
+    if not reset_style and props_file.is_file():
+        try:
+            old = json.loads(props_file.read_text(encoding="utf-8"))
+            if isinstance(old.get("captionConfig"), dict):
+                caption = old["captionConfig"]
+            if isinstance(old.get("fxConfig"), dict):
+                fx = old["fxConfig"]
+        except Exception:
+            pass
+    props_file.write_text(
+        json.dumps(
+            {
+                "blueprint": blueprint,
+                "words": words,
+                "captionConfig": caption,
+                "fxConfig": fx,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    _mix_audio(Path(master_wav) if master_wav else None, blueprint, job_dir / "mix.wav")
+    return props_file
+
+
+def render_blueprint(
+    blueprint: dict[str, Any],
+    words: list[dict[str, Any]],
+    job_dir: Path,
+    master_wav: str = "",
+    render_mode: str = "auto",
+    quality: str = "hd",
+    on_progress: Callable[[float], None] | None = None,
+    on_stage: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Render an already-directed (optionally hand-edited) episode.json without re-running the LLM."""
+    job_dir = Path(job_dir).resolve()
+    job_dir.mkdir(parents=True, exist_ok=True)
+    _write_props(blueprint, words, job_dir, master_wav=master_wav, reset_style=False)
+    return render_from_props(
+        job_dir=job_dir,
+        quality=quality,
+        render_mode=render_mode,
+        on_progress=on_progress,
+        on_stage=on_stage,
+    )
+
+
 def render_from_props(
     job_dir: Path,
     quality: str = "hd",
@@ -225,21 +287,7 @@ def render_episode(
     if on_progress:
         on_progress(0.28)
 
-    props_file = job_dir / "remotion_props.json"
-    props_file.write_text(
-        json.dumps(
-            {
-                "blueprint": blueprint,
-                "words": words,
-                # Written explicitly so the Frame Editor can read back the exact values it edits.
-                "captionConfig": dict(DEFAULT_CAPTION_CONFIG),
-                "fxConfig": dict(DEFAULT_FX_CONFIG),
-            }
-        ),
-        encoding="utf-8",
-    )
-    _mix_audio(Path(master_wav) if master_wav else None, blueprint, job_dir / "mix.wav")
-
+    _write_props(blueprint, words, job_dir, master_wav=master_wav, reset_style=True)
     def _scaled(f: float) -> None:
         # Re-map render progress (0..1) into the Layer 3 slice of the job progress bar.
         if on_progress:
