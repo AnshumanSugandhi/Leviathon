@@ -678,7 +678,11 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
         except Exception:
             words = []
 
-    total_dur = sum(float(s.get("duration") or 5.0) for s in (script.get("scenes") or [])) or 60.0
+    voiceovers = job.get("voiceovers") or []
+    master_wav = jdir / "assets" / "voice_master.wav"
+    total_dur = remotion_renderer.resolve_episode_duration(
+        jdir, script, voiceovers=voiceovers, master_wav=str(master_wav) if master_wav.is_file() else "",
+    )
     job["layers"]["visuals"]["status"] = "running"
     job_store.save(job)
     try:
@@ -690,6 +694,7 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
             aspect=aspect,
             fps=30,
             skill_ids=skill_ids,
+            voiceovers=voiceovers,
         )
     except Exception as e:
         job["layers"]["visuals"]["status"] = "error"
@@ -758,8 +763,11 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
         except Exception:
             words = []
 
+    voiceovers = job.get("voiceovers") or []
     master_wav = jdir / "assets" / "voice_master.wav"
-    total_dur = sum(float(s.get("duration") or 5.0) for s in (script.get("scenes") or [])) or 60.0
+    total_dur = remotion_renderer.resolve_episode_duration(
+        jdir, script, voiceovers=voiceovers, master_wav=str(master_wav) if master_wav.is_file() else "",
+    )
 
     # Accept a hand-edited blueprint; otherwise use existing episode.json or direct from storyboard.
     if req.episode is not None:
@@ -785,6 +793,7 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
             aspect=aspect,
             fps=30,
             skill_ids=list(job["options"].get("skill_ids") or ["cartoon_3d_short"]),
+            voiceovers=voiceovers,
         )
 
     job["options"]["quality"] = quality

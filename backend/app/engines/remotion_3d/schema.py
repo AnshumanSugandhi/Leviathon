@@ -7,6 +7,7 @@ models only need to output a validated JSON EpisodeBlueprint.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 ASSET_CATALOG = {
     "sets": {
@@ -155,8 +156,8 @@ class EpisodeBlueprint:
 
 DEFAULT_CONTRAST_CAST = [
     {"id": "bunty", "role": "protagonist", "outfit_color": "#E05A36", "hat": "curly", "scale": 1.0},
-    {"id": "boss", "role": "authority", "outfit_color": "#2B4C7E", "hat": "bald", "scale": 1.06},
-    {"id": "coworker", "role": "coworker", "outfit_color": "#2E8B57", "hat": "bun", "scale": 0.98},
+    {"id": "boss", "role": "authority", "outfit_color": "#2B4C7E", "hat": "short", "scale": 1.06},
+    {"id": "coworker", "role": "coworker", "outfit_color": "#2E8B57", "hat": "short", "scale": 0.98},
 ]
 
 # 180-degree screen-direction priority for two-shots: bunty (left) -> coworker -> boss (right).
@@ -180,8 +181,43 @@ TIGHT_INDOOR_ANCHORS = {
 }
 
 
+def build_scene_windows(
+    script: dict[str, Any],
+    voiceovers: list[dict[str, Any]] | None = None,
+    total_duration: float = 60.0,
+) -> list[dict[str, Any]]:
+    """Compute exact [start_sec, end_sec, speaker, expr, action] windows from Layer 2 voiceovers + Layer 1 script."""
+    scenes = script.get("scenes") or []
+    vos = voiceovers or []
+    windows: list[dict[str, Any]] = []
+    cursor = 0.0
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        if i < len(vos) and float(vos[i].get("duration") or 0.0) > 0:
+            dur = float(vos[i]["duration"])
+        else:
+            dur = max(1.0, float(sc.get("duration") or 5.0))
+        start_s = round(cursor, 3)
+        end_s = round(cursor + dur, 3)
+        cursor += dur
+        raw_spk = str(sc.get("speaker") or (vos[i].get("role") if i < len(vos) else "") or "narrator").strip().lower()
+        windows.append({
+            "scene": i + 1,
+            "start_sec": start_s,
+            "end_sec": end_s,
+            "speaker": raw_spk,
+            "expr": str(sc.get("expr") or "neutral").strip().lower(),
+            "action": str(sc.get("action") or "talk").strip().lower(),
+        })
+    if windows and total_duration > windows[-1]["end_sec"]:
+        windows[-1]["end_sec"] = round(float(total_duration), 3)
+    return windows
+
+
 def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | None = None,
-                       aspect: str = "9:16", fps: int = 30) -> dict:
+                       aspect: str = "9:16", fps: int = 30,
+                       scene_windows: list[dict[str, Any]] | None = None) -> dict:
     """Validate, clamp, and snap an LLM-generated EpisodeBlueprint to exact frame math.
 
     Guarantees:
@@ -226,6 +262,15 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                 cast.append(dict(member))
                 seen_cast.add(member["id"])
 
+    # Ensure every named scene speaker (bunty, boss, coworker) exists in cast so 1-to-1 locks never fail.
+    for w in (scene_windows or []):
+        spk = str(w.get("speaker") or "").strip().lower()
+        if spk in ("bunty", "boss", "coworker") and spk not in seen_cast:
+            default_member = next((m for m in DEFAULT_CONTRAST_CAST if m["id"] == spk), None)
+            if default_member:
+                cast.append(dict(default_member))
+                seen_cast.add(spk)
+
     raw_shots = raw.get("shots") if isinstance(raw.get("shots"), list) else []
     if not raw_shots:
         raw_shots = [{
@@ -236,10 +281,29 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
 
     words = words or []
     cleaned_shots = []
-    n_shots = len(raw_shots)
-    for i, s in enumerate(raw_shots):
-        if not isinstance(s, dict):
-            continue
+    windows = [w for w in (scene_windows or []) if isinstance(w, dict)]
+    if windows:
+        # 1-to-1 lock: exactly one shot per Layer 2 scene audio window.
+        shot_sources: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+        for i, w in enumerate(windows):
+            if i < len(raw_shots) and isinstance(raw_shots[i], dict):
+                src = raw_shots[i]
+            else:
+                mid = (float(w.get("start_sec") or 0.0) + float(w.get("end_sec") or total_dur)) / 2.0
+                src = next(
+                    (
+                        rs for rs in raw_shots
+                        if isinstance(rs, dict)
+                        and float(rs.get("start_sec") or 0.0) <= mid <= float(rs.get("end_sec") or total_dur)
+                    ),
+                    raw_shots[-1] if isinstance(raw_shots[-1], dict) else {},
+                )
+            shot_sources.append((src, w))
+    else:
+        shot_sources = [(s, None) for s in raw_shots if isinstance(s, dict)]
+
+    n_shots = max(1, len(shot_sources))
+    for i, (s, win) in enumerate(shot_sources):
         set_id = str(s.get("set_id") or default_set).strip()
         if set_id not in valid_sets:
             set_id = default_set
@@ -251,12 +315,19 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         if cam not in valid_cams:
             cam = "medium_two_shot"
 
-        # Snap start frame 2 frames before trigger word if provided and valid
-        start_s = float(s.get("start_sec") if s.get("start_sec") is not None else (i * total_dur / n_shots))
-        tw = s.get("trigger_word_index")
-        if isinstance(tw, int) and 0 <= tw < len(words):
-            start_s = max(0.0, float(words[tw].get("s", start_s)) - (2.0 / fps))
-        start_f = max(0, min(total_frames - 15, int(round(start_s * fps))))
+        if win is not None:
+            start_s = float(win.get("start_sec") or 0.0)
+            end_s = float(win.get("end_sec") or total_dur)
+            start_f = max(0, min(total_frames - 12, int(round(start_s * fps))))
+            end_f = max(start_f + 12, min(total_frames, int(round(end_s * fps))))
+        else:
+            # Snap start frame 2 frames before trigger word if provided and valid
+            start_s = float(s.get("start_sec") if s.get("start_sec") is not None else (i * total_dur / n_shots))
+            tw = s.get("trigger_word_index")
+            if isinstance(tw, int) and 0 <= tw < len(words):
+                start_s = max(0.0, float(words[tw].get("s", start_s)) - (2.0 / fps))
+            start_f = max(0, min(total_frames - 15, int(round(start_s * fps))))
+            end_f = total_frames
 
         # Enforce DOF rules from style bible: sharp on wides/aerials, 10-16px on CU/MS
         default_dof = 0.0 if cam in ("establishing_wide", "aerial_drop") else (13.0 if cam == "closeup_eyes" else 9.0)
@@ -301,6 +372,67 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
 
         primary_anchor = actors[0]["anchor"]
 
+        # Guarantee speaking character presence when scene_windows locks this shot 1-to-1.
+        if win is not None:
+            win_spk = str(win.get("speaker") or "narrator").strip().lower()
+            win_expr = str(win.get("expr") or "neutral").strip().lower()
+            if win_expr not in valid_exprs:
+                win_expr = "neutral"
+            win_act = str(win.get("action") or "talk").strip().lower()
+            if win_act not in valid_actions:
+                win_act = "talk"
+
+            if win_spk in ("boss", "coworker", "bunty"):
+                existing_idx = next((idx for idx, a in enumerate(actors) if a["cast_id"] == win_spk), None)
+                if existing_idx is None:
+                    if win_spk in ("boss", "coworker"):
+                        if len(actors) == 1 and actors[0]["cast_id"] == "bunty":
+                            actors.append({
+                                "cast_id": win_spk,
+                                "anchor": primary_anchor,
+                                "expression": win_expr,
+                                "action": "talk" if win_act == "idle" else win_act,
+                                "facing": "left",
+                            })
+                        elif len(actors) == 1:
+                            actors[0]["cast_id"] = win_spk
+                            existing_idx = 0
+                        else:
+                            actors[1]["cast_id"] = win_spk
+                            existing_idx = 1
+                    else:  # bunty
+                        if len(actors) == 1 and actors[0]["cast_id"] in ("boss", "coworker"):
+                            actors.insert(0, {
+                                "cast_id": "bunty",
+                                "anchor": primary_anchor,
+                                "expression": win_expr,
+                                "action": "talk" if win_act == "idle" else win_act,
+                                "facing": "right",
+                            })
+                        else:
+                            actors[0]["cast_id"] = "bunty"
+                            existing_idx = 0
+                    used_cast.add(win_spk)
+                target_idx = existing_idx if existing_idx is not None else next(
+                    (idx for idx, a in enumerate(actors) if a["cast_id"] == win_spk), 0
+                )
+                actors[target_idx]["expression"] = win_expr
+                actors[target_idx]["action"] = "talk" if win_act == "idle" else win_act
+            else:
+                # Narrator line: show bunty (or two-shot with bunty); mouths stay closed in EpisodePlayer.
+                if "bunty" not in {a["cast_id"] for a in actors} and "bunty" in {c["id"] for c in cast}:
+                    if len(actors) == 1 and actors[0]["cast_id"] in ("boss", "coworker"):
+                        actors.insert(0, {
+                            "cast_id": "bunty",
+                            "anchor": primary_anchor,
+                            "expression": win_expr,
+                            "action": "idle",
+                            "facing": "right",
+                        })
+                    else:
+                        actors[0]["cast_id"] = "bunty"
+                        actors[0]["expression"] = win_expr
+
         # Enforce two-shots on boss_cabin / conference_table and two-shot camera presets,
         # staging the second character on the exact same primary anchor.
         needs_two_shot = cam in ("medium_two_shot", "over_shoulder") or any(
@@ -334,6 +466,8 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             actors[1]["anchor"] = primary_anchor
             actors[0]["facing"] = "right"
             actors[1]["facing"] = "left"
+        elif len(actors) == 1:
+            actors[0]["facing"] = "camera"
 
         # Restrict walk/march/run to open-space anchors; remap on tight indoor anchors so actors never walk into desks/glass.
         for a in actors:
@@ -345,7 +479,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         cleaned_shots.append({
             "id": str(s.get("id") or f"shot_{i+1:02d}")[:24],
             "a": start_f,
-            "b": total_frames,  # patched below for strict contiguity
+            "b": end_f,  # patched below for strict contiguity
             "set_id": set_id,
             "light": light,
             "camera_preset": cam,
@@ -384,8 +518,8 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         cleaned_shots[i - 1]["b"] = cleaned_shots[i]["a"]
     cleaned_shots[-1]["b"] = total_frames
 
-    # Rotate solo-actor shots when the episode collapsed onto one solo character (never swap 2-shot sides).
-    if len(cast) >= 2 and len(cleaned_shots) >= 2:
+    # Rotate solo-actor shots when the episode collapsed onto one solo character (never when scene_windows locked speakers).
+    if not windows and len(cast) >= 2 and len(cleaned_shots) >= 2:
         cast_ids = [c["id"] for c in cast]
         solo_shots = [sh for sh in cleaned_shots if len(sh.get("actors") or []) == 1]
         distinct_across_episode = {

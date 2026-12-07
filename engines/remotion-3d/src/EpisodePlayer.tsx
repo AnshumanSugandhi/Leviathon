@@ -573,13 +573,17 @@ const WorldStage: React.FC<WorldStageProps> = ({
           Boolean(activeSpeaker) &&
           activeSpeaker !== "narrator" &&
           actor.cast_id.toLowerCase() === activeSpeaker;
+        const actorCount = actorPlacements.length;
+        const effectiveActor = actorCount === 1 ? { ...actor, facing: "camera" } : actor;
         if (useRoundfolk) {
           return (
             <RoundfolkActor
               key={`${actor.cast_id}-${idx}`}
-              actor={actor}
+              actor={effectiveActor}
               member={member}
               position={position}
+              actorCount={actorCount}
+              actorIndex={idx}
               frame={frame}
               localFrame={localFrame}
               fps={fps}
@@ -594,7 +598,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
         return (
           <ActorCard
             key={`${actor.cast_id}-${idx}`}
-            actor={actor}
+            actor={effectiveActor}
             member={member}
             position={position}
             light={light}

@@ -7,7 +7,7 @@ from typing import Any
 
 from ...core.llm import call_json_llm
 from ...skills.registry import compose_layer_instructions
-from .schema import ASSET_CATALOG, validate_blueprint
+from .schema import ASSET_CATALOG, build_scene_windows, validate_blueprint
 
 
 def direct_episode(
@@ -19,12 +19,15 @@ def direct_episode(
     fps: int = 30,
     skill_ids: list[str] | None = None,
     model_override: str = "",
+    voiceovers: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     scenes = script.get("scenes") or []
     title = str(script.get("title") or "Untitled Short").strip()
+    scene_windows = build_scene_windows(script, voiceovers=voiceovers, total_duration=total_duration)
     narration_summary = "\n".join(
-        f"- Scene {i+1} (~{s.get('duration', 5)}s, speaker={s.get('speaker', 'narrator')}, "
-        f"expr={s.get('expr', 'neutral')}, action={s.get('action', 'talk')}): "
+        f"- Scene {i+1} [{scene_windows[i]['start_sec']:.2f}s–{scene_windows[i]['end_sec']:.2f}s, "
+        f"speaker={scene_windows[i]['speaker']}, expr={scene_windows[i]['expr']}, "
+        f"action={scene_windows[i]['action']}]: "
         f"{s.get('voiceover', '')} | Visual: {s.get('prompt', '')}"
         for i, s in enumerate(scenes)
     )
@@ -63,7 +66,7 @@ AVAILABLE 3D ENGINE CATALOG:
 {catalog_summary}
 
 MANDATORY DIRECTION RULES:
-1. Create 8 to 14 rhythmic shots covering 0.0s to {total_duration:.1f}s cleanly. Frame 0 (`shot_01`) MUST start immediately in a strong visual hook pose (no fade-in, `flash_at_start: false`).
+1. Create EXACTLY {len(scenes)} shots locked 1-to-1 to Scene 1..Scene {len(scenes)} using the exact `[start_sec–end_sec]` windows above covering 0.0s to {total_duration:.2f}s cleanly. Frame 0 (`shot_01`) MUST start immediately in a strong visual hook pose (no fade-in, `flash_at_start: false`).
 2. Put a white flash (`flash_at_start: true`) on shot 2 right after the opening hook.
 3. Vary camera presets (`establishing_wide` -> `medium_two_shot` -> `closeup_eyes` -> `tracking_side` -> `low_hero`) and use `impact_kick: true` on dramatic reveals.
 4. Set `trigger_word_index` to the exact word index where each shot lands.
@@ -94,7 +97,14 @@ ACTING RULES:
     )
     if isinstance(raw, dict):
         raw.setdefault("style", "roundfolk_3d")
-    blueprint = validate_blueprint(raw, total_duration=total_duration, words=words, aspect=aspect, fps=fps)
+    blueprint = validate_blueprint(
+        raw,
+        total_duration=total_duration,
+        words=words,
+        aspect=aspect,
+        fps=fps,
+        scene_windows=scene_windows,
+    )
     blueprint["_meta"] = {"model": model, "provider": provider, "tokens": tokens, "skills": skill_ids or []}
 
     (Path(job_dir) / "episode.json").write_text(json.dumps(blueprint, indent=2), encoding="utf-8")

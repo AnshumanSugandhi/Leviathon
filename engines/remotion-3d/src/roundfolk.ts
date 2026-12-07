@@ -18,10 +18,18 @@ const ROLE_COLORS: Record<string, string> = {
 
 const ROLE_HAIR: Record<string, HairStyle> = {
   bunty: "curly",
-  boss: "bald",
-  coworker: "bun",
-  female: "bun",
+  boss: "short",
+  coworker: "short",
+  female: "short",
   narrator: "short",
+};
+
+const ROLE_HAIR_COLORS: Record<string, string> = {
+  bunty: "#2b2229",
+  boss: "#2c303a",
+  coworker: "#4a3228",
+  female: "#4a3228",
+  narrator: "#2b2229",
 };
 
 let cachedGradientMap: THREE.DataTexture | null = null;
@@ -64,12 +72,17 @@ function blinkFactor(frame: number, seed: number): number {
 }
 
 function resolveHairStyle(castId: string, hat: string | undefined, seed: number): HairStyle {
-  const h = String(hat || "").toLowerCase();
-  if (h === "short" || h === "curly" || h === "bun" || h === "bald") return h;
   const id = castId.toLowerCase();
   if (ROLE_HAIR[id]) return ROLE_HAIR[id];
-  const styles: HairStyle[] = ["short", "curly", "bun", "bald"];
+  const h = String(hat || "").toLowerCase();
+  if (h === "short" || h === "curly" || h === "bun" || h === "bald") return h;
+  const styles: HairStyle[] = ["short", "curly"];
   return styles[seed % styles.length];
+}
+
+function resolveHairColor(castId: string): string {
+  const id = castId.toLowerCase();
+  return ROLE_HAIR_COLORS[id] || "#2b2229";
 }
 
 function resolveOutfitColor(castId: string, memberColor: string | undefined): string {
@@ -383,6 +396,8 @@ export interface RoundfolkActorProps {
   actor: ShotActor;
   member: CastMember | undefined;
   position: Vec3;
+  actorCount?: number;
+  actorIndex?: number;
   frame: number;
   localFrame: number;
   fps: number;
@@ -396,15 +411,25 @@ export interface RoundfolkActorProps {
 /** Build the complete 3D Roundfolk rig and return the root Group + cleanup function. */
 function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; dispose: () => void } {
   const { actor, member, position, frame, localFrame, fps, t, isSpeaking, impactKick, isOpenWalkAnchor, cameraPos } = props;
+  const actorCount = props.actorCount ?? 1;
+  const actorIndex = props.actorIndex ?? 0;
+  const isSolo = actorCount <= 1;
   const seed = hashSeed(actor.cast_id);
   const scale = member?.scale ?? 1.0;
   const outfitHex = resolveOutfitColor(actor.cast_id, member?.outfit_color);
   const hairStyle = resolveHairStyle(actor.cast_id, member?.hat, seed);
+  const hairHex = resolveHairColor(actor.cast_id);
   const toonGrad = getToonGradient();
 
   const action = String(actor.action || "idle").toLowerCase();
   const expr = String(actor.expression || "neutral").toLowerCase();
-  const facing = String(actor.facing || "camera").toLowerCase();
+  const facing = isSolo
+    ? "camera"
+    : actorCount === 2
+      ? actorIndex === 0
+        ? "right"
+        : "left"
+      : String(actor.facing || "camera").toLowerCase();
   const walkOffsetX = action === "walk" && isOpenWalkAnchor ? (t - 0.5) * 1.6 : 0;
   const worldX = position[0] + walkOffsetX;
 
@@ -440,8 +465,21 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   const walkSwing = isWalking ? Math.sin(localFrame * 0.28) : 0;
   const walkBob = isWalking ? Math.abs(Math.sin(localFrame * 0.28)) * 0.055 : 0;
 
-  const bodyYaw = facing === "right" ? 0.38 : facing === "left" ? -0.38 : Math.sin(timeSec * 0.7 + seed) * 0.05;
-  const headYaw = facing === "right" ? 0.14 : facing === "left" ? -0.14 : Math.sin(timeSec * 1.1 + seed) * 0.06;
+  const idleTurn = Math.sin(timeSec * 0.7 + seed) * 0.05;
+  const bodyYaw = isSolo
+    ? Math.max(-0.14, Math.min(0.14, idleTurn))
+    : facing === "right"
+      ? 0.28
+      : facing === "left"
+        ? -0.28
+        : idleTurn;
+  const headYaw = isSolo
+    ? Math.sin(timeSec * 1.1 + seed) * 0.05
+    : facing === "right"
+      ? 0.06
+      : facing === "left"
+        ? -0.06
+        : Math.sin(timeSec * 1.1 + seed) * 0.05;
   const headNod = isSpeaking
     ? Math.sin(frame * 0.45) * 0.065
     : expr === "shocked" || expr === "panicked"
@@ -488,7 +526,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   const outlineMat = track(
     new THREE.MeshBasicMaterial({ color: INK_HEX, side: THREE.BackSide, toneMapped: false }),
   );
-  const hairMat = track(new THREE.MeshToonMaterial({ color: "#2b2229", gradientMap: toonGrad }));
+  const hairMat = track(new THREE.MeshToonMaterial({ color: hairHex, gradientMap: toonGrad }));
 
   // 3D Legs + Rounded Shoes touching y = 0
   const legGeo = track(new THREE.CapsuleGeometry(0.09, 0.28, 6, 14));
@@ -609,11 +647,11 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   headGroup.add(faceMesh);
 
   // High-placed 3D Hair
-  if (hairStyle === "short") {
-    const hg = track(new THREE.SphereGeometry(0.32, 20, 14));
+  if (hairStyle === "short" || hairStyle === "bun") {
+    const hg = track(new THREE.SphereGeometry(0.36, 24, 16));
     const hm = noink(new THREE.Mesh(hg, hairMat));
-    hm.position.set(0, 0.34, -0.02);
-    hm.scale.set(1.1, 0.48, 1.05);
+    hm.position.set(0, 0.28, -0.02);
+    hm.scale.set(1.06, 0.54, 1.04);
     hm.castShadow = true;
     headGroup.add(hm);
   } else if (hairStyle === "curly") {
@@ -633,18 +671,6 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
       curlyGroup.add(cm);
     }
     headGroup.add(curlyGroup);
-  } else if (hairStyle === "bun") {
-    const capGeo = track(new THREE.SphereGeometry(0.31, 20, 14));
-    const capMesh = noink(new THREE.Mesh(capGeo, hairMat));
-    capMesh.position.set(0, 0.33, -0.02);
-    capMesh.scale.set(1.08, 0.44, 1.02);
-    headGroup.add(capMesh);
-
-    const bunGeo = track(new THREE.SphereGeometry(0.16, 16, 12));
-    const bunMesh = noink(new THREE.Mesh(bunGeo, hairMat));
-    bunMesh.position.set(0, 0.56, -0.08);
-    bunMesh.castShadow = true;
-    headGroup.add(bunMesh);
   } else {
     const tuftGeo = track(new THREE.SphereGeometry(0.16, 12, 10));
     const tuftMat = track(new THREE.MeshToonMaterial({ color: "#4a4e5c", gradientMap: toonGrad }));
@@ -699,6 +725,8 @@ export const RoundfolkActor: React.FC<RoundfolkActorProps> = (props) => {
       props.position[0],
       props.position[1],
       props.position[2],
+      props.actorCount,
+      props.actorIndex,
       props.frame,
       props.localFrame,
       props.fps,

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ...core.config import settings
-from ...core.media import run_ffmpeg
+from ...core.media import probe, run_ffmpeg
 from .. import worker_client
 from . import director
 
@@ -135,6 +135,39 @@ def _write_props(
     return props_file
 
 
+def resolve_episode_duration(
+    job_dir: Path,
+    script: dict[str, Any],
+    voiceovers: list[dict[str, Any]] | None = None,
+    master_wav: str = "",
+) -> float:
+    """Probe the synthesized master WAV and sum voiceover clips so video never cuts off before the final word."""
+    job_dir = Path(job_dir)
+    audio_candidates = [
+        Path(master_wav) if master_wav else None,
+        job_dir / "assets" / "voice_master.wav",
+        job_dir / "mix.wav",
+    ]
+    probed_audio_dur = 0.0
+    for cand in audio_candidates:
+        if cand and cand.is_file():
+            probed_audio_dur = max(probed_audio_dur, float(probe(cand).get("duration") or 0.0))
+            if probed_audio_dur > 0.0:
+                break
+
+    sum_voiceovers = sum(float(v.get("duration") or 0.0) for v in (voiceovers or []))
+    if sum_voiceovers <= 0.0 and (job_dir / "assets").is_dir():
+        scene_wavs = sorted((job_dir / "assets").glob("scene_*_norm.wav"))
+        if scene_wavs:
+            sum_voiceovers = sum(float(probe(p).get("duration") or 0.0) for p in scene_wavs)
+
+    if probed_audio_dur > 0.0 or sum_voiceovers > 0.0:
+        return round(max(probed_audio_dur, sum_voiceovers) + 0.5, 3)
+
+    fallback = sum(float(s.get("duration") or 5.0) for s in (script.get("scenes") or [])) or 60.0
+    return round(fallback + 0.5, 3)
+
+
 def render_blueprint(
     blueprint: dict[str, Any],
     words: list[dict[str, Any]],
@@ -148,6 +181,20 @@ def render_blueprint(
     """Render an already-directed (optionally hand-edited) episode.json without re-running the LLM."""
     job_dir = Path(job_dir).resolve()
     job_dir.mkdir(parents=True, exist_ok=True)
+    audio_path = Path(master_wav) if master_wav else (job_dir / "assets" / "voice_master.wav")
+    if audio_path.is_file():
+        probed_dur = float(probe(audio_path).get("duration") or 0.0)
+        if probed_dur > 0.0:
+            fps = int(blueprint.get("fps") or 30)
+            min_frames = int(round((probed_dur + 0.5) * fps))
+            if min_frames > int(blueprint.get("total_frames") or 0):
+                blueprint = dict(blueprint)
+                blueprint["total_frames"] = min_frames
+                shots = list(blueprint.get("shots") or [])
+                if shots:
+                    shots[-1] = {**shots[-1], "b": min_frames}
+                    blueprint["shots"] = shots
+                (job_dir / "episode.json").write_text(json.dumps(blueprint, indent=2), encoding="utf-8")
     _write_props(blueprint, words, job_dir, master_wav=master_wav, reset_style=False)
     return render_from_props(
         job_dir=job_dir,
@@ -267,9 +314,7 @@ def render_episode(
     job_dir = Path(job_dir).resolve()
     job_dir.mkdir(parents=True, exist_ok=True)
 
-    total_dur = sum(float(v.get("duration") or 0.0) for v in (voiceovers or []))
-    if total_dur < 3.0:
-        total_dur = sum(float(s.get("duration") or 5.0) for s in (script.get("scenes") or [])) or 60.0
+    total_dur = resolve_episode_duration(job_dir, script, voiceovers=voiceovers, master_wav=master_wav)
 
     if on_progress:
         on_progress(0.10)
@@ -283,6 +328,7 @@ def render_episode(
         fps=30,
         skill_ids=skill_ids,
         model_override=model_override,
+        voiceovers=voiceovers,
     )
     if on_progress:
         on_progress(0.28)
