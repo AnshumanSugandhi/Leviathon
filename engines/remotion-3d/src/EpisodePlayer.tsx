@@ -59,10 +59,19 @@ function syncLightingUniforms(light: "day" | "golden") {
   CHAR.uSideTint.value.set(L.sideTint[0], L.sideTint[1], L.sideTint[2]);
 }
 
+const OPEN_WALK_ANCHORS = new Set([
+  "cubicle_aisle",
+  "sidewalk_left",
+  "crosswalk_center",
+  "street_start",
+  "path_bend",
+  "plaza_center",
+]);
+
 function resolveAnchor(setId: string, anchorName: string, idx: number, total: number): Vec3 {
   const setAnchors = SET_ANCHORS[setId] || SET_ANCHORS.office_interior;
   const base = setAnchors[anchorName] || Object.values(setAnchors)[0] || [0, 0, 0];
-  const spread = (idx - (total - 1) / 2) * 1.8;
+  const spread = (idx - (total - 1) / 2) * 1.45;
   return [base[0] + spread, base[1], base[2]];
 }
 
@@ -142,6 +151,7 @@ interface ActorCardProps {
   light: "day" | "golden";
   frame: number;
   localFrame: number;
+  t: number;
   renderHeight: number;
   cameraPos: Vec3;
 }
@@ -153,6 +163,7 @@ const ActorCard: React.FC<ActorCardProps> = ({
   light,
   frame,
   localFrame,
+  t,
   renderHeight,
   cameraPos,
 }) => {
@@ -195,19 +206,24 @@ const ActorCard: React.FC<ActorCardProps> = ({
   }, [blobMat]);
 
   const isMoving = actor.action === "walk" || actor.action === "march" || actor.action === "run";
+  const walkOffsetX =
+    actor.action === "walk" && OPEN_WALK_ANCHORS.has(actor.anchor) ? (t - 0.5) * 1.6 : 0;
+  const worldX = position[0] + walkOffsetX;
   const bob = isMoving ? Math.abs(Math.sin(localFrame * 0.28)) * 0.1 : Math.sin(localFrame * 0.08 + seed) * 0.015;
   const cardH = 2.65 * scale;
   const cardW = cardH * 0.6;
-  const yaw = Math.atan2(cameraPos[0] - position[0], cameraPos[2] - position[2]);
+  const yaw = Math.atan2(cameraPos[0] - worldX, cameraPos[2] - position[2]);
+  const flipX = actor.facing === "left" ? -1 : 1;
 
   return (
-    <group position={[position[0], position[1], position[2]]}>
+    <group position={[worldX, position[1], position[2]]}>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]} material={blobMat}>
         <planeGeometry args={[1.35 * scale, 0.65 * scale]} />
       </mesh>
       <mesh
         position={[0, cardH / 2 + bob, 0]}
         rotation={[0, yaw, 0]}
+        scale={[flipX, 1, 1]}
         material={cardMat}
         castShadow={LIGHTS[light].actorShadow}
         onUpdate={(self) => self.layers.set(NOINK)}
@@ -522,6 +538,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
           light={light}
           frame={frame}
           localFrame={localFrame}
+          t={t}
           renderHeight={renderHeight}
           cameraPos={rig.pos}
         />

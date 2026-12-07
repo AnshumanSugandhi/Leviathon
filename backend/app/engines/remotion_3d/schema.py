@@ -156,17 +156,22 @@ DEFAULT_CONTRAST_CAST = [
     {"id": "coworker", "role": "coworker", "outfit_color": "#2F7D57", "hat": "none", "scale": 0.98},
 ]
 
+OPEN_WALK_ANCHORS = {
+    "cubicle_aisle",
+    "sidewalk_left",
+    "crosswalk_center",
+    "street_start",
+    "path_bend",
+    "plaza_center",
+}
 
-def _pick_partner_anchor(primary_anchor: str, anchors: list[str], used_anchors: set[str]) -> str:
-    preferred_pairs = {
-        "boss_cabin": ("conference_table", "cubicle_aisle"),
-        "conference_table": ("boss_cabin", "cubicle_aisle", "bunty_desk"),
-        "bunty_desk": ("cubicle_aisle", "conference_table"),
-    }
-    for cand in preferred_pairs.get(primary_anchor, ()):
-        if cand in anchors and cand not in used_anchors:
-            return cand
-    return next((cand for cand in anchors if cand not in used_anchors), "")
+TIGHT_INDOOR_ANCHORS = {
+    "bunty_desk",
+    "boss_cabin",
+    "conference_table",
+    "watercooler",
+    "whiteboard_front",
+}
 
 
 def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | None = None,
@@ -273,30 +278,25 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                 "action": act, "facing": str(a.get("facing") or "camera")[:16],
             })
 
-        # Two actors on one anchor (or one cast member listed twice) render as overlapping bodies.
-        # Rather than trusting the prompt, move the duplicate to the next free anchor of this set.
-        used_anchors: set[str] = set()
+        # Deduplicate cast within the shot (never show the same character twice),
+        # while allowing two-shot actors to share the same primary anchor for side-by-side 9:16 framing.
         used_cast: set[str] = set()
         staged = []
         for a in actors:
             if a["cast_id"] in used_cast:
                 continue
-            anchor = a["anchor"] if a["anchor"] not in used_anchors else next(
-                (cand for cand in anchors if cand not in used_anchors), ""
-            )
-            if not anchor:
-                continue
-            used_anchors.add(anchor)
             used_cast.add(a["cast_id"])
-            staged.append({**a, "anchor": anchor})
+            staged.append(dict(a))
         actors = staged
 
         if not actors:
             actors = [{"cast_id": cast[0]["id"], "anchor": anchors[0], "expression": "neutral", "action": "talk", "facing": "camera"}]
             used_cast.add(cast[0]["id"])
-            used_anchors.add(anchors[0])
 
-        # Enforce two-shots on boss_cabin / conference_table and two-shot camera presets.
+        primary_anchor = actors[0]["anchor"]
+
+        # Enforce two-shots on boss_cabin / conference_table and two-shot camera presets,
+        # staging the second character on the exact same primary anchor.
         needs_two_shot = cam in ("medium_two_shot", "over_shoulder") or any(
             a["anchor"] in ("boss_cabin", "conference_table") for a in actors
         )
@@ -309,17 +309,28 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                 partner_id = "bunty"
             else:
                 partner_id = next((cid for cid in cast_ids if cid not in used_cast), "")
-            partner_anchor = _pick_partner_anchor(actors[0]["anchor"], anchors, used_anchors)
-            if partner_id and partner_anchor and partner_id != lead_id:
+            if partner_id and partner_id != lead_id:
                 used_cast.add(partner_id)
-                used_anchors.add(partner_anchor)
                 actors.append({
                     "cast_id": partner_id,
-                    "anchor": partner_anchor,
+                    "anchor": primary_anchor,
                     "expression": "smug" if partner_id == "boss" else "worried",
                     "action": "talk" if actors[0]["action"] == "idle" else "idle",
-                    "facing": "left" if actors[0].get("facing") == "right" else "right",
+                    "facing": "left",
                 })
+
+        # For two-shots, co-locate both characters at the same primary anchor and face them toward each other.
+        if len(actors) == 2:
+            actors[0]["anchor"] = primary_anchor
+            actors[1]["anchor"] = primary_anchor
+            actors[0]["facing"] = "right"
+            actors[1]["facing"] = "left"
+
+        # Restrict walk/march/run to open-space anchors; remap on tight indoor anchors so actors never walk into desks/glass.
+        for a in actors:
+            if a["action"] in ("walk", "march", "run"):
+                if a["anchor"] in TIGHT_INDOOR_ANCHORS or a["anchor"] not in OPEN_WALK_ANCHORS:
+                    a["action"] = "point" if a["action"] == "march" else "talk"
 
         sfx = [c for c in (s.get("sfx") or []) if str(c).strip() in valid_sfx][:3]
         cleaned_shots.append({
