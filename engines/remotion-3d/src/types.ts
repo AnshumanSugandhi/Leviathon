@@ -21,6 +21,16 @@ export interface ShotActor {
   facing: string;
 }
 
+export interface HudBadge {
+  label: string;
+  value_text?: string;
+  from?: number;
+  to?: number;
+  prefix?: string;
+  suffix?: string;
+  tone?: "good" | "bad" | "gold" | "info";
+}
+
 export interface ShotSpec {
   id: string;
   a: number;
@@ -38,6 +48,7 @@ export interface ShotSpec {
   actors: ShotActor[];
   sfx: string[];
   beat_note: string;
+  hud_badge?: HudBadge | null;
 }
 
 export interface EpisodeBlueprint {

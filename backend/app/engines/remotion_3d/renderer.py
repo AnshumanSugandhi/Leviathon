@@ -47,20 +47,107 @@ def scale_for(quality: str) -> float:
     return QUALITY_SCALES.get(str(quality or "hd").lower(), settings.hd_scale)
 
 
-def _mix_audio(master_wav: Path | None, blueprint: dict[str, Any], out_wav: Path) -> Path:
+def _ensure_sfx_assets(sfx_dir: Path) -> tuple[Path | None, Path | None]:
+    """Synthesize cached 48kHz stereo whoosh & pop SFX WAVs via FFmpeg."""
+    sfx_dir.mkdir(parents=True, exist_ok=True)
+    whoosh_wav = sfx_dir / "_sfx_whoosh.wav"
+    pop_wav = sfx_dir / "_sfx_pop.wav"
+
+    if not whoosh_wav.is_file():
+        r = run_ffmpeg([
+            "-f", "lavfi", "-i",
+            "anoisesrc=d=0.14:r=48000:c=pink:s=42",
+            "-af", "bandpass=f=900:w=650,afade=t=in:d=0.02,afade=t=out:st=0.04:d=0.10,aformat=channel_layouts=stereo",
+            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(whoosh_wav),
+        ])
+        if r.returncode != 0 or not whoosh_wav.is_file():
+            whoosh_wav = None
+
+    if not pop_wav.is_file():
+        r = run_ffmpeg([
+            "-f", "lavfi", "-i",
+            "aevalsrc=0.7*sin(2*PI*(520+680*t/0.09)*t)*exp(-28*t):d=0.09:s=48000",
+            "-af", "aformat=channel_layouts=stereo",
+            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(pop_wav),
+        ])
+        if r.returncode != 0 or not pop_wav.is_file():
+            pop_wav = None
+
+    return whoosh_wav if (whoosh_wav and whoosh_wav.is_file()) else None, pop_wav if (pop_wav and pop_wav.is_file()) else None
+
+
+def _collect_sfx_cues(blueprint: dict[str, Any], total_dur: float) -> list[tuple[str, float]]:
+    """Collect subtle cut whooshes and HUD-badge pops from blueprint shots."""
+    fps = max(1, int(blueprint.get("fps") or 30))
+    cues: list[tuple[str, float]] = []
+    for idx, sh in enumerate(blueprint.get("shots") or []):
+        if not isinstance(sh, dict):
+            continue
+        t_s = round(float(sh.get("a") or 0) / fps, 3)
+        if idx > 0 and 0.05 < t_s < total_dur - 0.16:
+            cues.append(("whoosh", t_s))
+        if sh.get("hud_badge"):
+            pop_t = round(max(0.02, t_s + 0.03), 3)
+            if pop_t < total_dur - 0.12:
+                cues.append(("pop", pop_t))
+        if len(cues) >= 24:
+            break
+    return cues
+
+
+def _mix_audio(
+    master_wav: Path | None,
+    blueprint: dict[str, Any],
+    out_wav: Path,
+    add_sfx: bool = True,
+) -> Path:
     out_wav.parent.mkdir(parents=True, exist_ok=True)
+    dur = max(5.0, float(blueprint.get("total_frames", 900)) / max(1.0, float(blueprint.get("fps", 30))))
+    base_wav = out_wav.with_name(f"{out_wav.stem}.base.wav")
+
     if master_wav and master_wav.is_file():
-        # Never transcode a file onto itself: ffmpeg truncates the output while it is still reading
-        # the input, which yields a perfectly valid but completely silent WAV.
-        src = Path(master_wav)
-        target = src.with_name(f"{src.stem}.normalized.wav") if src.resolve() == out_wav.resolve() else out_wav
-        r = run_ffmpeg(["-i", str(src), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(target)])
-        if r.returncode == 0 and target.is_file():
-            if target != out_wav:
-                target.replace(out_wav)
-            return out_wav
-    dur = max(5.0, float(blueprint.get("total_frames", 900)) / float(blueprint.get("fps", 30)))
-    run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.2f}", "-c:a", "pcm_s16le", str(out_wav)])
+        # Never transcode a file onto itself: write normalized 48kHz stereo voiceover to base_wav first.
+        r = run_ffmpeg(["-i", str(master_wav), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(base_wav)])
+        if r.returncode != 0 or not base_wav.is_file():
+            run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.2f}", "-c:a", "pcm_s16le", str(base_wav)])
+    else:
+        run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.2f}", "-c:a", "pcm_s16le", str(base_wav)])
+
+    if add_sfx:
+        cues = _collect_sfx_cues(blueprint, dur)
+        if cues:
+            whoosh_wav, pop_wav = _ensure_sfx_assets(out_wav.parent / "_sfx")
+            usable = [
+                (kind, t_s, whoosh_wav if kind == "whoosh" else pop_wav)
+                for kind, t_s in cues
+                if (whoosh_wav if kind == "whoosh" else pop_wav) is not None
+            ]
+            if usable:
+                cmd = ["-i", str(base_wav)]
+                filter_parts: list[str] = []
+                sfx_labels: list[str] = []
+                for idx, (_, t_s, path) in enumerate(usable):
+                    cmd += ["-i", str(path)]
+                    ms = max(0, int(round(t_s * 1000)))
+                    lbl = f"s{idx}"
+                    filter_parts.append(f"[{idx + 1}:a]adelay={ms}|{ms}[{lbl}]")
+                    sfx_labels.append(f"[{lbl}]")
+                if len(sfx_labels) == 1:
+                    sfx_bus = f"{sfx_labels[0]}volume=-16dB[sfxgain]"
+                else:
+                    sfx_bus = (
+                        f"{''.join(sfx_labels)}amix=inputs={len(sfx_labels)}:duration=longest:normalize=0,"
+                        "volume=-16dB[sfxgain]"
+                    )
+                filter_parts.append(sfx_bus)
+                filter_parts.append("[0:a][sfxgain]amix=inputs=2:duration=first:normalize=0[aout]")
+                cmd += ["-filter_complex", ";".join(filter_parts), "-map", "[aout]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)]
+                mix_res = run_ffmpeg(cmd)
+                if mix_res.returncode == 0 and out_wav.is_file():
+                    base_wav.unlink(missing_ok=True)
+                    return out_wav
+
+    base_wav.replace(out_wav)
     return out_wav
 
 
@@ -224,7 +311,12 @@ def render_from_props(
     blueprint = props.get("blueprint") or {}
     raw_mp4 = job_dir / "remotion_raw.mp4"
     final_mp4 = clips_dir / "final.mp4"
-    mix_wav = _mix_audio(job_dir / "mix.wav", blueprint, job_dir / "mix_render.wav")
+    mix_wav = _mix_audio(
+        job_dir / "mix.wav",
+        blueprint,
+        job_dir / "mix_render.wav",
+        add_sfx=not (job_dir / "mix.wav").is_file(),
+    )
     scale = scale_for(quality)
 
     def _render_on_this_pc() -> dict[str, Any]:

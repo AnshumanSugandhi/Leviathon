@@ -58,10 +58,17 @@ def _estimate_words(text: str, start_s: float, dur_s: float, speaker: str = "nar
     toks = re.findall(r"[^\s]+", text or "")
     if not toks:
         return []
-    step = dur_s / len(toks)
+    pad_start = start_s + min(0.04, dur_s * 0.1)
+    pad_end = max(pad_start + 0.05, start_s + dur_s - 0.08)
+    step = max(0.05, pad_end - pad_start) / len(toks)
     spk = str(speaker or "narrator").strip().lower()
     return [
-        {"w": tok, "s": round(start_s + i * step, 3), "e": round(start_s + (i + 1) * step, 3), "speaker": spk}
+        {
+            "w": tok,
+            "s": round(pad_start + i * step, 3),
+            "e": round(min(pad_end, pad_start + (i + 1) * step), 3),
+            "speaker": spk,
+        }
         for i, tok in enumerate(toks)
     ]
 

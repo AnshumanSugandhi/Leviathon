@@ -152,15 +152,24 @@ function drawRoundfolkFace(
     const browBaseY = eyeY - (expr === "shocked" || expr === "panicked" ? 48 : 38);
     let dyInner = 0;
     let dyOuter = 0;
-    if (expr === "angry" || expr === "determined") {
+    if (expr === "angry" || expr === "stern") {
       dyInner = 13;
       dyOuter = -8;
-    } else if (expr === "worried" || expr === "awkward" || expr === "confused") {
-      dyInner = -10;
+    } else if (
+      expr === "worried" ||
+      expr === "nervous" ||
+      expr === "scared" ||
+      expr === "awkward" ||
+      expr === "confused"
+    ) {
+      dyInner = -12;
       dyOuter = 8;
     } else if (expr === "shocked" || expr === "panicked") {
       dyInner = -12;
       dyOuter = -6;
+    } else if (expr === "determined") {
+      dyInner = 3;
+      dyOuter = 0;
     } else if (expr === "smug" || expr === "proud") {
       dyInner = side === 1 ? -7 : 2;
       dyOuter = side === 1 ? -2 : 0;
@@ -243,12 +252,18 @@ function drawRoundfolkFace(
     g.beginPath();
     g.arc(mx + 6, my - 10, 26, Math.PI * 0.12, Math.PI * 0.72);
     g.stroke();
-  } else if (expr === "angry" || expr === "determined") {
+  } else if (expr === "angry" || expr === "stern") {
     g.lineWidth = 13;
     g.beginPath();
     g.arc(mx, my + 22, 26, Math.PI * 1.18, Math.PI * 1.82);
     g.stroke();
-  } else if (expr === "worried" || expr === "awkward" || expr === "confused") {
+  } else if (
+    expr === "worried" ||
+    expr === "nervous" ||
+    expr === "scared" ||
+    expr === "awkward" ||
+    expr === "confused"
+  ) {
     g.lineWidth = 12;
     g.beginPath();
     for (let i = 0; i <= 10; i++) {
@@ -292,9 +307,9 @@ type PopKind = "exclaim" | "question" | "sweat" | "anger" | "spark";
 
 function popKindFor(expr: string, impactKick: boolean): PopKind | null {
   const e = String(expr || "").toLowerCase();
+  if (e === "worried" || e === "nervous" || e === "scared" || e === "awkward") return "sweat";
+  if (e === "angry" || e === "stern") return "anger";
   if (e === "shocked" || e === "panicked") return "exclaim";
-  if (e === "angry") return "anger";
-  if (e === "worried" || e === "awkward") return "sweat";
   if (e === "confused") return "question";
   if (e === "smug" || e === "proud") return "spark";
   if (impactKick) return "exclaim";

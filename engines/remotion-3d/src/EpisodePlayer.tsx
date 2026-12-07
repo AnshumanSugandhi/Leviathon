@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo } from "react";
-import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { ThreeCanvas } from "@remotion/three";
 import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
@@ -22,6 +22,7 @@ import type {
   CastMember,
   ShotActor,
   WordTiming,
+  HudBadge,
   CaptionConfig,
   FxConfig,
 } from "./types";
@@ -423,6 +424,100 @@ const FxLayer: React.FC<{
 };
 
 
+const HUD_ACCENT: Record<string, string> = {
+  good: "#22C55E",
+  bad: "#EF4444",
+  gold: "#FACC15",
+  info: "#38BDF8",
+};
+
+/** Animated upper-third motion HUD card with spring pop-in & eased numeric counter. */
+const HudBadgeOverlay: React.FC<{
+  badge: HudBadge | null | undefined;
+  localFrame: number;
+  fps: number;
+}> = ({ badge, localFrame, fps }) => {
+  if (!badge || (!badge.label && !badge.value_text && typeof badge.to !== "number")) {
+    return null;
+  }
+  const accent = HUD_ACCENT[String(badge.tone || "gold").toLowerCase()] || HUD_ACCENT.gold;
+  const pop = spring({
+    frame: localFrame,
+    fps: fps || 30,
+    config: { damping: 12, stiffness: 190, mass: 0.65 },
+  });
+  const scale = 0.55 + 0.45 * pop;
+  const opacity = Math.min(1, localFrame / 4);
+
+  let displayVal = badge.value_text || "";
+  if (typeof badge.to === "number") {
+    const startVal = typeof badge.from === "number" ? badge.from : 0;
+    const durationFrames = Math.max(1, Math.round(0.7 * (fps || 30)));
+    const rawT = Math.max(0, Math.min(1, localFrame / durationFrames));
+    const eased = 1 - Math.pow(1 - rawT, 3);
+    const cur = startVal + (badge.to - startVal) * eased;
+    const isInt = Number.isInteger(startVal) && Number.isInteger(badge.to);
+    const numStr = isInt ? String(Math.round(cur)) : cur.toFixed(1);
+    displayVal = `${badge.prefix || ""}${numStr}${badge.suffix || ""}`;
+  }
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: "11%",
+        left: "50%",
+        transform: `translate(-50%, 0) scale(${scale})`,
+        opacity,
+        pointerEvents: "none",
+        zIndex: 24,
+        maxWidth: "82%",
+        padding: "14px 24px",
+        borderRadius: 18,
+        background: "rgba(11, 13, 20, 0.86)",
+        border: `2.5px solid ${accent}`,
+        boxShadow: `0 14px 36px rgba(0, 0, 0, 0.55), 0 0 24px ${accent}33`,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: 4,
+        textAlign: "center",
+      }}
+    >
+      {badge.label && (
+        <div
+          style={{
+            fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+            fontWeight: 800,
+            fontSize: 22,
+            letterSpacing: "1.8px",
+            textTransform: "uppercase",
+            color: accent,
+            lineHeight: 1.1,
+          }}
+        >
+          {badge.label}
+        </div>
+      )}
+      {displayVal && (
+        <div
+          style={{
+            fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+            fontWeight: 900,
+            fontSize: 48,
+            lineHeight: 1.08,
+            color: "#FFFFFF",
+            fontVariantNumeric: "tabular-nums",
+            textShadow: "0 4px 14px rgba(0,0,0,0.65)",
+          }}
+        >
+          {displayVal}
+        </div>
+      )}
+    </div>
+  );
+};
+
 interface WorldStageProps {
   shot: ShotSpec;
   cast: CastMember[];
@@ -646,9 +741,19 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
   const localFrame = Math.max(0, frame - activeShot.a);
   const shotLen = Math.max(1, activeShot.b - activeShot.a);
   const t = Math.max(0, Math.min(1, localFrame / shotLen));
-  const nowSec = frame / (fps || 30);
-  const activeWord = (words || []).find((w) => nowSec >= w.s - 0.05 && nowSec <= w.e + 0.05);
-  const activeSpeaker = activeWord ? (activeWord.speaker || "").toLowerCase() : "";
+  const fpsSafe = fps || 30;
+  const nowSec = frame / fpsSafe;
+  const shotStartSec = activeShot.a / fpsSafe;
+  const shotEndSec = activeShot.b / fpsSafe;
+  const activeWord = (words || []).find(
+    (w) =>
+      w.s >= shotStartSec &&
+      w.e <= shotEndSec &&
+      nowSec >= Math.max(shotStartSec, w.s - 0.04) &&
+      nowSec <= Math.min(shotEndSec, w.e + 0.04),
+  );
+  const rawSpeaker = activeWord ? (activeWord.speaker || "").trim().toLowerCase() : "";
+  const activeSpeaker = rawSpeaker && rawSpeaker !== "narrator" ? rawSpeaker : "";
 
   const kickX =
     activeShot.impact_kick && localFrame < 7
@@ -686,7 +791,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
             style={blueprint.style}
             frame={frame}
             localFrame={localFrame}
-            fps={fps || 30}
+            fps={fpsSafe}
             t={t}
             activeSpeaker={activeSpeaker}
             kickX={kickX}
@@ -695,6 +800,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
         </ThreeCanvas>
       </AbsoluteFill>
       <FxLayer fx={fx} frame={frame} localFrame={localFrame} flashAtStart={activeShot.flash_at_start} />
+      <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} />
       {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} />}
     </AbsoluteFill>
   );

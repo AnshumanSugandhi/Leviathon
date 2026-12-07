@@ -49,8 +49,9 @@ ASSET_CATALOG = {
     },
     "lighting_presets": ["day", "golden"],
     "expressions": [
-        "neutral", "smug", "proud", "curious", "worried", "shocked", "panicked",
-        "deadpan", "happy", "angry", "confused", "determined", "relieved", "awkward",
+        "neutral", "smug", "proud", "curious", "worried", "nervous", "scared",
+        "shocked", "panicked", "deadpan", "happy", "angry", "stern",
+        "confused", "determined", "relieved", "awkward",
     ],
     "actions": [
         "idle", "talk", "march", "walk", "run", "point", "wave", "shrug", "shock", "jump", "fall", "sit", "swing",
@@ -121,6 +122,19 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
                     },
                     "sfx": {"type": "ARRAY", "items": {"type": "STRING"}},
                     "beat_note": {"type": "STRING"},
+                    "hud_badge": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {
+                            "label": {"type": "STRING"},
+                            "value_text": {"type": "STRING"},
+                            "from": {"type": "NUMBER"},
+                            "to": {"type": "NUMBER"},
+                            "prefix": {"type": "STRING"},
+                            "suffix": {"type": "STRING"},
+                            "tone": {"type": "STRING"},
+                        },
+                    },
                 },
                 "required": ["id", "start_sec", "end_sec", "light", "camera_preset", "actors"],
             },
@@ -179,6 +193,47 @@ TIGHT_INDOOR_ANCHORS = {
     "watercooler",
     "whiteboard_front",
 }
+
+# Rotate office two-shots across open/clean anchors so the desk chair never silhouettes between characters.
+TWO_SHOT_ROTATION_OFFICE = ("cubicle_aisle", "conference_table", "boss_cabin")
+
+
+def _normalize_hud_badge(raw_badge: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_badge, dict):
+        return None
+    label = str(raw_badge.get("label") or "").strip()[:48]
+    value_text = str(raw_badge.get("value_text") or "").strip()[:48]
+    to_raw = raw_badge.get("to")
+    from_raw = raw_badge.get("from")
+    num_to: float | int | None = None
+    num_from: float | int | None = None
+    if to_raw is not None and str(to_raw).strip() != "":
+        try:
+            f_to = float(to_raw)
+            num_to = int(f_to) if f_to.is_integer() else round(f_to, 2)
+            f_from = float(from_raw) if (from_raw is not None and str(from_raw).strip() != "") else 0.0
+            num_from = int(f_from) if f_from.is_integer() else round(f_from, 2)
+        except (TypeError, ValueError):
+            num_to = None
+            num_from = None
+    if not label and not value_text and num_to is None:
+        return None
+    tone = str(raw_badge.get("tone") or "gold").strip().lower()
+    if tone not in ("good", "bad", "gold", "info"):
+        tone = "gold"
+    out: dict[str, Any] = {"label": label, "tone": tone}
+    if value_text:
+        out["value_text"] = value_text
+    if num_to is not None:
+        out["from"] = num_from if num_from is not None else 0
+        out["to"] = num_to
+    prefix = str(raw_badge.get("prefix") or "")[:8]
+    suffix = str(raw_badge.get("suffix") or "")[:8]
+    if prefix:
+        out["prefix"] = prefix
+    if suffix:
+        out["suffix"] = suffix
+    return out
 
 
 def build_scene_windows(
@@ -303,6 +358,8 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         shot_sources = [(s, None) for s in raw_shots if isinstance(s, dict)]
 
     n_shots = max(1, len(shot_sources))
+    two_shot_idx = 0
+    prev_two_shot_anchor = ""
     for i, (s, win) in enumerate(shot_sources):
         set_id = str(s.get("set_id") or default_set).strip()
         if set_id not in valid_sets:
@@ -458,9 +515,22 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                 })
 
         # For two-shots, enforce 180-degree screen-direction continuity:
+        # rotate office two-shots across cubicle_aisle / conference_table / boss_cabin (never park at bunty_desk),
         # sort deterministically (bunty -> coworker -> boss), co-locate on primary_anchor,
         # and face left actor right and right actor left.
         if len(actors) == 2:
+            if set_id == "office_interior":
+                if (
+                    primary_anchor == "bunty_desk"
+                    or primary_anchor not in TWO_SHOT_ROTATION_OFFICE
+                    or primary_anchor == prev_two_shot_anchor
+                ):
+                    cand = TWO_SHOT_ROTATION_OFFICE[two_shot_idx % len(TWO_SHOT_ROTATION_OFFICE)]
+                    if cand == prev_two_shot_anchor:
+                        cand = TWO_SHOT_ROTATION_OFFICE[(two_shot_idx + 1) % len(TWO_SHOT_ROTATION_OFFICE)]
+                    primary_anchor = cand
+                two_shot_idx += 1
+                prev_two_shot_anchor = primary_anchor
             actors.sort(key=lambda a: (SCREEN_SIDE_PRIORITY.get(a["cast_id"], 99), a["cast_id"]))
             actors[0]["anchor"] = primary_anchor
             actors[1]["anchor"] = primary_anchor
@@ -493,6 +563,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "actors": actors,
             "sfx": sfx,
             "beat_note": str(s.get("beat_note") or "")[:140],
+            "hud_badge": _normalize_hud_badge(s.get("hud_badge")),
         })
 
     # Enforce strict monotonic contiguous frame boundaries [0 .. total_frames]
@@ -505,7 +576,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "crowd_mode": "none",
             "actors": [{"cast_id": cast[0]["id"], "anchor": ASSET_CATALOG["sets"][default_set]["anchors"][0],
                         "expression": "neutral", "action": "talk", "facing": "camera"}],
-            "sfx": [], "beat_note": "Fallback shot",
+            "sfx": [], "beat_note": "Fallback shot", "hud_badge": None,
         }]
     cleaned_shots.sort(key=lambda x: x["a"])
     cleaned_shots[0]["a"] = 0
