@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { type SkillItem } from "../api/client";
-import { Btn, Card, Empty, Pill } from "./ui";
+import { Btn, Card, Empty, Pill, Spinner } from "./ui";
 
 const CATEGORY_FILTERS: Array<{ key: string; label: string }> = [
   { key: "all", label: "All" },
@@ -21,12 +21,21 @@ interface Props {
   selected: string[];
   onToggle: (id: string) => void;
   onUpload: (file: File) => Promise<void>;
+  onReplicateFromReference?: (file: File) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
 
-export const SkillsHub: React.FC<Props> = ({ skills, selected, onToggle, onUpload, onDelete }) => {
+export const SkillsHub: React.FC<Props> = ({
+  skills,
+  selected,
+  onToggle,
+  onUpload,
+  onReplicateFromReference,
+  onDelete,
+}) => {
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
+  const [replicating, setReplicating] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -52,19 +61,53 @@ export const SkillsHub: React.FC<Props> = ({ skills, selected, onToggle, onUploa
       title="Skills & Instagram Agent"
       sub="Drop-in Markdown skills. Each one declares which pipeline layers it drives, so one skill can rewrite the script, redirect the 3D director and reshape the publish pack at once."
       right={
-        <label className="btn btn-primary btn-sm" style={{ cursor: "pointer" }}>
-          Upload .md skill
-          <input
-            type="file"
-            accept=".md"
-            style={{ display: "none" }}
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (file) await onUpload(file);
-              e.currentTarget.value = "";
-            }}
-          />
-        </label>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          {onReplicateFromReference && (
+            <label
+              className={`btn btn-ghost btn-sm ${replicating ? "disabled" : ""}`}
+              style={{ cursor: replicating ? "wait" : "pointer" }}
+              title="Extract palette, lighting, camera pacing & captions from any reference Reel/Short (.mp4)"
+            >
+              {replicating ? (
+                <>
+                  <Spinner /> Analyzing reference…
+                </>
+              ) : (
+                "Replicate Style from Reference Video (.mp4)"
+              )}
+              <input
+                type="file"
+                accept=".mp4,.mov,.webm,.mkv,video/*"
+                disabled={replicating}
+                style={{ display: "none" }}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.currentTarget.value = "";
+                  if (!file) return;
+                  setReplicating(true);
+                  try {
+                    await onReplicateFromReference(file);
+                  } finally {
+                    setReplicating(false);
+                  }
+                }}
+              />
+            </label>
+          )}
+          <label className="btn btn-primary btn-sm" style={{ cursor: "pointer" }}>
+            Upload .md skill
+            <input
+              type="file"
+              accept=".md"
+              style={{ display: "none" }}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (file) await onUpload(file);
+                e.currentTarget.value = "";
+              }}
+            />
+          </label>
+        </div>
       }
     >
       <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 14 }}>

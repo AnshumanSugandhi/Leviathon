@@ -16,9 +16,9 @@ export const SET_ANCHORS: Record<string, Record<string, Vec3>> = {
     whiteboard_front: [-4.2, 0, -4.6],
   },
   indian_street_view: {
-    sidewalk_left: [-6.0, 0.22, 1.5],
+    sidewalk_left: [-5.2, 0.22, 1.5],
     crosswalk_center: [0, 0.02, 0],
-    chai_stall: [-5.8, 0.22, -4.2],
+    chai_stall: [-5.0, 0.22, -4.2],
     bus_stop: [6.0, 0.22, 2.2],
     shopfront_right: [5.8, 0.22, -3.5],
     alley_entrance: [-2.5, 0.02, -7.0],
@@ -473,11 +473,11 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
     shelterRoof.castShadow = true;
     root.add(shelterRoof);
 
-    // Streetlamps & roadside potted trees
-    addStreetLamp(root, -6.5, -10, light);
-    addStreetLamp(root, -6.5, 4, light);
-    addStreetLamp(root, 6.5, -6, light);
-    addStreetLamp(root, 6.5, 8, light);
+    // Streetlamps & roadside potted trees (placed well outside camera sightlines)
+    addStreetLamp(root, -8.4, -13, light);
+    addStreetLamp(root, -8.4, 11, light);
+    addStreetLamp(root, 8.4, -13, light);
+    addStreetLamp(root, 8.4, 11, light);
     addPottedPlant(root, -7.2, 1.2, 1.2);
     addPottedPlant(root, 7.2, -1.6, 1.2);
   } else if (setId === "town_river") {

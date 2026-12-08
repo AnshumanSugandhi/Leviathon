@@ -349,6 +349,17 @@ export const api = {
     fd.append("file", file);
     return req<{ ok: boolean; skill: SkillItem }>("/api/skills/upload", { method: "POST", body: fd });
   },
+  replicateSkillFromReference: (file?: File, description = "", name = "") => {
+    const fd = new FormData();
+    if (file) fd.append("file", file);
+    if (description) fd.append("description", description);
+    if (name) fd.append("name", name);
+    return req<{
+      ok: boolean;
+      skill: SkillItem;
+      preset: { set_id: string; light: string; camera_presets: string[]; captionConfig: Partial<CaptionConfig> };
+    }>("/api/skills/from-reference", { method: "POST", body: fd });
+  },
   deleteSkill: (id: string) => req<{ ok: boolean }>(`/api/skills/${id}`, { method: "DELETE" }),
   listJobs: () => req<{ jobs: StudioJob[] }>("/api/jobs"),
   getJob: (id: string) => req<StudioJob>(`/api/jobs/${id}`),

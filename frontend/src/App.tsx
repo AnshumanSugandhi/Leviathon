@@ -233,6 +233,19 @@ export const App: React.FC = () => {
                 notify(String(e), "err");
               }
             }}
+            onReplicateFromReference={async (file) => {
+              try {
+                const res = await api.replicateSkillFromReference(file);
+                notify(
+                  `Created skill "${res.skill.name}" (${res.preset.set_id} · ${res.preset.light})`,
+                  "ok",
+                );
+                await refreshSkills();
+                setSelectedSkills((prev) => [...new Set([...prev, res.skill.id])]);
+              } catch (e) {
+                notify(String(e), "err");
+              }
+            }}
             onDelete={async (id) => {
               try {
                 await api.deleteSkill(id);
