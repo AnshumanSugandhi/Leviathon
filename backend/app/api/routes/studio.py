@@ -7,7 +7,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -627,6 +627,74 @@ def api_layer2_scene(job_id: str, scene_idx: int, req: Layer2SceneRequest):
         "scene_audio_urls": [v["audio_url"] for v in voiceovers],
         "master_wav": result.get("master_wav"),
         "audio_url": f"/api/jobs/{job_id}/assets/voice_master.wav",
+    }
+
+
+@router.post("/jobs/{job_id}/layer2-upload-vo")
+async def api_layer2_upload_vo(job_id: str, file: UploadFile = File(...)):
+    """Upload a custom master VO (.mp3/.wav/.m4a), transcode to 48kHz voice_master.wav, and align words.json."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    _guard_idle(job)
+
+    suffix = Path(file.filename or "").suffix.lower() or ".mp3"
+    if suffix not in (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".webm", ".aac", ".opus"):
+        raise HTTPException(400, f"Unsupported audio format '{suffix}'. Upload .mp3, .wav, or .m4a.")
+
+    jdir = Path(job["dir"])
+    assets_dir = jdir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    script = _read_script(job)
+    scenes = script.get("scenes") or []
+
+    tmp_raw = assets_dir / f"_custom_vo_raw{suffix}"
+    master_wav = assets_dir / "voice_master.wav"
+    job["layers"]["voice"]["status"] = "running"
+    job_store.save(job)
+    try:
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(400, "Uploaded audio file is empty.")
+        tmp_raw.write_bytes(raw_bytes)
+        conv = run_ffmpeg([
+            "-i", str(tmp_raw),
+            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav),
+        ])
+        if conv.returncode != 0 or not master_wav.is_file():
+            raise RuntimeError(f"FFmpeg audio conversion failed: {conv.stderr[:250]}")
+
+        total_dur = max(1.0, float(probe(master_wav).get("duration") or 0.0))
+        vo_entries, words, align_engine = voice.align_custom_vo(master_wav, scenes, total_dur)
+        (jdir / "words.json").write_text(json.dumps(words, indent=2), encoding="utf-8")
+    except HTTPException:
+        job["layers"]["voice"]["status"] = "error"
+        job_store.save(job)
+        raise
+    except Exception as e:
+        job["layers"]["voice"]["status"] = "error"
+        job_store.save(job)
+        raise HTTPException(500, str(e)) from e
+    finally:
+        tmp_raw.unlink(missing_ok=True)
+
+    voiceovers = _enrich_voiceovers(job_id, vo_entries, scenes)
+    dur_rounded = round(total_dur, 2)
+    job["layers"]["voice"].update(status="done", engine=align_engine, duration=dur_rounded)
+    job["options"]["tts_engine"] = "custom_vo"
+    job["voiceovers"] = voiceovers
+    job_store.save(job)
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "engine": align_engine,
+        "duration": dur_rounded,
+        "words": words,
+        "voiceovers": voiceovers,
+        "master_wav": str(master_wav),
+        "audio_url": f"/api/jobs/{job_id}/assets/voice_master.wav",
+        "scenes": len(scenes),
     }
 
 

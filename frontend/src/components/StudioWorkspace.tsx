@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   type AssetCatalog,
@@ -150,6 +150,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [wordsCount, setWordsCount] = useState(0);
   const [audioBust, setAudioBust] = useState(() => Date.now());
   const [retakingIdx, setRetakingIdx] = useState<number | null>(null);
+  const customVoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Layer 03 state
   const [catalog, setCatalog] = useState<AssetCatalog>(DEFAULT_CATALOG);
@@ -622,6 +623,34 @@ export const StudioWorkspace: React.FC<Props> = ({
       notify(String(e), "err");
     } finally {
       setRetakingIdx(null);
+    }
+  };
+
+  const handleUploadCustomVo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (scenes.length === 0) {
+      notify("Write a storyboard in Layer 01 first.", "err");
+      return;
+    }
+    setBusyAction("upload_vo");
+    try {
+      const jid = await ensureDraftJob();
+      await persistScriptIfNeeded(jid, true);
+      const res = await api.layer2UploadVo(jid, file);
+      setVoiceovers(res.voiceovers || []);
+      setMasterAudioUrl(res.audio_url || "");
+      setVoiceEngine(res.engine || "custom-vo");
+      setVoiceDuration(res.duration || 0);
+      setWordsCount((res.words || []).length);
+      setAudioBust(Date.now());
+      onRefreshJobs?.();
+      notify(`Custom VO loaded (${fmtTime(res.duration)}) · ${(res.words || []).length} words (${res.engine}).`, "ok");
+    } catch (err) {
+      notify(String(err), "err");
+    } finally {
+      setBusyAction("");
     }
   };
 
@@ -1490,13 +1519,28 @@ export const StudioWorkspace: React.FC<Props> = ({
                   ))}
                 </div>
               </div>
-              <div style={{ alignSelf: "flex-end" }}>
+              <div className="row" style={{ alignSelf: "flex-end", gap: 8, flexWrap: "wrap" }}>
                 <Btn
                   variant="primary"
                   onClick={handleSynthesizeAll}
                   disabled={busyAction !== "" || isRunning || scenes.length === 0}
                 >
                   {busyAction === "voice_all" ? <Spinner /> : "Synthesize All Scenes"}
+                </Btn>
+                <input
+                  ref={customVoInputRef}
+                  type="file"
+                  accept=".mp3,.wav,.m4a,audio/*"
+                  style={{ display: "none" }}
+                  onChange={handleUploadCustomVo}
+                />
+                <Btn
+                  variant="ghost"
+                  onClick={() => customVoInputRef.current?.click()}
+                  disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                  title="Upload your own ElevenLabs Viraj / mic recording and auto-align words"
+                >
+                  {busyAction === "upload_vo" ? <Spinner /> : "Or upload custom VO (.mp3/.wav)"}
                 </Btn>
               </div>
               {masterAudioUrl && (

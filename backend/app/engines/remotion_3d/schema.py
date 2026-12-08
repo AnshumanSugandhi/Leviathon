@@ -336,7 +336,7 @@ def _badge_matches_scene(badge: dict[str, Any], scene_text: str) -> bool:
     """Verify an LLM-supplied hud_badge actually belongs to this shot's own voiceover text."""
     low = str(scene_text or "").strip().lower()
     if not low:
-        return True
+        return False
     to_val = badge.get("to")
     if isinstance(to_val, (int, float)):
         num_s = str(int(to_val)) if float(to_val).is_integer() else str(to_val)
@@ -671,10 +671,22 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                 if a["anchor"] in TIGHT_INDOOR_ANCHORS or a["anchor"] not in OPEN_WALK_ANCHORS:
                     a["action"] = "point" if a["action"] == "march" else "talk"
             if a["cast_id"] == "coworker":
-                explicit_angry = (win is not None and str(win.get("expr") or "").lower() == "angry") or (
-                    win is None and a["expression"] == "angry"
+                vo_low = str(win.get("voiceover") or "").lower() if win is not None else ""
+                has_concern = bool(
+                    re.search(
+                        r"\b(gaya|gayi|gaye|check|dar|darr|bhai|galat|phas|phans|tension|musibat|bachao|sorry)\b",
+                        vo_low,
+                    )
                 )
-                if a["expression"] == "neutral" or (a["expression"] in ("angry", "stern") and not explicit_angry):
+                explicit_angry = (not has_concern) and (
+                    (win is not None and str(win.get("expr") or "").lower() == "angry")
+                    or (win is None and a["expression"] == "angry")
+                )
+                if (
+                    has_concern and a["expression"] in ("angry", "stern", "determined", "neutral")
+                ) or a["expression"] == "neutral" or (
+                    a["expression"] in ("angry", "stern") and not explicit_angry
+                ):
                     a["expression"] = "worried"
 
         reused_src = bool(win is not None and i >= len(raw_shots))
@@ -726,6 +738,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
     cleaned_shots[-1]["b"] = total_frames
 
     # Scope hud_badge grounding & auto-extraction strictly to each shot's own voiceover / final [a, b) window.
+    seen_hud_keys: set[tuple[Any, ...]] = set()
     for sh in cleaned_shots:
         win_vo = sh.pop("_win_voiceover", None)
         if win_vo is not None:
@@ -742,10 +755,16 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             scene_text = ""
 
         badge = sh.get("hud_badge")
-        if badge is not None and scene_text and not _badge_matches_scene(badge, scene_text):
+        if badge is not None and (not scene_text or not _badge_matches_scene(badge, scene_text)):
             badge = None
         if badge is None and scene_text:
             badge = _extract_hud_badge_from_text(scene_text)
+        if badge is not None:
+            bkey = (badge.get("label"), badge.get("value_text"), badge.get("to"))
+            if bkey in seen_hud_keys:
+                badge = None
+            else:
+                seen_hud_keys.add(bkey)
         sh["hud_badge"] = badge
 
     # Rotate solo-actor shots when the episode collapsed onto one solo character (never when scene_windows locked speakers).

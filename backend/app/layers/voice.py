@@ -106,6 +106,21 @@ def _engine_voice(lang: str, speaker: str = "", raw_speaker: str = "") -> str:
     return default
 
 
+def _normalize_edge_hinglish(text: str, lang: str, edge_voice: str) -> str:
+    """Normalize standalone Hinglish 'hi' -> 'hee' before Edge-TTS so it isn't spoken as English 'haye'."""
+    if not text:
+        return text
+    is_hi = edge_voice.startswith("hi-IN-") or str(lang or "").strip().lower() in ("hi", "hinglish", "hi-en")
+    if not is_hi:
+        return text
+    return re.sub(
+        r"\bhi\b",
+        lambda m: "Hee" if m.group(0)[0].isupper() else "hee",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
 def _tts_one(
     scene: dict[str, Any],
     idx: int,
@@ -156,7 +171,8 @@ def _tts_one(
             used_engine = "elevenlabs"
             chosen_path = out_mp3
             ok = True
-        if not ok and _edge_tts(text, edge_voice, out_mp3):
+        edge_text = _normalize_edge_hinglish(text, lang, edge_voice)
+        if not ok and _edge_tts(edge_text, edge_voice, out_mp3):
             used_engine = "edge-tts"
             chosen_path = out_mp3
             ok = True
@@ -314,7 +330,118 @@ def synthesize_preview(
         return {"ok": True, "engine": "elevenlabs", "path": str(mp3)}
 
     edge_voice = _engine_voice(lang, speaker=speaker)
-    if _edge_tts(text, edge_voice, mp3):
+    edge_text = _normalize_edge_hinglish(text, lang, edge_voice)
+    if _edge_tts(edge_text, edge_voice, mp3):
         return {"ok": True, "engine": "edge-tts", "path": str(mp3)}
 
     raise RuntimeError("No TTS engine produced audio. Connect the GPU worker or check Edge-TTS access.")
+
+
+def align_custom_vo(
+    master_wav: Path,
+    scenes: list[dict[str, Any]],
+    total_dur: float,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    """Align a custom uploaded VO WAV against Layer 1 scenes via faster-whisper or proportional timing.
+
+    Returns `(voiceovers, words, engine_label)` with `speaker` tagged on every word.
+    """
+    master_wav = Path(master_wav)
+    total_dur = max(1.0, float(total_dur or 1.0))
+
+    if not scenes:
+        words = _estimate_words("Custom voiceover", 0.0, total_dur, speaker="narrator")
+        return ([{
+            "scene": 1,
+            "speaker": "narrator",
+            "emotion": "neutral",
+            "path": str(master_wav),
+            "duration": round(total_dur, 3),
+        }], words, "custom-vo")
+
+    # 1. Partition total_dur across scenes by word/character weight so every scene has a span.
+    weights = [
+        max(1, len(re.findall(r"[^\s]+", str(sc.get("voiceover") or ""))))
+        for sc in scenes
+    ]
+    w_sum = max(1, sum(weights))
+    scene_spans: list[tuple[float, float]] = []
+    cursor = 0.0
+    for idx, w in enumerate(weights):
+        sc_dur = total_dur - cursor if idx == len(weights) - 1 else round(total_dur * (w / w_sum), 3)
+        sc_dur = max(0.25, sc_dur)
+        end_s = total_dur if idx == len(weights) - 1 else min(total_dur, round(cursor + sc_dur, 3))
+        scene_spans.append((round(cursor, 3), round(end_s, 3)))
+        cursor = end_s
+
+    def _build_vo_entries(spans: list[tuple[float, float]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for idx, sc in enumerate(scenes):
+            s_a, s_b = spans[idx]
+            spk = str(sc.get("speaker") or "narrator").strip().lower()
+            emo = str(sc.get("expr") or sc.get("emotion") or "neutral").strip().lower()
+            out.append({
+                "scene": idx + 1,
+                "speaker": spk,
+                "emotion": emo,
+                "path": str(master_wav),
+                "duration": round(max(0.25, s_b - s_a), 3),
+            })
+        return out
+
+    # 2. Try faster-whisper word-level alignment first, tagging each word with its matching scene speaker.
+    try:
+        from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+
+        model = WhisperModel("base", device="cpu", compute_type="int8")
+        segments, _ = model.transcribe(str(master_wav), word_timestamps=True)
+        raw_words: list[dict[str, Any]] = []
+        for seg in segments:
+            for wd in (getattr(seg, "words", None) or []):
+                tok = str(getattr(wd, "word", "") or "").strip()
+                if not tok:
+                    continue
+                ws = max(0.0, float(getattr(wd, "start", 0.0) or 0.0))
+                we = max(ws + 0.04, float(getattr(wd, "end", ws + 0.1) or (ws + 0.1)))
+                raw_words.append({"w": tok, "s": round(ws, 3), "e": round(we, 3)})
+
+        if raw_words:
+            # Map aligned words proportionally to each scene's script token count to preserve speaker boundaries.
+            tagged_words: list[dict[str, Any]] = []
+            n_words = len(raw_words)
+            tok_cursor = 0
+            refined_spans: list[tuple[float, float]] = []
+            for idx, sc in enumerate(scenes):
+                spk = str(sc.get("speaker") or "narrator").strip().lower()
+                if idx == len(scenes) - 1:
+                    end_tok = n_words
+                else:
+                    end_tok = min(n_words, tok_cursor + max(1, round(n_words * (weights[idx] / w_sum))))
+                slice_words = raw_words[tok_cursor:end_tok]
+                tok_cursor = end_tok
+                if slice_words:
+                    s_a = slice_words[0]["s"] if idx > 0 else 0.0
+                    s_b = slice_words[-1]["e"] if idx < len(scenes) - 1 else total_dur
+                    refined_spans.append((round(s_a, 3), round(max(s_a + 0.25, s_b), 3)))
+                    for item in slice_words:
+                        tagged_words.append({**item, "speaker": spk})
+                else:
+                    refined_spans.append(scene_spans[idx])
+
+            # Ensure contiguous scene spans covering [0 .. total_dur]
+            for idx in range(len(refined_spans)):
+                prev_end = 0.0 if idx == 0 else refined_spans[idx - 1][1]
+                cur_end = total_dur if idx == len(refined_spans) - 1 else max(prev_end + 0.25, refined_spans[idx][1])
+                refined_spans[idx] = (round(prev_end, 3), round(min(total_dur, cur_end), 3))
+
+            return _build_vo_entries(refined_spans), tagged_words, "custom-vo+whisper"
+    except Exception:
+        pass
+
+    # 3. Clean proportional scene-word fallback when faster-whisper isn't installed.
+    words: list[dict[str, Any]] = []
+    for idx, sc in enumerate(scenes):
+        s_a, s_b = scene_spans[idx]
+        spk = str(sc.get("speaker") or "narrator").strip().lower()
+        words.extend(_estimate_words(str(sc.get("voiceover") or ""), s_a, max(0.25, s_b - s_a), speaker=spk))
+    return _build_vo_entries(scene_spans), words, "custom-vo+proportional"

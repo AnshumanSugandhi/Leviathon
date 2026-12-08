@@ -388,6 +388,21 @@ export const api = {
       master_wav: string;
       audio_url: string;
     }>(`/api/jobs/${jobId}/layer2-scene/${sceneIdx}`, jsonInit(payload)),
+  layer2UploadVo: (jobId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{
+      ok: boolean;
+      job_id: string;
+      engine: string;
+      duration: number;
+      words: Array<{ w: string; s: number; e: number }>;
+      voiceovers: VoiceoverScene[];
+      master_wav: string;
+      audio_url: string;
+      scenes: number;
+    }>(`/api/jobs/${jobId}/layer2-upload-vo`, { method: "POST", body: fd });
+  },
   layer3Direct: (jobId: string, payload: Record<string, unknown>) =>
     req<{
       ok: boolean;

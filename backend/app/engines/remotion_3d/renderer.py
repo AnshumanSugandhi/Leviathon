@@ -100,52 +100,82 @@ def _mix_audio(
     blueprint: dict[str, Any],
     out_wav: Path,
     add_sfx: bool = True,
+    bgm: bool = True,
 ) -> Path:
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     dur = max(5.0, float(blueprint.get("total_frames", 900)) / max(1.0, float(blueprint.get("fps", 30))))
     base_wav = out_wav.with_name(f"{out_wav.stem}.base.wav")
 
     if master_wav and master_wav.is_file():
-        # Never transcode a file onto itself: write normalized 48kHz stereo voiceover to base_wav first.
-        r = run_ffmpeg(["-i", str(master_wav), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(base_wav)])
+        # Pad voiceover cleanly to full `dur` (with tail padding) so mux `-shortest` never clips final frames.
+        r = run_ffmpeg([
+            "-i", str(master_wav),
+            "-af", f"apad=whole_dur={dur:.3f}",
+            "-t", f"{dur:.3f}",
+            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(base_wav),
+        ])
         if r.returncode != 0 or not base_wav.is_file():
-            run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.2f}", "-c:a", "pcm_s16le", str(base_wav)])
+            run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.3f}", "-c:a", "pcm_s16le", str(base_wav)])
     else:
-        run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.2f}", "-c:a", "pcm_s16le", str(base_wav)])
+        run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.3f}", "-c:a", "pcm_s16le", str(base_wav)])
 
+    usable_sfx: list[tuple[str, float, Path]] = []
     if add_sfx:
         cues = _collect_sfx_cues(blueprint, dur)
         if cues:
             whoosh_wav, pop_wav = _ensure_sfx_assets(out_wav.parent / "_sfx")
-            usable = [
+            usable_sfx = [
                 (kind, t_s, whoosh_wav if kind == "whoosh" else pop_wav)
                 for kind, t_s in cues
                 if (whoosh_wav if kind == "whoosh" else pop_wav) is not None
             ]
-            if usable:
-                cmd = ["-i", str(base_wav)]
-                filter_parts: list[str] = []
-                sfx_labels: list[str] = []
-                for idx, (_, t_s, path) in enumerate(usable):
-                    cmd += ["-i", str(path)]
-                    ms = max(0, int(round(t_s * 1000)))
-                    lbl = f"s{idx}"
-                    filter_parts.append(f"[{idx + 1}:a]adelay={ms}|{ms}[{lbl}]")
-                    sfx_labels.append(f"[{lbl}]")
-                if len(sfx_labels) == 1:
-                    sfx_bus = f"{sfx_labels[0]}volume=-16dB[sfxgain]"
-                else:
-                    sfx_bus = (
-                        f"{''.join(sfx_labels)}amix=inputs={len(sfx_labels)}:duration=longest:normalize=0,"
-                        "volume=-16dB[sfxgain]"
-                    )
-                filter_parts.append(sfx_bus)
-                filter_parts.append("[0:a][sfxgain]amix=inputs=2:duration=first:normalize=0[aout]")
-                cmd += ["-filter_complex", ";".join(filter_parts), "-map", "[aout]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)]
-                mix_res = run_ffmpeg(cmd)
-                if mix_res.returncode == 0 and out_wav.is_file():
-                    base_wav.unlink(missing_ok=True)
-                    return out_wav
+
+    if usable_sfx or bgm:
+        cmd = ["-i", str(base_wav)]
+        filter_parts: list[str] = []
+        bus_inputs = ["[0:a]"]
+        next_idx = 1
+
+        if usable_sfx:
+            sfx_labels: list[str] = []
+            for idx, (_, t_s, path) in enumerate(usable_sfx):
+                cmd += ["-i", str(path)]
+                ms = max(0, int(round(t_s * 1000)))
+                lbl = f"s{idx}"
+                filter_parts.append(f"[{next_idx}:a]adelay={ms}|{ms}[{lbl}]")
+                sfx_labels.append(f"[{lbl}]")
+                next_idx += 1
+            if len(sfx_labels) == 1:
+                filter_parts.append(f"{sfx_labels[0]}volume=-16dB[sfxgain]")
+            else:
+                filter_parts.append(
+                    f"{''.join(sfx_labels)}amix=inputs={len(sfx_labels)}:duration=longest:normalize=0,"
+                    "volume=-16dB[sfxgain]"
+                )
+            bus_inputs.append("[sfxgain]")
+
+        if bgm:
+            bgm_expr = (
+                "0.28*(sin(2*PI*110*t)+0.75*sin(2*PI*164.81*t)+0.6*sin(2*PI*196*t)+0.4*sin(2*PI*261.63*t))"
+                f"*(0.78+0.22*sin(2*PI*1.6*t)):d={dur:.3f}:s=48000"
+            )
+            cmd += ["-f", "lavfi", "-i", f"aevalsrc={bgm_expr}"]
+            fade_out_st = max(0.0, dur - 0.45)
+            filter_parts.append(
+                f"[{next_idx}:a]lowpass=f=520,afade=t=in:d=0.25,afade=t=out:st={fade_out_st:.3f}:d=0.45,"
+                "aformat=channel_layouts=stereo,volume=-20dB[bgmgain]"
+            )
+            bus_inputs.append("[bgmgain]")
+            next_idx += 1
+
+        filter_parts.append(
+            f"{''.join(bus_inputs)}amix=inputs={len(bus_inputs)}:duration=first:normalize=0[aout]"
+        )
+        cmd += ["-filter_complex", ";".join(filter_parts), "-map", "[aout]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)]
+        mix_res = run_ffmpeg(cmd)
+        if mix_res.returncode == 0 and out_wav.is_file():
+            base_wav.unlink(missing_ok=True)
+            return out_wav
 
     base_wav.replace(out_wav)
     return out_wav
@@ -249,10 +279,10 @@ def resolve_episode_duration(
             sum_voiceovers = sum(float(probe(p).get("duration") or 0.0) for p in scene_wavs)
 
     if probed_audio_dur > 0.0 or sum_voiceovers > 0.0:
-        return round(max(probed_audio_dur, sum_voiceovers) + 0.5, 3)
+        return round(max(probed_audio_dur, sum_voiceovers) + 0.6, 3)
 
     fallback = sum(float(s.get("duration") or 5.0) for s in (script.get("scenes") or [])) or 60.0
-    return round(fallback + 0.5, 3)
+    return round(fallback + 0.6, 3)
 
 
 def render_blueprint(
@@ -273,7 +303,7 @@ def render_blueprint(
         probed_dur = float(probe(audio_path).get("duration") or 0.0)
         if probed_dur > 0.0:
             fps = int(blueprint.get("fps") or 30)
-            min_frames = int(round((probed_dur + 0.5) * fps))
+            min_frames = int(round((probed_dur + 0.6) * fps))
             if min_frames > int(blueprint.get("total_frames") or 0):
                 blueprint = dict(blueprint)
                 blueprint["total_frames"] = min_frames
@@ -311,11 +341,13 @@ def render_from_props(
     blueprint = props.get("blueprint") or {}
     raw_mp4 = job_dir / "remotion_raw.mp4"
     final_mp4 = clips_dir / "final.mp4"
+    has_mix = (job_dir / "mix.wav").is_file()
     mix_wav = _mix_audio(
         job_dir / "mix.wav",
         blueprint,
         job_dir / "mix_render.wav",
-        add_sfx=not (job_dir / "mix.wav").is_file(),
+        add_sfx=not has_mix,
+        bgm=not has_mix,
     )
     scale = scale_for(quality)
 
