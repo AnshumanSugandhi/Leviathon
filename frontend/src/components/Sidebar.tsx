@@ -1,4 +1,5 @@
 import React from "react";
+import { THEMES, type ThemeId } from "../theme";
 
 export type Workspace =
   | "studio"
@@ -89,7 +90,9 @@ export const Sidebar: React.FC<{
   workerKind?: string;
   activeJobs: number;
   version: string;
-}> = ({ active, onSelect, workerOnline, workerKind, activeJobs, version }) => (
+  theme: ThemeId;
+  onTheme: (theme: ThemeId) => void;
+}> = ({ active, onSelect, workerOnline, workerKind, activeJobs, version, theme, onTheme }) => (
   <aside className="sidebar">
     <div className="brand">
       <div className="brand-mark">L</div>
@@ -123,6 +126,27 @@ export const Sidebar: React.FC<{
           ))}
       </React.Fragment>
     ))}
+
+    <div className="theme-bar">
+      <span className="theme-label">Theme</span>
+      <div className="theme-swatches" role="group" aria-label="Studio theme">
+        {THEMES.map((t) => {
+          const activeTheme = theme === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              className={`theme-swatch${activeTheme ? " active" : ""}`}
+              style={{ background: t.swatch }}
+              title={t.name}
+              aria-label={t.name}
+              aria-pressed={activeTheme}
+              onClick={() => onTheme(t.id)}
+            />
+          );
+        })}
+      </div>
+    </div>
 
     <div className="status-chip">
       <span className={`dot ${workerOnline ? "ok" : "err"}`} />

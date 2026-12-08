@@ -1,5 +1,6 @@
-/* PeakCut / Leviathon v1 design tokens — warm espresso shell, tangerine brand. */
+/* PeakCut / Leviathon v2 design tokens — five palettes, PeakCut Warm by default. */
 :root {
+  /* PeakCut Warm (default) */
   --brand: #FF8B33;
   --brand-press: #E97318;
   --brand-ink: #26160D;
@@ -13,9 +14,13 @@
   --side-dim: #A99A90;
 
   --bg: #FFFFFF;
+  --card: #FFFFFF;
+  /* Aliased so older components (caption cards/swatches) follow the theme. */
+  --surface: var(--card);
   --muted: #F7F4F1;
   --line: #EDE6E0;
   --line-2: #DFD5CD;
+  --line-3: #CDBFB4;
   --text: #1F1712;
   --dim: #6A5E56;
   --faint: #9D9088;
@@ -37,6 +42,162 @@
   --stage-text: #B7A79B;
 
   color-scheme: light;
+}
+
+/* Obsidian Cinema — pro dark, amber brand. */
+[data-theme="obsidian"] {
+  --brand: #F59E0B;
+  --brand-press: #D97706;
+  --brand-ink: #1C1304;
+  --brand-soft: rgba(245, 158, 11, 0.14);
+  --brand-line: rgba(245, 158, 11, 0.35);
+  --brand-deep: #FBBF24;
+
+  --side: #090A0D;
+  --side-2: #171A21;
+  --side-text: #F3F4F6;
+  --side-dim: #8A92A3;
+
+  --bg: #111318;
+  --card: #171A22;
+  --surface: var(--card);
+  --muted: #1E222C;
+  --line: #262B38;
+  --line-2: #333A4B;
+  --line-3: #3F4759;
+  --text: #F8FAFC;
+  --dim: #94A3B8;
+  --faint: #64748B;
+
+  --good: #34D399;
+  --good-soft: rgba(16, 185, 129, 0.16);
+  --bad: #F87171;
+  --bad-soft: rgba(248, 113, 113, 0.15);
+  --warn: #FBBF24;
+  --warn-soft: rgba(251, 191, 36, 0.15);
+
+  --stage: #0B0C10;
+  --stage-line: #262B38;
+  --stage-text: #8A92A3;
+
+  color-scheme: dark;
+}
+
+/* Midnight Linear — dev-tool indigo. */
+[data-theme="linear"] {
+  --brand: #818CF8;
+  --brand-press: #6366F1;
+  --brand-ink: #0B0A1F;
+  --brand-soft: rgba(129, 140, 248, 0.16);
+  --brand-line: rgba(129, 140, 248, 0.38);
+  --brand-deep: #C7D2FE;
+
+  --side: #09090B;
+  --side-2: #18181B;
+  --side-text: #FAFAFA;
+  --side-dim: #8E8E98;
+
+  --bg: #0F1014;
+  --card: #16171D;
+  --surface: var(--card);
+  --muted: #1D1F27;
+  --line: #27272A;
+  --line-2: #3F3F46;
+  --line-3: #52525B;
+  --text: #FAFAFA;
+  --dim: #A1A1AA;
+  --faint: #71717A;
+
+  --good: #4ADE80;
+  --good-soft: rgba(34, 197, 94, 0.15);
+  --bad: #FB7185;
+  --bad-soft: rgba(251, 113, 133, 0.15);
+  --warn: #FACC15;
+  --warn-soft: rgba(250, 204, 21, 0.14);
+
+  --stage: #0B0B0F;
+  --stage-line: #27272A;
+  --stage-text: #A1A1AA;
+
+  color-scheme: dark;
+}
+
+/* Matcha Paper — editorial light, emerald brand. */
+[data-theme="matcha"] {
+  --brand: #10B981;
+  --brand-press: #059669;
+  --brand-ink: #04261B;
+  --brand-soft: #ECFDF5;
+  --brand-line: #A7F3D0;
+  --brand-deep: #047857;
+
+  --side: #111F1B;
+  --side-2: #1C312B;
+  --side-text: #ECFDF5;
+  --side-dim: #8BB0A4;
+
+  --bg: #FAF9F5;
+  --card: #FFFFFF;
+  --surface: var(--card);
+  --muted: #F1EFE9;
+  --line: #E5E2D9;
+  --line-2: #D6D2C6;
+  --line-3: #C9C4B6;
+  --text: #17201C;
+  --dim: #586860;
+  --faint: #8C958D;
+
+  --good: #059669;
+  --good-soft: #D1FAE5;
+  --bad: #DC2626;
+  --bad-soft: #FEE2E2;
+  --warn: #B45309;
+  --warn-soft: #FEF3C7;
+
+  --stage: #131A17;
+  --stage-line: #2A3A34;
+  --stage-text: #9FB5AC;
+
+  color-scheme: light;
+}
+
+/* Crimson Noir — deadlock dark, rose brand. */
+[data-theme="crimson"] {
+  --brand: #FF3B5C;
+  --brand-press: #E11D48;
+  --brand-ink: #FFFFFF;
+  --brand-soft: rgba(255, 59, 92, 0.15);
+  --brand-line: rgba(255, 59, 92, 0.38);
+  --brand-deep: #FF8DA1;
+
+  --side: #0E0C0D;
+  --side-2: #1D181A;
+  --side-text: #FAF5F6;
+  --side-dim: #9F8F94;
+
+  --bg: #141113;
+  --card: #1B1719;
+  --surface: var(--card);
+  --muted: #241E21;
+  --line: #2F262A;
+  --line-2: #42363B;
+  --line-3: #4E4046;
+  --text: #FFF5F7;
+  --dim: #B3A1A7;
+  --faint: #8B7B81;
+
+  --good: #34D399;
+  --good-soft: rgba(52, 211, 153, 0.15);
+  --bad: #FB7185;
+  --bad-soft: rgba(251, 113, 133, 0.15);
+  --warn: #FBBF24;
+  --warn-soft: rgba(251, 191, 36, 0.15);
+
+  --stage: #0F0C0E;
+  --stage-line: #2F262A;
+  --stage-text: #B3A1A7;
+
+  color-scheme: dark;
 }
 
 /* ------------------------------------------------- PeakCut caption fonts */

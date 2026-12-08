@@ -8,6 +8,7 @@ import { VoiceCloneStudio } from "./components/VoiceCloneStudio";
 import { WatermarkRemover } from "./components/WatermarkRemover";
 import { GpuSettings } from "./components/GpuSettings";
 import { JobsLibrary } from "./components/JobsLibrary";
+import { applyTheme, readStoredTheme, THEME_STORAGE_KEY, type ThemeId } from "./theme";
 
 interface Toast {
   id: number;
@@ -59,6 +60,7 @@ export const App: React.FC = () => {
   const [voices, setVoices] = useState<VoiceItem[]>([]);
   const [worker, setWorker] = useState<WorkerStatus>({ connected: false });
   const [activeJobId, setActiveJobId] = useState<string>(() => localStorage.getItem("leviathon.job") || "");
+  const [theme, setTheme] = useState<ThemeId>(() => readStoredTheme());
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
 
@@ -133,6 +135,15 @@ export const App: React.FC = () => {
     if (activeJobId) localStorage.setItem("leviathon.job", activeJobId);
   }, [activeJobId]);
 
+  useEffect(() => {
+    applyTheme(theme);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      /* private mode / storage disabled */
+    }
+  }, [theme]);
+
   const activeJobs = useMemo(
     () => jobs.filter((j) => j.status === "running" || j.status === "queued").length,
     [jobs],
@@ -157,6 +168,8 @@ export const App: React.FC = () => {
         workerKind={worker.kind}
         activeJobs={activeJobs}
         version="2.1"
+        theme={theme}
+        onTheme={setTheme}
       />
 
       <main className="main">
