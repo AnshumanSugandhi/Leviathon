@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, type StudioJob } from "../api/client";
+import { PublishModal } from "../components/PublishModal";
 import { Bar, Btn, Card, Empty, Pill, Spinner, fmtAgo, statusClass } from "../components/ui";
 import { CHANNEL_LIST, useChannel } from "../context/ChannelContext";
 import { useStudio } from "../context/StudioContext";
@@ -41,6 +42,7 @@ export const LibraryPage: React.FC = () => {
   const [filteredJobs, setFilteredJobs] = useState<StudioJob[]>(globalJobs);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
+  const [publishTarget, setPublishTarget] = useState<StudioJob | null>(null);
 
   useEffect(() => {
     setChannelTab(activeChannel);
@@ -204,12 +206,19 @@ export const LibraryPage: React.FC = () => {
                   <Btn
                     variant="primary"
                     sm
+                    onClick={() => setPublishTarget(job)}
+                  >
+                    Publish
+                  </Btn>
+                  <Btn
+                    variant="ghost"
+                    sm
                     onClick={() => {
                       setActiveJobId(job.id);
                       navigate(`/editor/${job.id}`);
                     }}
                   >
-                    Open in Frame Editor
+                    Frame Editor
                   </Btn>
                   <a className="btn btn-ghost btn-sm" href={job.video_url} download>
                     Download
@@ -257,6 +266,17 @@ export const LibraryPage: React.FC = () => {
           </div>
         );
       })}
+      {publishTarget && (
+        <PublishModal
+          job={publishTarget}
+          onClose={() => setPublishTarget(null)}
+          onPublished={() => {
+            refreshJobs();
+            fetchFiltered();
+          }}
+          notify={notify}
+        />
+      )}
     </Card>
   );
 };

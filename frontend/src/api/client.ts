@@ -236,6 +236,54 @@ export interface InsightsSnapshot {
   }>;
 }
 
+export type SocialPlatform = "youtube" | "instagram";
+
+export interface SocialAppPlatformInfo {
+  ready: boolean;
+  id_label: string;
+  secret_label: string;
+  id_hint: string;
+  redirect: string;
+  https: boolean;
+  from_dashboard: boolean;
+  config_label?: string;
+  facebook?: boolean;
+  config_hint?: string;
+}
+
+export interface SocialAppsSnapshot {
+  public_base_url: string;
+  effective_base_url: string;
+  https: boolean;
+  platforms: Record<SocialPlatform, SocialAppPlatformInfo>;
+}
+
+export interface SocialAccount {
+  id: string;
+  platform: SocialPlatform;
+  label: string;
+  name: string;
+  added?: number;
+  detail?: string;
+  channels: ChannelId[];
+}
+
+export type ChannelBindingsMap = Record<ChannelId, Record<SocialPlatform, string | null>>;
+
+export interface PublishResultItem {
+  platform: SocialPlatform;
+  account_id: string;
+  account_name: string;
+  channel_id: ChannelId;
+  published_at: number;
+  status: "posted" | "failed";
+  post_id: string;
+  url: string;
+  error: string;
+  privacy?: string;
+  thumbnail_attached?: boolean;
+}
+
 export interface StudioJob {
   id: string;
   channel_id?: ChannelId;
@@ -275,6 +323,7 @@ export interface StudioJob {
   thumbnail_url?: string;
   seo?: PublishPack | null;
   metrics?: JobMetrics | null;
+  publish_history?: PublishResultItem[];
 }
 
 export interface WorkerSlot {
@@ -679,4 +728,47 @@ export const api = {
       "/api/settings/keys",
       jsonInit({ provider, value }),
     ),
+
+  // --- social oauth & auto-publish
+  publishApps: () => req<SocialAppsSnapshot>("/api/publish/apps"),
+  savePublishApp: (
+    platform: SocialPlatform,
+    payload: { client_id?: string; client_secret?: string; config_id?: string; public_base_url?: string },
+  ) => req<SocialAppsSnapshot>(`/api/publish/apps/${platform}`, jsonInit(payload)),
+  connectSocial: (platform: SocialPlatform, channel_id?: string) => {
+    const qs = channel_id ? `?channel_id=${encodeURIComponent(channel_id)}` : "";
+    return req<{ ok: boolean; platform: SocialPlatform; url: string }>(`/api/publish/connect/${platform}${qs}`);
+  },
+  listSocialAccounts: () =>
+    req<{ accounts: SocialAccount[]; bindings: ChannelBindingsMap }>("/api/publish/accounts"),
+  bindSocialAccount: (accountId: string, channel_id: ChannelId, bind = true) =>
+    req<{ ok: boolean; account: SocialAccount; accounts: SocialAccount[]; bindings: ChannelBindingsMap }>(
+      `/api/publish/accounts/${accountId}/bind`,
+      jsonInit({ channel_id, bind }),
+    ),
+  deleteSocialAccount: (accountId: string) =>
+    req<{ ok: boolean; accounts: SocialAccount[]; bindings: ChannelBindingsMap }>(
+      `/api/publish/accounts/${accountId}`,
+      { method: "DELETE" },
+    ),
+  publishJob: (
+    jobId: string,
+    payload: {
+      platforms: SocialPlatform[];
+      account_ids?: string[];
+      youtube_title?: string;
+      youtube_description?: string;
+      youtube_tags?: string[];
+      youtube_privacy?: "public" | "unlisted" | "private";
+      instagram_caption?: string;
+    },
+  ) =>
+    req<{
+      ok: boolean;
+      job_id: string;
+      channel_id: ChannelId;
+      results: PublishResultItem[];
+      metrics: JobMetrics;
+      publish_history: PublishResultItem[];
+    }>(`/api/publish/jobs/${jobId}`, jsonInit(payload)),
 };

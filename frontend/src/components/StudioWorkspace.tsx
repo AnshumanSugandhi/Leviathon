@@ -18,6 +18,7 @@ import {
   type VoiceoverScene,
 } from "../api/client";
 import { Bar, Btn, Card, Dot, Empty, Field, LayerRail, Pill, Spinner, fmtTime, statusClass } from "./ui";
+import { PublishModal } from "./PublishModal";
 import {
   CAPTION_PRESETS,
   FONT_FAMILIES,
@@ -238,7 +239,7 @@ interface Props {
   onLaunched: (job: StudioJob) => void;
   onRefreshJobs?: () => void;
   onOpenEditor: (jobId: string) => void;
-  notify: (msg: string, kind?: "ok" | "err") => void;
+  notify: (msg: string, kind?: "ok" | "err" | "info") => void;
 }
 
 export const StudioWorkspace: React.FC<Props> = ({
@@ -320,6 +321,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [pinnedComment, setPinnedComment] = useState("");
   const [seoDirty, setSeoDirty] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
+  const [showPublishModal, setShowPublishModal] = useState(false);
 
   // Busy flags
   const [busyAction, setBusyAction] = useState<string>("");
@@ -2526,6 +2528,15 @@ export const StudioWorkspace: React.FC<Props> = ({
                 >
                   {busyAction === "seo" ? <Spinner /> : "Generate SEO & Captions"}
                 </Btn>
+                {activeJob?.has_video && (
+                  <Btn
+                    variant="ok"
+                    onClick={() => setShowPublishModal(true)}
+                    disabled={busyAction !== "" || isRunning}
+                  >
+                    Publish to YouTube / IG
+                  </Btn>
+                )}
               </div>
             }
           >
@@ -2672,6 +2683,16 @@ export const StudioWorkspace: React.FC<Props> = ({
             </div>
           </Card>
         </div>
+      )}
+
+      {showPublishModal && activeJob && (
+        <PublishModal
+          job={activeJob}
+          seoOverride={currentPack()}
+          onClose={() => setShowPublishModal(false)}
+          onPublished={() => onRefreshJobs?.()}
+          notify={notify}
+        />
       )}
     </div>
   );

@@ -76,6 +76,14 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     elevenlabs_api_key: str = ""
 
+    # Social OAuth apps (YouTube Google OAuth & Instagram Login / Graph API)
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    instagram_app_id: str = ""
+    instagram_app_secret: str = ""
+    instagram_config_id: str = ""
+    public_base_url: str = ""
+
     # Default models per layer
     default_story_provider: str = "gemini"
     default_story_model: str = "gemini-2.5-flash"
@@ -123,6 +131,12 @@ class Settings(BaseSettings):
     @property
     def watermark_dir(self) -> Path:
         p = self.data_dir / "watermark"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def social_dir(self) -> Path:
+        p = self.data_dir / "social"
         p.mkdir(parents=True, exist_ok=True)
         return p
 

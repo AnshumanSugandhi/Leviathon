@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { api, type ChannelId, type SettingsSnapshot, type WorkerStatus } from "../api/client";
+import { useSearchParams } from "react-router-dom";
+import {
+  api,
+  type ChannelBindingsMap,
+  type ChannelId,
+  type SettingsSnapshot,
+  type SocialAccount,
+  type SocialAppsSnapshot,
+  type SocialPlatform,
+  type WorkerStatus,
+} from "../api/client";
 import { FONT_FAMILIES } from "../captionPresets";
 import { GpuSettings } from "../components/GpuSettings";
 import { Btn, Card, Field, Pill, Spinner } from "../components/ui";
@@ -14,9 +24,12 @@ const CHANNEL_PROVIDERS = [
   { id: "openrouter", label: "OpenRouter Key Override" },
 ] as const;
 
+const CHANNEL_IDS: ChannelId[] = ["chupchaap", "deadlock", "clipper"];
+
 export const SettingsPage: React.FC = () => {
   const { channelPresets, refreshChannels } = useChannel();
   const { theme, setTheme, showRemoteGpu, setShowRemoteGpu, notify } = useStudio();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [settings, setSettings] = useState<SettingsSnapshot | null>(null);
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({});
@@ -33,9 +46,54 @@ export const SettingsPage: React.FC = () => {
   const [chApiKeys, setChApiKeys] = useState<Record<string, string>>({});
   const [chBusy, setChBusy] = useState(false);
 
+  // Connected Social Accounts state
+  const [socialApps, setSocialApps] = useState<SocialAppsSnapshot | null>(null);
+  const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
+  const [bindings, setBindings] = useState<ChannelBindingsMap | null>(null);
+  const [publicBaseUrl, setPublicBaseUrl] = useState("");
+  const [appInputs, setAppInputs] = useState<
+    Record<SocialPlatform, { client_id: string; client_secret: string; config_id: string }>
+  >({
+    youtube: { client_id: "", client_secret: "", config_id: "" },
+    instagram: { client_id: "", client_secret: "", config_id: "" },
+  });
+  const [connectChannel, setConnectChannel] = useState<Record<SocialPlatform, string>>({
+    youtube: "chupchaap",
+    instagram: "chupchaap",
+  });
+  const [socialBusy, setSocialBusy] = useState("");
+
+  const refreshSocial = useCallback(async () => {
+    try {
+      const [appsRes, accsRes] = await Promise.all([api.publishApps(), api.listSocialAccounts()]);
+      setSocialApps(appsRes);
+      setPublicBaseUrl(appsRes.public_base_url || "");
+      setSocialAccounts(accsRes.accounts || []);
+      setBindings(accsRes.bindings);
+    } catch {
+      /* backend offline */
+    }
+  }, []);
+
   useEffect(() => {
     api.settings().then(setSettings).catch(() => undefined);
-  }, []);
+    refreshSocial();
+  }, [refreshSocial]);
+
+  // Surface OAuth redirect feedback when returning from Google / Instagram
+  useEffect(() => {
+    const connected = searchParams.get("connected");
+    const name = searchParams.get("name");
+    const err = searchParams.get("connect_error");
+    if (connected) {
+      notify(`Connected ${connected}${name ? ` (${name})` : ""}!`, "ok");
+      refreshSocial();
+      setSearchParams({}, { replace: true });
+    } else if (err) {
+      notify(err, "err");
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams, notify, refreshSocial]);
 
   useEffect(() => {
     const preset = channelPresets[editChannel];
@@ -115,7 +173,10 @@ export const SettingsPage: React.FC = () => {
     try {
       await api.updateChannel(editChannel, { api_keys: { [provider]: "" } });
       await refreshChannels();
-      notify(`Cleared ${provider} override for ${channelPresets[editChannel]?.label || editChannel} (using global key).`, "ok");
+      notify(
+        `Cleared ${provider} override for ${channelPresets[editChannel]?.label || editChannel} (using global key).`,
+        "ok",
+      );
     } catch (e) {
       notify(String(e), "err");
     } finally {
@@ -123,10 +184,346 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const saveSocialApp = async (platform: SocialPlatform) => {
+    const form = appInputs[platform];
+    setSocialBusy(`save:${platform}`);
+    try {
+      const res = await api.savePublishApp(platform, {
+        client_id: form.client_id.trim() || undefined,
+        client_secret: form.client_secret.trim() || undefined,
+        config_id: platform === "instagram" ? form.config_id.trim() || undefined : undefined,
+        public_base_url: publicBaseUrl.trim(),
+      });
+      setSocialApps(res);
+      setAppInputs((prev) => ({
+        ...prev,
+        [platform]: { client_id: "", client_secret: "", config_id: "" },
+      }));
+      notify(`Saved ${platform} OAuth configuration.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setSocialBusy("");
+    }
+  };
+
+  const savePublicUrl = async () => {
+    setSocialBusy("public_url");
+    try {
+      const res = await api.savePublishApp("instagram", { public_base_url: publicBaseUrl.trim() });
+      setSocialApps(res);
+      notify("Updated Public Base URL.", "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setSocialBusy("");
+    }
+  };
+
+  const startConnect = async (platform: SocialPlatform) => {
+    setSocialBusy(`connect:${platform}`);
+    try {
+      const res = await api.connectSocial(platform, connectChannel[platform] || "");
+      window.location.href = res.url;
+    } catch (e) {
+      notify(String(e), "err");
+      setSocialBusy("");
+    }
+  };
+
+  const toggleBinding = async (accountId: string, channelId: ChannelId, currentlyBound: boolean) => {
+    setSocialBusy(`bind:${accountId}:${channelId}`);
+    try {
+      const res = await api.bindSocialAccount(accountId, channelId, !currentlyBound);
+      setSocialAccounts(res.accounts);
+      setBindings(res.bindings);
+      notify(
+        !currentlyBound
+          ? `Bound ${res.account.name} to ${channelPresets[channelId]?.label || channelId}.`
+          : `Unbound ${res.account.name} from ${channelPresets[channelId]?.label || channelId}.`,
+        "ok",
+      );
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setSocialBusy("");
+    }
+  };
+
+  const disconnectAccount = async (acc: SocialAccount) => {
+    setSocialBusy(`del:${acc.id}`);
+    try {
+      const res = await api.deleteSocialAccount(acc.id);
+      setSocialAccounts(res.accounts);
+      setBindings(res.bindings);
+      notify(`Disconnected ${acc.name}.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setSocialBusy("");
+    }
+  };
+
+  const copyText = async (val: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      notify(`Copied ${label} to clipboard.`, "ok");
+    } catch {
+      notify("Clipboard copy failed.", "err");
+    }
+  };
+
   const currentPreset = channelPresets[editChannel];
 
   return (
     <div>
+      {/* Connected Accounts (YouTube & Instagram Auto-Upload) */}
+      <Card
+        className="hero"
+        title="Connected Accounts · YouTube & Instagram Auto-Upload"
+        sub="1-click OAuth connection ported from PeakCut. Configure your platform apps once (or via .env), connect accounts, and bind each account to a Leviathon channel."
+        right={
+          <div className="row" style={{ gap: 6 }}>
+            <Pill tone={socialApps?.platforms.youtube.ready ? "ok" : "warn"}>
+              YT {socialApps?.platforms.youtube.ready ? "App Ready" : "Setup Needed"}
+            </Pill>
+            <Pill tone={socialApps?.platforms.instagram.ready ? "ok" : "warn"}>
+              IG {socialApps?.platforms.instagram.ready ? "App Ready" : "Setup Needed"}
+            </Pill>
+          </div>
+        }
+        style={{ marginBottom: 14 }}
+      >
+        <div className="grid-2" style={{ gap: 14, marginBottom: 14 }}>
+          {(["youtube", "instagram"] as SocialPlatform[]).map((plat) => {
+            const info = socialApps?.platforms[plat];
+            const form = appInputs[plat];
+            const isIg = plat === "instagram";
+            return (
+              <div
+                key={plat}
+                style={{
+                  padding: 14,
+                  borderRadius: 12,
+                  border: "1px solid var(--line)",
+                  background: "var(--bg)",
+                }}
+              >
+                <div className="row-between" style={{ marginBottom: 8 }}>
+                  <strong style={{ fontSize: 14 }}>
+                    {plat === "youtube" ? "YouTube Shorts (Google OAuth)" : "Instagram Reels (Meta / IG Login)"}
+                  </strong>
+                  <Pill tone={info?.ready ? "ok" : "warn"}>
+                    {info?.ready ? `Ready (${info.id_hint})` : "Not configured"}
+                  </Pill>
+                </div>
+
+                <div className="tiny" style={{ marginBottom: 10, lineHeight: 1.5 }}>
+                  {plat === "youtube"
+                    ? "Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client ID (Web application). Enable YouTube Data API v3."
+                    : "Meta Developers → Add Instagram API with Instagram Login (or Facebook Login config ID). Requires Business or Creator IG account."}
+                </div>
+
+                {info?.redirect && (
+                  <Field label="Copyable Redirect URI">
+                    <div className="row" style={{ gap: 6 }}>
+                      <input readOnly value={info.redirect} style={{ fontSize: 11.5 }} />
+                      <Btn variant="ghost" sm onClick={() => copyText(info.redirect, `${plat} redirect URI`)}>
+                        Copy
+                      </Btn>
+                    </div>
+                  </Field>
+                )}
+
+                <div className="grid-2" style={{ gap: 8 }}>
+                  <Field label={info?.id_label || "Client ID"}>
+                    <input
+                      value={form.client_id}
+                      onChange={(e) =>
+                        setAppInputs((p) => ({ ...p, [plat]: { ...p[plat], client_id: e.target.value } }))
+                      }
+                      placeholder={info?.id_hint ? `Saved: ${info.id_hint}` : "Paste ID"}
+                    />
+                  </Field>
+                  <Field label={info?.secret_label || "Client Secret"}>
+                    <input
+                      type="password"
+                      value={form.client_secret}
+                      onChange={(e) =>
+                        setAppInputs((p) => ({ ...p, [plat]: { ...p[plat], client_secret: e.target.value } }))
+                      }
+                      placeholder={info?.ready ? "•••••••• (leave blank to keep)" : "Paste secret"}
+                    />
+                  </Field>
+                </div>
+
+                {isIg && (
+                  <Field label={info?.config_label || "Facebook Login Configuration ID (optional)"}>
+                    <input
+                      value={form.config_id}
+                      onChange={(e) =>
+                        setAppInputs((p) => ({ ...p, [plat]: { ...p[plat], config_id: e.target.value } }))
+                      }
+                      placeholder={info?.config_hint ? `Saved: ${info.config_hint}` : "Optional digits-only config_id"}
+                    />
+                  </Field>
+                )}
+
+                <div className="row-between" style={{ marginTop: 10, flexWrap: "wrap", gap: 8 }}>
+                  <Btn
+                    variant="ghost"
+                    sm
+                    onClick={() => saveSocialApp(plat)}
+                    disabled={socialBusy === `save:${plat}`}
+                  >
+                    {socialBusy === `save:${plat}` ? <Spinner /> : "Save App"}
+                  </Btn>
+
+                  <div className="row" style={{ gap: 6 }}>
+                    <select
+                      aria-label={`Auto-bind channel for ${plat}`}
+                      value={connectChannel[plat]}
+                      onChange={(e) =>
+                        setConnectChannel((p) => ({ ...p, [plat]: e.target.value }))
+                      }
+                      style={{ width: "auto", fontSize: 12 }}
+                    >
+                      <option value="">No auto-bind</option>
+                      {CHANNEL_IDS.map((cid) => (
+                        <option key={cid} value={cid}>
+                          Bind: {channelPresets[cid]?.label || cid}
+                        </option>
+                      ))}
+                    </select>
+                    <Btn
+                      variant="primary"
+                      sm
+                      onClick={() => startConnect(plat)}
+                      disabled={!info?.ready || socialBusy === `connect:${plat}`}
+                    >
+                      {socialBusy === `connect:${plat}` ? <Spinner /> : `1-Click Connect ${plat === "youtube" ? "YouTube" : "Instagram"}`}
+                    </Btn>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Public Base URL for Instagram Signed Links */}
+        <div
+          style={{
+            padding: 12,
+            borderRadius: 10,
+            border: "1px solid var(--line)",
+            background: "var(--bg)",
+            marginBottom: 14,
+          }}
+        >
+          <div className="row-between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <div style={{ flex: 1, minWidth: 260 }}>
+              <label className="field" style={{ marginBottom: 4 }}>
+                Public Base URL (for Instagram Reels signed MP4 links via ngrok / tunnel)
+              </label>
+              <div className="tiny">
+                Active URL: <code>{socialApps?.effective_base_url || "http://localhost:5173"}</code>{" "}
+                {socialApps?.https ? (
+                  <Pill tone="ok">HTTPS signed links active</Pill>
+                ) : (
+                  <Pill tone="warn">Localhost (resumable upload fallback)</Pill>
+                )}
+              </div>
+            </div>
+            <div className="row" style={{ gap: 8, flex: 1, minWidth: 260 }}>
+              <input
+                value={publicBaseUrl}
+                onChange={(e) => setPublicBaseUrl(e.target.value)}
+                placeholder="https://xxxx.ngrok-free.app (leave blank for localhost)"
+              />
+              <Btn
+                variant="ghost"
+                sm
+                onClick={savePublicUrl}
+                disabled={socialBusy === "public_url"}
+              >
+                {socialBusy === "public_url" ? <Spinner /> : "Save URL"}
+              </Btn>
+            </div>
+          </div>
+        </div>
+
+        {/* Connected Accounts & Per-Channel Bindings */}
+        <div>
+          <div className="row-between" style={{ marginBottom: 8 }}>
+            <strong style={{ fontSize: 13 }}>Connected Accounts ({socialAccounts.length})</strong>
+            {bindings && (
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                {CHANNEL_IDS.map((cid) => (
+                  <span key={cid} className="tiny">
+                    <strong>{channelPresets[cid]?.label || cid}:</strong>{" "}
+                    YT {bindings[cid]?.youtube ? "✓" : "—"} · IG {bindings[cid]?.instagram ? "✓" : "—"}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {socialAccounts.length === 0 ? (
+            <div className="tiny" style={{ padding: "10px 0" }}>
+              No YouTube or Instagram accounts connected yet. Configure an app above and click <strong>1-Click Connect</strong>.
+            </div>
+          ) : (
+            socialAccounts.map((acc) => (
+              <div
+                key={acc.id}
+                className="row-between"
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  border: "1px solid var(--line)",
+                  background: "var(--bg)",
+                  marginBottom: 8,
+                  flexWrap: "wrap",
+                  gap: 10,
+                }}
+              >
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <Pill tone="accent">{acc.label}</Pill>
+                  <strong>{acc.name}</strong>
+                  {acc.detail && <span className="tiny">{acc.detail}</span>}
+                </div>
+
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <span className="tiny">Bind to:</span>
+                  {CHANNEL_IDS.map((cid) => {
+                    const isBound = (acc.channels || []).includes(cid);
+                    return (
+                      <button
+                        key={cid}
+                        type="button"
+                        className={`chip ${isBound ? "active" : ""}`}
+                        disabled={socialBusy === `bind:${acc.id}:${cid}`}
+                        onClick={() => toggleBinding(acc.id, cid, isBound)}
+                      >
+                        {channelPresets[cid]?.label || cid} {isBound ? "✓" : ""}
+                      </button>
+                    );
+                  })}
+                  <Btn
+                    variant="danger"
+                    sm
+                    onClick={() => disconnectAccount(acc)}
+                    disabled={socialBusy === `del:${acc.id}`}
+                  >
+                    Disconnect
+                  </Btn>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </Card>
+
       <div className="grid-2">
         {/* Global API Keys */}
         <Card title="Global API Keys & Providers" sub="Fallback keys written to .env when a channel has no custom override.">
@@ -171,7 +568,7 @@ export const SettingsPage: React.FC = () => {
           )}
         </Card>
 
-        {/* Theme Switcher */}
+        {/* Theme Switcher & Per-Channel Customization */}
         <div>
           <Card title="Studio Theme" sub="Pick one of the 5 built-in Leviathon Studio palettes.">
             <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
@@ -208,7 +605,7 @@ export const SettingsPage: React.FC = () => {
             right={<Pill tone="accent">{currentPreset?.engine}</Pill>}
           >
             <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
-              {(["chupchaap", "deadlock", "clipper"] as ChannelId[]).map((cid) => (
+              {CHANNEL_IDS.map((cid) => (
                 <button
                   key={cid}
                   type="button"
