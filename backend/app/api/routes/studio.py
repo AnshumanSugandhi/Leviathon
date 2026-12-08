@@ -13,7 +13,13 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ...core.config import ACTIVE_CHANNEL_CTX, get_channel_presets, settings, update_channel_config
+from ...core.config import (
+    ACTIVE_CHANNEL_CTX,
+    get_channel_presets,
+    get_channel_voices,
+    settings,
+    update_channel_config,
+)
 from ...core.jobs import job_store, normalize_channel_id
 from ...core.media import probe, run_ffmpeg
 from ...engines import worker_client
@@ -164,6 +170,33 @@ class Layer4Request(BaseModel):
 
 class Layer5Request(BaseModel):
     skill_ids: list[str] | None = None
+
+
+class AutoBatchRequest(BaseModel):
+    channel_id: ChannelId = "chupchaap"
+    topics: list[str] = Field(default_factory=list)
+    voice_engine: str = "edge_tts"  # elevenlabs | edge_tts | auto | edge
+    caption_font: str = "Poppins ExtraBold"
+    caption_anim: str = "pop"  # pop | box | fill | none | bold | pill | karaoke | minimal
+    caption_position: str = "bottom"
+    words_per_line: int = 3
+    highlight_color: str = "#FACC15"
+    snap_to_beat: bool = True
+    procedural_sfx: bool = True
+    auto_seo: bool = True
+    quality: str = "hd"
+    render_mode: str = "auto"
+    aspect: str = "9:16"
+    lang: str = ""
+    duration: int = 45
+    scenes: int = 8
+
+
+class SaveBlueprintRequest(BaseModel):
+    blueprint: dict[str, Any]
+
+
+_BATCHES: dict[str, dict[str, Any]] = {}
 
 
 class CreateJobRequest(BaseModel):
@@ -1583,3 +1616,156 @@ def api_job_asset(job_id: str, filename: str):
         raise HTTPException(404, "Asset not found.")
     media = "audio/wav" if filename.lower().endswith(".wav") else "audio/mpeg"
     return FileResponse(asset, media_type=media, filename=filename, headers={"Cache-Control": "no-store"})
+
+
+_CAPTION_ANIM_TO_STYLE: dict[str, str] = {
+    "pop": "bold",
+    "box": "pill",
+    "fill": "karaoke",
+    "none": "minimal",
+    "bold": "bold",
+    "pill": "pill",
+    "karaoke": "karaoke",
+    "minimal": "minimal",
+}
+
+
+@router.put("/jobs/{job_id}/blueprint")
+def api_save_blueprint(job_id: str, req: SaveBlueprintRequest):
+    """Persist direct timeline/shot edits (split <=7s, set/cast/action/camera/light) to episode.json & props."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    _guard_idle(job)
+    if not isinstance(req.blueprint, dict) or not req.blueprint.get("shots"):
+        raise HTTPException(400, "Blueprint must include at least one shot.")
+    jdir = Path(job["dir"])
+    bp = dict(req.blueprint)
+    if "director_score" in bp:
+        bp["director_score"] = normalize_director_score(bp.get("director_score"))
+        job["director_score"] = bp["director_score"]
+    (jdir / "episode.json").write_text(json.dumps(bp, indent=2, ensure_ascii=False), encoding="utf-8")
+    props_file = jdir / "remotion_props.json"
+    if props_file.is_file():
+        try:
+            props = json.loads(props_file.read_text(encoding="utf-8"))
+        except Exception:
+            props = {}
+        props["blueprint"] = bp
+        props_file.write_text(json.dumps(props, indent=2), encoding="utf-8")
+    job["blueprint"] = bp
+    job_store.save(job)
+    return {"ok": True, "job": _decorate(job), "blueprint": bp}
+
+
+@router.post("/studio/auto-batch")
+def api_studio_auto_batch(req: AutoBatchRequest):
+    """1-Click Automated Shorts Pipeline: queue 1 to 10 sequential CPU-safe Shorts jobs."""
+    raw_topics = [str(t or "").strip() for t in req.topics if str(t or "").strip()]
+    if not raw_topics:
+        raise HTTPException(400, "Provide at least 1 topic.")
+    if len(raw_topics) > 10:
+        raise HTTPException(400, "Batch accepts at most 10 topics at a time.")
+
+    preset = get_channel_presets().get(req.channel_id) or {}
+    lang = str(req.lang or ("hinglish" if req.channel_id == "chupchaap" else "english"))
+    skill_ids = list(preset.get("default_skills") or DEFAULT_SKILLS)
+    tts_engine = "elevenlabs" if req.voice_engine == "elevenlabs" else (
+        "edge" if req.voice_engine in ("edge_tts", "edge") else "auto"
+    )
+    style = _CAPTION_ANIM_TO_STYLE.get(str(req.caption_anim or "pop").lower(), "bold")
+    quality = req.quality.lower() if req.quality.lower() in ("draft", "hd") else "hd"
+    render_mode = req.render_mode if req.render_mode in ("auto", "local", "colab", "kaggle") else "auto"
+    cast_voices = get_channel_voices(req.channel_id)
+
+    caption_config = {
+        "enabled": True,
+        "fontFamily": req.caption_font or preset.get("default_font") or "Poppins ExtraBold",
+        "style": style,
+        "position": req.caption_position if req.caption_position in ("bottom", "middle", "top") else "bottom",
+        "wordsPerLine": max(1, min(4, int(req.words_per_line or 3))),
+        "highlightColor": req.highlight_color or "#FACC15",
+        "uppercase": True,
+    }
+
+    batch_id = f"batch_{uuid.uuid4().hex[:8]}"
+    created_jobs: list[dict[str, Any]] = []
+    for topic in raw_topics:
+        job = create_and_queue_job(
+            {
+                "channel_id": req.channel_id,
+                "topic": topic,
+                "duration": max(15, min(90, int(req.duration or 45))),
+                "scenes": max(4, min(14, int(req.scenes or 8))),
+                "lang": lang,
+                "aspect": req.aspect or "9:16",
+                "skill_ids": skill_ids,
+                "render_mode": render_mode,
+                "quality": quality,
+                "cast_voices": cast_voices,
+                "tts_engine": tts_engine,
+                "caption_config": caption_config,
+                "snap_to_beat": bool(req.snap_to_beat),
+                "procedural_sfx": bool(req.procedural_sfx),
+                "auto_seo": bool(req.auto_seo),
+                "enforce_7s": True,
+                "batch_id": batch_id,
+            }
+        )
+        created_jobs.append(_decorate(job))
+
+    _BATCHES[batch_id] = {
+        "batch_id": batch_id,
+        "channel_id": req.channel_id,
+        "created_at": time.time(),
+        "job_ids": [j["id"] for j in created_jobs],
+        "options": {
+            "voice_engine": tts_engine,
+            "caption_font": caption_config["fontFamily"],
+            "caption_anim": req.caption_anim,
+            "snap_to_beat": bool(req.snap_to_beat),
+            "procedural_sfx": bool(req.procedural_sfx),
+            "auto_seo": bool(req.auto_seo),
+        },
+    }
+    return {
+        "ok": True,
+        "batch_id": batch_id,
+        "channel_id": req.channel_id,
+        "job_ids": [j["id"] for j in created_jobs],
+        "jobs": created_jobs,
+    }
+
+
+@router.get("/studio/batch/{batch_id}")
+def api_studio_batch_status(batch_id: str):
+    """Return live progress for every job in a queued Auto-Batch."""
+    meta = _BATCHES.get(batch_id)
+    if meta:
+        jobs = [job_store.get(jid) for jid in meta["job_ids"]]
+        decorated = [_decorate(j) for j in jobs if j]
+        channel_id = meta["channel_id"]
+        options = meta.get("options") or {}
+    else:
+        # Recover across backend restarts by scanning jobs tagged with batch_id
+        matched = [j for j in job_store.list_jobs() if (j.get("options") or {}).get("batch_id") == batch_id]
+        if not matched:
+            raise HTTPException(404, "Batch not found.")
+        matched.sort(key=lambda j: j.get("created_at") or 0)
+        decorated = [_decorate(j) for j in matched]
+        channel_id = decorated[0]["channel_id"]
+        options = {}
+
+    done = sum(1 for j in decorated if j.get("status") == "done")
+    failed = sum(1 for j in decorated if j.get("status") == "error")
+    running = sum(1 for j in decorated if j.get("status") in ("running", "queued"))
+    return {
+        "batch_id": batch_id,
+        "channel_id": channel_id,
+        "total": len(decorated),
+        "done": done,
+        "failed": failed,
+        "running": running,
+        "options": options,
+        "jobs": decorated,
+    }

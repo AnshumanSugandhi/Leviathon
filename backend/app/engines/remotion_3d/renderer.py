@@ -17,7 +17,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ...core.config import settings
-from ...core.media import probe, run_ffmpeg
+from ...core.media import (
+    detect_music_beats,
+    probe,
+    run_ffmpeg,
+    snap_blueprint_to_beats,
+    synthesize_shot_sfx_track,
+)
 from .. import worker_client
 from . import director
 
@@ -99,15 +105,57 @@ def _collect_sfx_cues(blueprint: dict[str, Any], total_dur: float) -> list[tuple
     return cues
 
 
+def _infer_room_tone(blueprint: dict[str, Any]) -> str:
+    set_id = str(blueprint.get("set_id") or "").lower()
+    if any(k in set_id for k in ("street", "plaza", "river", "road", "market")):
+        return "street"
+    if any(k in set_id for k in ("night", "alley", "roof")):
+        return "night"
+    return "office"
+
+
+def _ensure_bgm_wav(job_dir: Path, dur: float, bgm_path: str = "") -> Path | None:
+    """Resolve custom BGM or synthesize a subtle rhythmic backing track for beat-snapping & mixing."""
+    bgm_wav = job_dir / "bgm_track.wav"
+    if bgm_path and Path(bgm_path).is_file():
+        r = run_ffmpeg([
+            "-stream_loop", "-1", "-i", str(bgm_path),
+            "-t", f"{dur:.3f}",
+            "-af", f"afade=t=in:d=0.25,afade=t=out:st={max(0.0, dur - 0.45):.3f}:d=0.45",
+            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(bgm_wav),
+        ])
+        if r.returncode == 0 and bgm_wav.is_file():
+            return bgm_wav
+
+    if bgm_wav.is_file() and float(probe(bgm_wav).get("duration") or 0.0) >= dur - 0.2:
+        return bgm_wav
+
+    # Gentle 120 BPM pulse + warm pad chord so beat detection & ducked mixing align.
+    pulse = "0.22*pow(sin(2*PI*1.0*t),4)"
+    bgm_expr = (
+        f"(0.24*(sin(2*PI*110*t)+0.75*sin(2*PI*164.81*t)+0.6*sin(2*PI*196*t)+0.4*sin(2*PI*261.63*t))"
+        f"*(0.78+0.22*sin(2*PI*1.6*t))+{pulse}*sin(2*PI*82.4*t)):d={dur:.3f}:s=48000"
+    )
+    fade_out_st = max(0.0, dur - 0.45)
+    r = run_ffmpeg([
+        "-f", "lavfi", "-i", f"aevalsrc={bgm_expr}",
+        "-af", f"lowpass=f=620,afade=t=in:d=0.25,afade=t=out:st={fade_out_st:.3f}:d=0.45,aformat=channel_layouts=stereo",
+        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(bgm_wav),
+    ])
+    return bgm_wav if (r.returncode == 0 and bgm_wav.is_file()) else None
+
+
 def _mix_audio(
     master_wav: Path | None,
     blueprint: dict[str, Any],
     out_wav: Path,
     add_sfx: bool = True,
     bgm: bool = True,
+    bgm_wav: Path | None = None,
 ) -> Path:
     out_wav.parent.mkdir(parents=True, exist_ok=True)
-    dur = max(5.0, float(blueprint.get("total_frames", 900)) / max(1.0, float(blueprint.get("fps", 30))))
+    fps = max(1, int(blueprint.get("fps") or 30))
+    dur = max(5.0, float(blueprint.get("total_frames", 900)) / float(fps))
     base_wav = out_wav.with_name(f"{out_wav.stem}.base.wav")
 
     if master_wav and master_wav.is_file():
@@ -123,50 +171,35 @@ def _mix_audio(
     else:
         run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.3f}", "-c:a", "pcm_s16le", str(base_wav)])
 
-    usable_sfx: list[tuple[str, float, Path]] = []
+    proc_sfx_wav: Path | None = None
     if add_sfx:
-        cues = _collect_sfx_cues(blueprint, dur)
-        if cues:
-            whoosh_wav, pop_wav = _ensure_sfx_assets(out_wav.parent / "_sfx")
-            usable_sfx = [
-                (kind, t_s, whoosh_wav if kind == "whoosh" else pop_wav)
-                for kind, t_s in cues
-                if (whoosh_wav if kind == "whoosh" else pop_wav) is not None
-            ]
+        shots = list(blueprint.get("shots") or [])
+        sfx_target = out_wav.with_name(f"{out_wav.stem}.sfx.wav")
+        synthesize_shot_sfx_track(shots, dur, sfx_target, room_tone=_infer_room_tone(blueprint), fps=fps)
+        if sfx_target.is_file():
+            proc_sfx_wav = sfx_target
 
-    if usable_sfx or bgm:
+    resolved_bgm: Path | None = bgm_wav if (bgm_wav and bgm_wav.is_file()) else (
+        _ensure_bgm_wav(out_wav.parent, dur) if bgm else None
+    )
+
+    if proc_sfx_wav or resolved_bgm:
         cmd = ["-i", str(base_wav)]
         filter_parts: list[str] = []
         bus_inputs = ["[0:a]"]
         next_idx = 1
 
-        if usable_sfx:
-            sfx_labels: list[str] = []
-            for idx, (_, t_s, path) in enumerate(usable_sfx):
-                cmd += ["-i", str(path)]
-                ms = max(0, int(round(t_s * 1000)))
-                lbl = f"s{idx}"
-                filter_parts.append(f"[{next_idx}:a]adelay={ms}|{ms}[{lbl}]")
-                sfx_labels.append(f"[{lbl}]")
-                next_idx += 1
-            if len(sfx_labels) == 1:
-                filter_parts.append(f"{sfx_labels[0]}volume=-16dB[sfxgain]")
-            else:
-                filter_parts.append(
-                    f"{''.join(sfx_labels)}amix=inputs={len(sfx_labels)}:duration=longest:normalize=0,"
-                    "volume=-16dB[sfxgain]"
-                )
+        if proc_sfx_wav:
+            cmd += ["-i", str(proc_sfx_wav)]
+            filter_parts.append(f"[{next_idx}:a]volume=-11dB[sfxgain]")
             bus_inputs.append("[sfxgain]")
+            next_idx += 1
 
-        if bgm:
-            bgm_expr = (
-                "0.28*(sin(2*PI*110*t)+0.75*sin(2*PI*164.81*t)+0.6*sin(2*PI*196*t)+0.4*sin(2*PI*261.63*t))"
-                f"*(0.78+0.22*sin(2*PI*1.6*t)):d={dur:.3f}:s=48000"
-            )
-            cmd += ["-f", "lavfi", "-i", f"aevalsrc={bgm_expr}"]
+        if resolved_bgm:
+            cmd += ["-i", str(resolved_bgm)]
             fade_out_st = max(0.0, dur - 0.45)
             filter_parts.append(
-                f"[{next_idx}:a]lowpass=f=520,afade=t=in:d=0.25,afade=t=out:st={fade_out_st:.3f}:d=0.45,"
+                f"[{next_idx}:a]atrim=duration={dur:.3f},afade=t=out:st={fade_out_st:.3f}:d=0.45,"
                 "aformat=channel_layouts=stereo,volume=-20dB[bgmgain]"
             )
             bus_inputs.append("[bgmgain]")
@@ -177,6 +210,8 @@ def _mix_audio(
         )
         cmd += ["-filter_complex", ";".join(filter_parts), "-map", "[aout]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)]
         mix_res = run_ffmpeg(cmd)
+        if proc_sfx_wav:
+            proc_sfx_wav.unlink(missing_ok=True)
         if mix_res.returncode == 0 and out_wav.is_file():
             base_wav.unlink(missing_ok=True)
             return out_wav
@@ -224,6 +259,9 @@ def _write_props(
     master_wav: str = "",
     reset_style: bool = False,
     caption_config: dict[str, Any] | None = None,
+    add_sfx: bool = True,
+    bgm: bool = True,
+    bgm_wav: Path | None = None,
 ) -> Path:
     """Write remotion_props.json + mix.wav from a validated blueprint and word timeline."""
     job_dir = Path(job_dir)
@@ -257,7 +295,14 @@ def _write_props(
         ),
         encoding="utf-8",
     )
-    _mix_audio(Path(master_wav) if master_wav else None, blueprint, job_dir / "mix.wav")
+    _mix_audio(
+        Path(master_wav) if master_wav else None,
+        blueprint,
+        job_dir / "mix.wav",
+        add_sfx=add_sfx,
+        bgm=bgm,
+        bgm_wav=bgm_wav,
+    )
     return props_file
 
 
@@ -374,24 +419,35 @@ def render_blueprint(
     voiceovers: list[dict[str, Any]] | None = None,
     aligner: str = "custom-vo",
     caption_config: dict[str, Any] | None = None,
+    snap_to_beat: bool = False,
+    add_sfx: bool = True,
+    bgm_path: str = "",
 ) -> dict[str, Any]:
     """Render an already-directed (optionally hand-edited) episode.json without re-running the LLM."""
     job_dir = Path(job_dir).resolve()
     job_dir.mkdir(parents=True, exist_ok=True)
     audio_path = Path(master_wav) if master_wav else (job_dir / "assets" / "voice_master.wav")
-    if audio_path.is_file():
-        probed_dur = float(probe(audio_path).get("duration") or 0.0)
-        if probed_dur > 0.0:
-            # Always re-snap an existing episode.json to the real voiceover length, never only grow it.
-            blueprint = sync_episode_to_voiceovers(
-                blueprint, list(voiceovers or []), probed_dur, aligner=aligner,
-            )
-            (job_dir / "episode.json").write_text(
-                json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
+    probed_dur = float(probe(audio_path).get("duration") or 0.0) if audio_path.is_file() else 0.0
+    if probed_dur > 0.0:
+        # Always re-snap an existing episode.json to the real voiceover length, never only grow it.
+        blueprint = sync_episode_to_voiceovers(
+            blueprint, list(voiceovers or []), probed_dur, aligner=aligner,
+        )
+    fps = max(1, int(blueprint.get("fps") or 30))
+    dur_for_audio = max(probed_dur, float(blueprint.get("total_frames") or 900) / float(fps))
+    bgm_wav = _ensure_bgm_wav(job_dir, dur_for_audio, bgm_path)
+    if snap_to_beat and bgm_wav and bgm_wav.is_file():
+        beats = detect_music_beats(bgm_wav)
+        if beats:
+            blueprint, snapped = snap_blueprint_to_beats(blueprint, beats, tolerance_s=0.35)
+            if snapped:
+                print(f"[beats] snapped {snapped} shot cuts to music beats", flush=True)
+    (job_dir / "episode.json").write_text(
+        json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     _write_props(
         blueprint, words, job_dir, master_wav=master_wav, reset_style=False,
-        caption_config=caption_config,
+        caption_config=caption_config, add_sfx=add_sfx, bgm=True, bgm_wav=bgm_wav,
     )
     return render_from_props(
         job_dir=job_dir,
@@ -516,6 +572,9 @@ def render_episode(
     on_stage: Callable[[str], None] | None = None,
     aligner: str = "custom-vo",
     caption_config: dict[str, Any] | None = None,
+    snap_to_beat: bool = False,
+    add_sfx: bool = True,
+    bgm_path: str = "",
 ) -> dict[str, Any]:
     job_dir = Path(job_dir).resolve()
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -555,11 +614,28 @@ def render_episode(
     blueprint = sync_episode_to_voiceovers(
         blueprint, list(voiceovers or []), total_dur, aligner=aligner,
     )
+    bgm_wav = _ensure_bgm_wav(job_dir, total_dur, bgm_path)
+    if snap_to_beat and bgm_wav and bgm_wav.is_file():
+        beats = detect_music_beats(bgm_wav)
+        if beats:
+            blueprint, snapped = snap_blueprint_to_beats(blueprint, beats, tolerance_s=0.35)
+            if snapped:
+                print(f"[beats] snapped {snapped} shot cuts to music beats", flush=True)
     ep_file.write_text(json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8")
     if on_progress:
         on_progress(0.28)
 
-    _write_props(blueprint, words, job_dir, master_wav=master_wav, reset_style=True, caption_config=caption_config)
+    _write_props(
+        blueprint,
+        words,
+        job_dir,
+        master_wav=master_wav,
+        reset_style=True,
+        caption_config=caption_config,
+        add_sfx=add_sfx,
+        bgm=True,
+        bgm_wav=bgm_wav,
+    )
     def _scaled(f: float) -> None:
         # Re-map render progress (0..1) into the Layer 3 slice of the job progress bar.
         if on_progress:

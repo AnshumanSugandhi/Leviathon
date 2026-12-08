@@ -393,6 +393,50 @@ export interface StudioJob {
   seo?: PublishPack | null;
   metrics?: JobMetrics | null;
   publish_history?: PublishResultItem[];
+  qa?: QaReport | null;
+}
+
+export interface QaReport {
+  ok: boolean;
+  warnings: string[];
+  shot_warnings: Array<{ id: string; duration_s: number; message: string }>;
+  stats: {
+    duration_s?: number;
+    blank_frames?: number;
+    frozen_ratio?: number;
+    tonal_range?: number;
+    flat_fill?: number;
+    shot_count?: number;
+    max_shot_sec?: number;
+  };
+}
+
+export interface AutoBatchPayload {
+  channel_id: ChannelId;
+  topics: string[];
+  voice_engine: "elevenlabs" | "edge_tts" | "auto" | "edge";
+  caption_font: string;
+  caption_anim: "pop" | "box" | "fill" | "none";
+  caption_position?: CaptionPosition;
+  words_per_line?: number;
+  highlight_color?: string;
+  snap_to_beat: boolean;
+  procedural_sfx: boolean;
+  auto_seo: boolean;
+  quality?: "draft" | "hd";
+  duration?: number;
+  scenes?: number;
+}
+
+export interface BatchStatusResponse {
+  batch_id: string;
+  channel_id: ChannelId;
+  total: number;
+  done: number;
+  failed: number;
+  running: number;
+  options: Record<string, unknown>;
+  jobs: StudioJob[];
 }
 
 export interface WorkerSlot {
@@ -640,6 +684,18 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+  saveBlueprint: (jobId: string, blueprint: EpisodeBlueprint) =>
+    req<{ ok: boolean; job: StudioJob; blueprint: EpisodeBlueprint }>(`/api/jobs/${jobId}/blueprint`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ blueprint }),
+    }),
+  autoBatch: (payload: AutoBatchPayload) =>
+    req<{ ok: boolean; batch_id: string; channel_id: ChannelId; job_ids: string[]; jobs: StudioJob[] }>(
+      "/api/studio/auto-batch",
+      jsonInit(payload),
+    ),
+  batchStatus: (batchId: string) => req<BatchStatusResponse>(`/api/studio/batch/${batchId}`),
 
   // --- per-layer stepper endpoints
   layer2Voice: (jobId: string, payload: Record<string, unknown>) =>

@@ -3,6 +3,7 @@ import {
   api,
   type ActiveChannel,
   type AssetCatalog,
+  type BatchStatusResponse,
   type BlueprintActor,
   type BlueprintShot,
   type CaptionConfig,
@@ -338,8 +339,96 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [copiedKey, setCopiedKey] = useState("");
   const [showPublishModal, setShowPublishModal] = useState(false);
 
+  // Mode toggle & Phase 3 1-Click Auto Pipeline state
+  const [studioMode, setStudioMode] = useState<"stepper" | "auto">("stepper");
+  const [batchTopicsText, setBatchTopicsText] = useState("");
+  const [autoVoiceEngine, setAutoVoiceEngine] = useState<"edge_tts" | "elevenlabs">("edge_tts");
+  const [autoCaptionFont, setAutoCaptionFont] = useState<string>("Poppins ExtraBold");
+  const [autoCaptionAnim, setAutoCaptionAnim] = useState<"pop" | "box" | "fill" | "none">("pop");
+  const [autoSnapToBeat, setAutoSnapToBeat] = useState<boolean>(true);
+  const [autoProceduralSfx, setAutoProceduralSfx] = useState<boolean>(true);
+  const [autoSeoPack, setAutoSeoPack] = useState<boolean>(true);
+  const [activeBatchId, setActiveBatchId] = useState<string>("");
+  const [batchStatus, setBatchStatus] = useState<BatchStatusResponse | null>(null);
+  const [publishModalJob, setPublishModalJob] = useState<StudioJob | null>(null);
+
   // Busy flags
   const [busyAction, setBusyAction] = useState<string>("");
+
+  useEffect(() => {
+    if (!activeBatchId) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const res = await api.batchStatus(activeBatchId);
+        if (!alive) return;
+        setBatchStatus(res);
+        if (res.running === 0) {
+          onRefreshJobs?.();
+        }
+      } catch {
+        /* wait for next tick */
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => {
+      if (batchStatus && batchStatus.running === 0) return;
+      void poll();
+    }, 2500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [activeBatchId, batchStatus?.running]);
+
+  const parsedBatchTopics = useMemo(
+    () =>
+      batchTopicsText
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 10),
+    [batchTopicsText],
+  );
+
+  const handleLaunchAutoBatch = async () => {
+    if (parsedBatchTopics.length === 0) {
+      notify("Enter at least 1 topic or prompt (one per line, up to 10).", "err");
+      return;
+    }
+    setBusyAction("auto_batch");
+    try {
+      const res = await api.autoBatch({
+        channel_id: channelId,
+        topics: parsedBatchTopics,
+        voice_engine: autoVoiceEngine,
+        caption_font: autoCaptionFont,
+        caption_anim: autoCaptionAnim,
+        snap_to_beat: autoSnapToBeat,
+        procedural_sfx: autoProceduralSfx,
+        auto_seo: autoSeoPack,
+        quality,
+      });
+      setActiveBatchId(res.batch_id);
+      setBatchStatus({
+        batch_id: res.batch_id,
+        channel_id: res.channel_id,
+        total: res.jobs.length,
+        done: 0,
+        failed: 0,
+        running: res.jobs.length,
+        options: {},
+        jobs: res.jobs,
+      });
+      if (res.jobs[0]) onLaunched(res.jobs[0]);
+      onRefreshJobs?.();
+      notify(`Queued ${res.jobs.length} sequential Shorts job(s) on ${channelId}.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
 
   const activeSkills = selectedSkills ?? localSkills;
   const toggleSkill = (id: string) => {
@@ -1309,6 +1398,22 @@ export const StudioWorkspace: React.FC<Props> = ({
         </div>
 
         <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div className="toggle" role="tablist" aria-label="Studio Mode">
+            <button
+              type="button"
+              className={studioMode === "stepper" ? "active" : ""}
+              onClick={() => setStudioMode("stepper")}
+            >
+              Interactive 5-Layer Stepper
+            </button>
+            <button
+              type="button"
+              className={studioMode === "auto" ? "active" : ""}
+              onClick={() => setStudioMode("auto")}
+            >
+              1-Click Auto Pipeline
+            </button>
+          </div>
           <div className="toggle">
             <button className={quality === "draft" ? "active" : ""} onClick={() => setQuality("draft")}>
               Draft · 0.5x
@@ -1317,11 +1422,220 @@ export const StudioWorkspace: React.FC<Props> = ({
               HD · 1.0x
             </button>
           </div>
-          <Btn variant="primary" onClick={handleRunAll} disabled={busyAction !== "" || isRunning}>
-            {busyAction === "run_all" || isRunning ? <Spinner /> : "Run All 5 Layers (Auto)"}
-          </Btn>
+          {studioMode === "stepper" && (
+            <Btn variant="primary" onClick={handleRunAll} disabled={busyAction !== "" || isRunning}>
+              {busyAction === "run_all" || isRunning ? <Spinner /> : "Run All 5 Layers (Auto)"}
+            </Btn>
+          )}
         </div>
       </div>
+
+      {studioMode === "auto" ? (
+        <div className="grid-auto-pipeline" style={{ display: "grid", gap: 16 }}>
+          <Card
+            title="1-Click Automated Shorts Pipeline"
+            sub={`Active Channel: ${channelPresets[channelId]?.label || channelId} · Lang: ${lang.toUpperCase()} · Sequential CPU Queue (8GB-safe)`}
+            right={
+              <div className="row" style={{ gap: 8 }}>
+                <Pill tone="accent">{channelPresets[channelId]?.label || channelId}</Pill>
+                <Pill tone="ok">{"<= 7s Scenes · Zero Slop"}</Pill>
+              </div>
+            }
+          >
+            <div className="grid-2" style={{ gap: 16, alignItems: "start" }}>
+              <div>
+                <Field
+                  label={`Topics / Prompts (${parsedBatchTopics.length}/10 queued · 1 per line)`}
+                >
+                  <textarea
+                    rows={6}
+                    value={batchTopicsText}
+                    onChange={(e) => setBatchTopicsText(e.target.value)}
+                    placeholder={
+                      "Why Indian office managers schedule 5pm Friday meetings\nBunty ne client call pe mic mute karna bhool gaya\n3 hidden CSS tricks nobody uses in 2026"
+                    }
+                  />
+                </Field>
+                <div className="row" style={{ gap: 12, marginTop: 10, flexWrap: "wrap" }}>
+                  <label className="row" style={{ gap: 6, fontSize: 13, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={autoSnapToBeat}
+                      onChange={(e) => setAutoSnapToBeat(e.target.checked)}
+                      style={{ width: "auto" }}
+                    />
+                    Snap Cuts to Music Beats
+                  </label>
+                  <label className="row" style={{ gap: 6, fontSize: 13, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={autoProceduralSfx}
+                      onChange={(e) => setAutoProceduralSfx(e.target.checked)}
+                      style={{ width: "auto" }}
+                    />
+                    Procedural SFX
+                  </label>
+                  <label className="row" style={{ gap: 6, fontSize: 13, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={autoSeoPack}
+                      onChange={(e) => setAutoSeoPack(e.target.checked)}
+                      style={{ width: "auto" }}
+                    />
+                    Generate IG + YT SEO Pack
+                  </label>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gap: 12 }}>
+                <div className="grid-2" style={{ gap: 10 }}>
+                  <Field label="Voice Engine (Channel Voices)">
+                    <select
+                      value={autoVoiceEngine}
+                      onChange={(e) => setAutoVoiceEngine(e.target.value as "edge_tts" | "elevenlabs")}
+                    >
+                      <option value="edge_tts">Edge TTS (Fast, Free)</option>
+                      <option value="elevenlabs">ElevenLabs (Expressive Cast)</option>
+                    </select>
+                  </Field>
+                  <Field label="Caption Animation Preset">
+                    <select
+                      value={autoCaptionAnim}
+                      onChange={(e) => setAutoCaptionAnim(e.target.value as "pop" | "box" | "fill" | "none")}
+                    >
+                      <option value="pop">Pop (Bold Bounce)</option>
+                      <option value="box">Box (Dark Pill)</option>
+                      <option value="fill">Fill (Karaoke Word Highlight)</option>
+                      <option value="none">None (Clean Minimal)</option>
+                    </select>
+                  </Field>
+                </div>
+
+                  <Field label="PeakCut Burned-in Caption Font (11 Built-in Fonts)">
+                    <select
+                      value={autoCaptionFont}
+                      onChange={(e) => setAutoCaptionFont(e.target.value)}
+                      style={{ fontFamily: captionFontStack(autoCaptionFont) }}
+                    >
+                      {FONT_FAMILIES.map((f) => (
+                        <option key={f} value={f} style={{ fontFamily: captionFontStack(f) }}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    background: "var(--muted)",
+                    border: "1px solid var(--line)",
+                    fontSize: 12,
+                    color: "var(--dim)",
+                  }}
+                >
+                    Channel Voice Roster:{" "}
+                    {Object.entries(channelPresets[channelId]?.default_voices || {})
+                      .map(([role, v]) => `${role}=${String(v).slice(0, 12)}`)
+                      .join(" · ") || "Default channel voices"}{" "}
+                    · Runs <strong>≤7s</strong> guard, Whisper word sync,{" "}
+                    <code>animation-director</code> SFX/QA, and 30fps Remotion render sequentially.
+                  </div>
+
+                <div className="row" style={{ justifyContent: "flex-end", gap: 10 }}>
+                  <Btn
+                    variant="primary"
+                    onClick={handleLaunchAutoBatch}
+                    disabled={busyAction === "auto_batch" || parsedBatchTopics.length === 0}
+                  >
+                    {busyAction === "auto_batch" ? (
+                      <Spinner />
+                    ) : (
+                      `Launch 1-Click Pipeline (${parsedBatchTopics.length || 1} Short${parsedBatchTopics.length === 1 ? "" : "s"})`
+                    )}
+                  </Btn>
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          {batchStatus && (
+            <Card
+              title={`Batch Queue · ${batchStatus.done}/${batchStatus.total} Ready`}
+              sub={`Batch ID: ${batchStatus.batch_id} · Running/Queued: ${batchStatus.running} · Failed: ${batchStatus.failed}`}
+              right={
+                <Btn
+                  variant="ghost"
+                  sm
+                  onClick={() => api.batchStatus(batchStatus.batch_id).then(setBatchStatus).catch(() => {})}
+                >
+                  Refresh Queue
+                </Btn>
+              }
+            >
+              <div style={{ display: "grid", gap: 10 }}>
+                {batchStatus.jobs.map((bj, idx) => (
+                  <div
+                    key={bj.id}
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr auto",
+                      gap: 12,
+                      padding: 12,
+                      borderRadius: 10,
+                      border: "1px solid var(--line)",
+                      background: "var(--muted)",
+                      alignItems: "center",
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div className="row" style={{ gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                        <strong style={{ fontSize: 13.5 }}>
+                          #{idx + 1} · {bj.title}
+                        </strong>
+                        <Pill tone={statusClass(bj.status)}>{bj.status.toUpperCase()}</Pill>
+                        {bj.qa && (
+                          <Pill tone={bj.qa.ok ? "ok" : "warn"}>
+                            {bj.qa.ok ? "QA Pass" : `QA ${bj.qa.warnings.length + bj.qa.shot_warnings.length} warn`}
+                          </Pill>
+                        )}
+                      </div>
+                      <Bar
+                        value={bj.progress || 0}
+                        label={`${Math.round((bj.progress || 0) * 100)}% · ${bj.stage}`}
+                      />
+                      {bj.error && (
+                        <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--bad)" }}>{bj.error}</div>
+                      )}
+                    </div>
+                    <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                      {bj.has_video && (
+                        <>
+                          <Btn variant="ghost" sm onClick={() => onOpenEditor(bj.id)}>
+                            Open in Frame Editor
+                          </Btn>
+                          <Btn variant="primary" sm onClick={() => setPublishModalJob(bj)}>
+                            Publish
+                          </Btn>
+                          <a
+                            className="btn ghost sm"
+                            href={`/api/jobs/${bj.id}/video?download=1`}
+                            download
+                          >
+                            Download
+                          </a>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* Live pipeline progress banner when Auto run or Layer 3 render is active */}
       {activeJob && (isRunning || activeJob.status === "error") && (
@@ -2853,16 +3167,21 @@ export const StudioWorkspace: React.FC<Props> = ({
           </Card>
         </div>
       )}
+        </>
+      )}
 
-      {showPublishModal && activeJob && (
+      {(showPublishModal && activeJob) || publishModalJob ? (
         <PublishModal
-          job={activeJob}
-          seoOverride={currentPack()}
-          onClose={() => setShowPublishModal(false)}
+          job={(publishModalJob || activeJob)!}
+          seoOverride={publishModalJob ? undefined : currentPack()}
+          onClose={() => {
+            setShowPublishModal(false);
+            setPublishModalJob(null);
+          }}
           onPublished={() => onRefreshJobs?.()}
           notify={notify}
         />
-      )}
+      ) : null}
     </div>
   );
 };

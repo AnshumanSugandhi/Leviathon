@@ -18,9 +18,10 @@ def normalize_channel_id(channel_id: str | None) -> str:
 
 
 class JobStore:
-    def __init__(self, max_workers: int = 2):
+    def __init__(self, max_workers: int = 1):
         self._lock = threading.Lock()
         self._jobs: dict[str, dict[str, Any]] = {}
+        # Sequential worker pool (max_workers=1) so batch/local Remotion renders never OOM an 8GB laptop.
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="leviathon-job")
         self._load_existing()
 

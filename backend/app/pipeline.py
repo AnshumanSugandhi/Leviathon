@@ -10,10 +10,50 @@ from typing import Any
 from .core.config import ACTIVE_CHANNEL_CTX, DEFAULT_CHANNEL
 from .core.jobs import job_store
 from .core.media import probe
-from .engines.remotion_3d import director
+from .engines.remotion_3d import director, qa
 from .engines.remotion_3d import renderer as remotion_renderer
 from .engines.remotion_3d.schema import validate_blueprint
 from .layers import publish, story, thumbnail as thumbnail_layer, voice
+
+
+def _enforce_max_scene_duration(script: dict[str, Any], max_sec: float = 7.0) -> dict[str, Any]:
+    """Split scenes exceeding `max_sec` and remove em-dashes before TTS/Remotion."""
+    scenes = list(script.get("scenes") or [])
+    if not scenes:
+        return script
+    cleaned: list[dict[str, Any]] = []
+    for raw in scenes:
+        sc = dict(raw)
+        for txt_k in ("dialogue", "narration"):
+            if sc.get(txt_k):
+                sc[txt_k] = str(sc[txt_k]).replace(" — ", ", ").replace("—", ", ")
+        dur = float(sc.get("duration") or 5.0)
+        words_list = str(sc.get("dialogue") or sc.get("narration") or "").split()
+        est_dur = max(dur, len(words_list) / 2.6 if words_list else dur)
+        if est_dur <= max_sec:
+            cleaned.append(sc)
+            continue
+        parts = max(2, int((est_dur + max_sec - 0.01) // max_sec))
+        chunk = max(1, (len(words_list) + parts - 1) // parts) if words_list else 0
+        part_dur = round(min(max_sec, dur / parts), 2) if dur > 0 else round(max_sec * 0.7, 2)
+        for idx in range(parts):
+            sub = dict(sc)
+            if words_list:
+                seg_words = words_list[idx * chunk : (idx + 1) * chunk]
+                if not seg_words:
+                    continue
+                seg_txt = " ".join(seg_words)
+                if sc.get("dialogue") is not None:
+                    sub["dialogue"] = seg_txt
+                if sc.get("narration") is not None:
+                    sub["narration"] = seg_txt
+            sub["duration"] = max(2.0, part_dur)
+            cleaned.append(sub)
+    for idx, sc in enumerate(cleaned, start=1):
+        sc["scene_number"] = idx
+    out = dict(script)
+    out["scenes"] = cleaned
+    return out
 
 # Layer 3 alone occupies most of the wall clock, so its slice of the progress bar is wide.
 LAYER3_START = 0.50
@@ -74,6 +114,8 @@ def run_pipeline(job: dict[str, Any]) -> None:
                 notes=str(o.get("notes") or ""),
             )
             job["layers"]["story"].update(status="done", model=f"{prov}/{model}")
+        if o.get("enforce_7s", True):
+            script = _enforce_max_scene_duration(script, max_sec=7.0)
         job["script"] = script
         (jdir / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
         _update(script=script, title=script.get("title") or job["title"], progress=0.22)
@@ -119,18 +161,23 @@ def run_pipeline(job: dict[str, Any]) -> None:
             on_progress=lambda f: _update(progress=LAYER3_START + LAYER3_SPAN * f),
             on_stage=lambda s: _update(stage=f"Layer 3 - {s}"),
             caption_config=o.get("caption_config") or None,
+            snap_to_beat=bool(o.get("snap_to_beat", False)),
+            add_sfx=bool(o.get("procedural_sfx", True)),
+            bgm_path=str(o.get("bgm_path") or ""),
         )
+        final_mp4 = Path(vis["final_mp4"])
+        qa_report = qa.check_rendered_animation(final_mp4, vis["blueprint"])
         job["layers"]["visuals"].update(
             status="done",
             engine=vis["engine"],
             render_mode=vis["render_mode"],
             scale=vis.get("scale"),
+            qa=qa_report,
         )
-        _update(blueprint=vis["blueprint"], progress=0.88)
+        _update(blueprint=vis["blueprint"], qa=qa_report, progress=0.88)
 
         # Layer 4: Thumbnail (frame extract + bold High-CTR headline burned in with Pillow)
         _update(stage="Layer 4 · Cooking Thumbnail", progress=0.90)
-        final_mp4 = Path(vis["final_mp4"])
         thumb_path = jdir / "clips" / "thumbnail.jpg"
         try:
             tg = thumbnail_layer.render_thumbnail(
@@ -153,16 +200,20 @@ def run_pipeline(job: dict[str, Any]) -> None:
             _update(thumbnail_url=f"/api/jobs/{job['id']}/thumbnail" if thumb_path.is_file() else "", progress=0.92)
 
         # Layer 5: YouTube + Instagram Publish Pack
-        job["layers"]["publish"]["status"] = "running"
-        _update(stage="Layer 5 · Generating YouTube & Instagram Publish Pack", progress=0.94)
-        pub = publish.optimize_publish_pack(
-            topic=str(o.get("topic") or ""),
-            script=script,
-            lang=lang,
-            skill_ids=skill_ids,
-        )
-        job["layers"]["publish"].update(status="done", model=pub["model"])
-        _update(status="done", stage="Ready", progress=1.0, seo=pub["pack"], error=None)
+        if o.get("auto_seo") is False:
+            job["layers"]["publish"].update(status="skipped", model="disabled")
+            _update(status="done", stage="Ready", progress=1.0, error=None)
+        else:
+            job["layers"]["publish"]["status"] = "running"
+            _update(stage="Layer 5 · Generating YouTube & Instagram Publish Pack", progress=0.94)
+            pub = publish.optimize_publish_pack(
+                topic=str(o.get("topic") or ""),
+                script=script,
+                lang=lang,
+                skill_ids=skill_ids,
+            )
+            job["layers"]["publish"].update(status="done", model=pub["model"])
+            _update(status="done", stage="Ready", progress=1.0, seo=pub["pack"], error=None)
 
     except Exception as e:
         (jdir / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
@@ -195,8 +246,14 @@ def _rerender_worker(job: dict[str, Any], quality: str, label: str) -> None:
             on_progress=lambda f: _update(progress=LAYER3_START + 0.46 * f),
             on_stage=lambda s: _update(stage=f"{label} - {s}"),
         )
-        job["layers"]["visuals"].update(status="done", render_mode=vis["render_mode"], scale=vis.get("scale"))
-        _update(blueprint=vis["blueprint"], progress=1.0, status="done", stage="Ready", error=None)
+        qa_report = qa.check_rendered_animation(Path(vis["final_mp4"]), vis["blueprint"])
+        job["layers"]["visuals"].update(
+            status="done",
+            render_mode=vis["render_mode"],
+            scale=vis.get("scale"),
+            qa=qa_report,
+        )
+        _update(blueprint=vis["blueprint"], qa=qa_report, progress=1.0, status="done", stage="Ready", error=None)
     except Exception as e:
         (jdir / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
         job["layers"]["visuals"]["status"] = "error"

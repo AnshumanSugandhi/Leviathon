@@ -7,7 +7,7 @@ import { useStudio } from "../context/StudioContext";
 export const FrameEditorPage: React.FC = () => {
   const { jobId } = useParams<{ jobId?: string }>();
   const navigate = useNavigate();
-  const { jobs, activeJobId, setActiveJobId, notify } = useStudio();
+  const { jobs, activeJobId, setActiveJobId, refreshJobs, notify } = useStudio();
 
   const doneJobs = jobs.filter((j) => j.has_video);
   const fallbackId =
@@ -53,6 +53,7 @@ export const FrameEditorPage: React.FC = () => {
         setActiveJobId(id);
         navigate(`/editor/${id}`);
       }}
+      onRefreshJobs={refreshJobs}
       notify={notify}
     />
   );
