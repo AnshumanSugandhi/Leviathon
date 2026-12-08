@@ -172,6 +172,10 @@ def delete_uploaded_skill(skill_id: str) -> bool:
     return False
 
 
+_MAX_SKILL_BODY_CHARS = 1200
+_MAX_TOTAL_SKILL_CHARS = 2800
+
+
 def compose_layer_instructions(skill_ids: list[str], layer: str) -> str:
     """Merge prompts from all active skills that apply to the given pipeline layer."""
     key = {
@@ -182,11 +186,25 @@ def compose_layer_instructions(skill_ids: list[str], layer: str) -> str:
     }.get(layer, "story_prompt")
 
     blocks: list[str] = []
+    total_len = 0
     for sid in skill_ids:
         sk = get_skill(sid)
         if not sk:
             continue
         txt = str(sk.get(key) or "").strip()
-        if txt:
-            blocks.append(f"### SKILL: {sk['name']} ({sk['id']})\n{txt}")
-    return "\n\n".join(blocks)
+        if not txt:
+            continue
+        if len(txt) > _MAX_SKILL_BODY_CHARS:
+            txt = txt[:_MAX_SKILL_BODY_CHARS].rstrip()
+        block = f"### SKILL: {sk['name']} ({sk['id']})\n{txt}"
+        sep = 2 if blocks else 0
+        remaining = _MAX_TOTAL_SKILL_CHARS - total_len - sep
+        if remaining <= 40:
+            break
+        if len(block) > remaining:
+            block = block[:remaining].rstrip()
+        blocks.append(block)
+        total_len += sep + len(block)
+        if total_len >= _MAX_TOTAL_SKILL_CHARS:
+            break
+    return "\n\n".join(blocks)[:_MAX_TOTAL_SKILL_CHARS]

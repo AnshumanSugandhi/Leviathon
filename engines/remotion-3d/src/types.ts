@@ -5,12 +5,21 @@ export interface WordTiming {
   speaker?: string;
 }
 
+export type OutfitStyle = "tshirt" | "shirt" | "coat" | "hoodie";
+export type HairStyle = "none" | "short" | "messy" | "slick" | "bun" | "long" | "curly" | "bald";
+
 export interface CastMember {
   id: string;
   name?: string;
   role: string;
+  outfit_style?: OutfitStyle | string;
   outfit_color: string;
+  accent_color?: string;
+  hair_style?: HairStyle | string;
+  hair_color?: string;
   hat: string;
+  accessories?: string[];
+  voice_id?: string;
   scale: number;
 }
 

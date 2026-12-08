@@ -37,7 +37,25 @@ export function blinkAt(frame: number, seed: number): number {
   return 0;
 }
 
-export function makeOutfit(outfitColor: string, hat: string, seed: number): Outfit {
+export const WARDROBE_OUTFIT_STYLES = ["tshirt", "shirt", "coat", "hoodie"] as const;
+export const WARDROBE_HAIR_STYLES = ["none", "short", "messy", "slick", "bun", "long"] as const;
+export const WARDROBE_ACCESSORIES = [
+  "glasses",
+  "sunglasses",
+  "tie",
+  "lanyard",
+  "headphones",
+  "cap",
+  "beard",
+] as const;
+
+export function makeOutfit(
+  outfitColor: string,
+  hat: string,
+  seed: number,
+  hairColor = "#4a3020",
+  accentColor = "#FACC15",
+): Outfit {
   const hatNorm = String(hat || "none").toLowerCase();
   const validHat = ["shako", "shako_tall", "cap", "hair", "tophat", "bonnet"].includes(hatNorm) ? hatNorm : undefined;
   return {
@@ -45,8 +63,8 @@ export function makeOutfit(outfitColor: string, hat: string, seed: number): Outf
     pants: "#3b3f52",
     boots: "#241726",
     hat: validHat,
-    cap: outfitColor || "#e2453c",
-    hair: "#4a3020",
+    cap: accentColor || outfitColor || "#e2453c",
+    hair: hairColor || "#4a3020",
     build: seed % 5 === 0 ? "stout" : "adult",
   };
 }

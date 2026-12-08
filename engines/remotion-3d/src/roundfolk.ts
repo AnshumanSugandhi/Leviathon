@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { NOINK } from "./ink";
-import type { CastMember, ShotActor } from "./types";
+import type { CastMember, HairStyle, OutfitStyle, ShotActor } from "./types";
 import type { Vec3 } from "./sets";
 
 const INK_HEX = "#1e2030";
 
-export type HairStyle = "short" | "curly" | "bun" | "bald";
+export type { HairStyle, OutfitStyle };
+
+const VALID_HAIR_STYLES = new Set<string>(["none", "short", "messy", "slick", "bun", "long", "curly", "bald"]);
+const VALID_OUTFIT_STYLES = new Set<string>(["tshirt", "shirt", "coat", "hoodie"]);
 
 const ROLE_COLORS: Record<string, string> = {
   bunty: "#E05A36",
@@ -71,24 +74,53 @@ function blinkFactor(frame: number, seed: number): number {
   return 0;
 }
 
-function resolveHairStyle(castId: string, hat: string | undefined, seed: number): HairStyle {
+function resolveHairStyle(castId: string, member: CastMember | undefined, seed: number): HairStyle {
+  const explicit = String(member?.hair_style || "").toLowerCase();
+  if (VALID_HAIR_STYLES.has(explicit)) return explicit as HairStyle;
+  const h = String(member?.hat || "").toLowerCase();
+  if (VALID_HAIR_STYLES.has(h)) return h as HairStyle;
   const id = castId.toLowerCase();
   if (ROLE_HAIR[id]) return ROLE_HAIR[id];
-  const h = String(hat || "").toLowerCase();
-  if (h === "short" || h === "curly" || h === "bun" || h === "bald") return h;
   const styles: HairStyle[] = ["short", "curly"];
   return styles[seed % styles.length];
 }
 
-function resolveHairColor(castId: string): string {
+function resolveHairColor(castId: string, member: CastMember | undefined): string {
+  if (member?.hair_color && member.hair_color.trim()) return member.hair_color.trim();
   const id = castId.toLowerCase();
   return ROLE_HAIR_COLORS[id] || "#2b2229";
 }
 
 function resolveOutfitColor(castId: string, memberColor: string | undefined): string {
+  if (memberColor && memberColor.trim()) return memberColor.trim();
   const id = castId.toLowerCase();
-  if (ROLE_COLORS[id]) return ROLE_COLORS[id];
-  return memberColor || "#E05A36";
+  return ROLE_COLORS[id] || "#E05A36";
+}
+
+function resolveOutfitStyle(castId: string, member: CastMember | undefined): OutfitStyle {
+  const explicit = String(member?.outfit_style || "").toLowerCase();
+  if (VALID_OUTFIT_STYLES.has(explicit)) return explicit as OutfitStyle;
+  const id = castId.toLowerCase();
+  if (id === "boss") return "coat";
+  if (id === "coworker" || id === "female") return "shirt";
+  return "tshirt";
+}
+
+function resolveAccentColor(castId: string, member: CastMember | undefined): string {
+  if (member?.accent_color && member.accent_color.trim()) return member.accent_color.trim();
+  return castId.toLowerCase() === "boss" ? "#c83e3b" : "#f8fafc";
+}
+
+function resolveAccessories(castId: string, member: CastMember | undefined): Set<string> {
+  if (Array.isArray(member?.accessories)) {
+    return new Set(member.accessories.map((a) => String(a || "").toLowerCase().trim()).filter(Boolean));
+  }
+  const set = new Set<string>();
+  const id = castId.toLowerCase();
+  if (id === "boss") set.add("tie");
+  const hat = String(member?.hat || "").toLowerCase().trim();
+  if (hat && !VALID_HAIR_STYLES.has(hat) && hat !== "none") set.add(hat);
+  return set;
 }
 
 /** Paint a 512x512 Roundfolk sticker face texture: solid dot eyes, thick brows, and lip-flapped mouth. */
@@ -432,8 +464,11 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   const seed = hashSeed(actor.cast_id);
   const scale = member?.scale ?? 1.0;
   const outfitHex = resolveOutfitColor(actor.cast_id, member?.outfit_color);
-  const hairStyle = resolveHairStyle(actor.cast_id, member?.hat, seed);
-  const hairHex = resolveHairColor(actor.cast_id);
+  const outfitStyle = resolveOutfitStyle(actor.cast_id, member);
+  const accentHex = resolveAccentColor(actor.cast_id, member);
+  const hairStyle = resolveHairStyle(actor.cast_id, member, seed);
+  const hairHex = resolveHairColor(actor.cast_id, member);
+  const accessories = resolveAccessories(actor.cast_id, member);
   const toonGrad = getToonGradient();
 
   const action = String(actor.action || "idle").toLowerCase();
@@ -533,6 +568,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
 
   // Materials
   const outfitMat = track(new THREE.MeshToonMaterial({ color: outfitHex, gradientMap: toonGrad }));
+  const accentMat = track(new THREE.MeshToonMaterial({ color: accentHex, gradientMap: toonGrad }));
   const pantsMat = track(new THREE.MeshToonMaterial({ color: "#2a3142", gradientMap: toonGrad }));
   const shoeMat = track(new THREE.MeshToonMaterial({ color: INK_HEX, gradientMap: toonGrad }));
   const collarMat = track(new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: toonGrad }));
@@ -542,6 +578,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
     new THREE.MeshBasicMaterial({ color: INK_HEX, side: THREE.BackSide, toneMapped: false }),
   );
   const hairMat = track(new THREE.MeshToonMaterial({ color: hairHex, gradientMap: toonGrad }));
+  const inkSolidMat = track(new THREE.MeshToonMaterial({ color: INK_HEX, gradientMap: toonGrad }));
 
   // 3D Legs + Rounded Shoes touching y = 0
   const legGeo = track(new THREE.CapsuleGeometry(0.09, 0.28, 6, 14));
@@ -582,28 +619,106 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   torsoMesh.receiveShadow = true;
   torsoGroup.add(torsoMesh);
 
-  // Shirt collar + Boss tie or buttons
-  const collarGeo = track(new THREE.TorusGeometry(0.14, 0.036, 10, 24));
-  const collarMesh = noink(new THREE.Mesh(collarGeo, collarMat));
-  collarMesh.position.set(0, 0.31, 0.01);
-  collarMesh.rotation.x = Math.PI / 2;
-  torsoGroup.add(collarMesh);
+  // Wardrobe Torso Details (tshirt / shirt / coat / hoodie) + Tie / Lanyard
+  if (outfitStyle === "coat") {
+    // Open suit lapels + inner crisp white shirt V-panel + subtle hem
+    const shirtFrontGeo = track(new THREE.BoxGeometry(0.16, 0.42, 0.04));
+    const shirtFront = noink(new THREE.Mesh(shirtFrontGeo, collarMat));
+    shirtFront.position.set(0, 0.12, 0.225);
+    torsoGroup.add(shirtFront);
 
-  const isBoss = actor.cast_id.toLowerCase() === "boss";
-  if (isBoss) {
-    const tieGeo = track(new THREE.BoxGeometry(0.075, 0.3, 0.03));
-    const tieMat = track(new THREE.MeshToonMaterial({ color: "#c83e3b", gradientMap: toonGrad }));
-    const tieMesh = noink(new THREE.Mesh(tieGeo, tieMat));
-    tieMesh.position.set(0, 0.09, 0.24);
-    tieMesh.castShadow = true;
-    torsoGroup.add(tieMesh);
-  } else {
+    const lapelGeo = track(new THREE.BoxGeometry(0.085, 0.38, 0.045));
+    for (const side of [-1, 1]) {
+      const lapel = noink(new THREE.Mesh(lapelGeo, outfitMat));
+      lapel.position.set(side * 0.11, 0.14, 0.232);
+      lapel.rotation.z = side * 0.14;
+      lapel.castShadow = true;
+      torsoGroup.add(lapel);
+    }
+    const collarGeo = track(new THREE.TorusGeometry(0.145, 0.038, 10, 24));
+    const collarMesh = noink(new THREE.Mesh(collarGeo, collarMat));
+    collarMesh.position.set(0, 0.31, 0.01);
+    collarMesh.rotation.x = Math.PI / 2;
+    torsoGroup.add(collarMesh);
+  } else if (outfitStyle === "hoodie") {
+    // Sculpted rolled hood rim around neck + kangaroo pocket + drawstrings
+    const hoodRimGeo = track(new THREE.TorusGeometry(0.21, 0.068, 12, 26));
+    const hoodRim = noink(new THREE.Mesh(hoodRimGeo, outfitMat));
+    hoodRim.position.set(0, 0.3, -0.02);
+    hoodRim.rotation.x = Math.PI / 2 + 0.18;
+    hoodRim.castShadow = true;
+    torsoGroup.add(hoodRim);
+
+    const hoodBackGeo = track(new THREE.SphereGeometry(0.22, 16, 12));
+    const hoodBack = noink(new THREE.Mesh(hoodBackGeo, outfitMat));
+    hoodBack.position.set(0, 0.24, -0.17);
+    hoodBack.scale.set(1.05, 0.72, 0.7);
+    hoodBack.castShadow = true;
+    torsoGroup.add(hoodBack);
+
+    const pocketGeo = track(new THREE.BoxGeometry(0.32, 0.16, 0.055));
+    const pocket = noink(new THREE.Mesh(pocketGeo, outfitMat));
+    pocket.position.set(0, -0.16, 0.225);
+    torsoGroup.add(pocket);
+
+    const drawGeo = track(new THREE.CylinderGeometry(0.012, 0.012, 0.2, 8));
+    for (const side of [-1, 1]) {
+      const draw = noink(new THREE.Mesh(drawGeo, accentMat));
+      draw.position.set(side * 0.055, 0.15, 0.252);
+      torsoGroup.add(draw);
+    }
+  } else if (outfitStyle === "shirt") {
+    // Crisp button-up collar + vertical placket + buttons
+    const collarGeo = track(new THREE.TorusGeometry(0.145, 0.04, 10, 24));
+    const collarMesh = noink(new THREE.Mesh(collarGeo, collarMat));
+    collarMesh.position.set(0, 0.31, 0.01);
+    collarMesh.rotation.x = Math.PI / 2;
+    torsoGroup.add(collarMesh);
+
     const btnGeo = track(new THREE.SphereGeometry(0.025, 10, 8));
-    for (const by of [0.16, 0.02, -0.12]) {
-      const btn = noink(new THREE.Mesh(btnGeo, handMat));
+    for (const by of [0.18, 0.05, -0.08, -0.2]) {
+      const btn = noink(new THREE.Mesh(btnGeo, accentMat));
       btn.position.set(0, by, 0.245);
       torsoGroup.add(btn);
     }
+  } else {
+    // T-shirt crew neckline in accent or crisp white
+    const crewGeo = track(new THREE.TorusGeometry(0.145, 0.032, 10, 24));
+    const crewMesh = noink(new THREE.Mesh(crewGeo, accentMat));
+    crewMesh.position.set(0, 0.305, 0.015);
+    crewMesh.rotation.x = Math.PI / 2;
+    torsoGroup.add(crewMesh);
+  }
+
+  if (accessories.has("tie")) {
+    const knotGeo = track(new THREE.SphereGeometry(0.046, 12, 10));
+    const knot = noink(new THREE.Mesh(knotGeo, accentMat));
+    knot.position.set(0, 0.255, 0.24);
+    torsoGroup.add(knot);
+
+    const tieGeo = track(new THREE.BoxGeometry(0.075, 0.28, 0.03));
+    const tieMesh = noink(new THREE.Mesh(tieGeo, accentMat));
+    tieMesh.position.set(0, 0.1, 0.248);
+    tieMesh.castShadow = true;
+    torsoGroup.add(tieMesh);
+  }
+
+  if (accessories.has("lanyard")) {
+    const strapGeo = track(new THREE.TorusGeometry(0.19, 0.016, 8, 24));
+    const strap = noink(new THREE.Mesh(strapGeo, accentMat));
+    strap.position.set(0, 0.18, 0.08);
+    strap.rotation.set(Math.PI / 2.6, 0, 0);
+    torsoGroup.add(strap);
+
+    const cardGeo = track(new THREE.BoxGeometry(0.11, 0.14, 0.02));
+    const card = noink(new THREE.Mesh(cardGeo, collarMat));
+    card.position.set(0.04, -0.02, 0.255);
+    torsoGroup.add(card);
+
+    const stripGeo = track(new THREE.BoxGeometry(0.09, 0.035, 0.024));
+    const strip = noink(new THREE.Mesh(stripGeo, accentMat));
+    strip.position.set(0.04, 0.02, 0.258);
+    torsoGroup.add(strip);
   }
 
   // 3D Tube Arms + Round Mitten Hands
@@ -662,13 +777,84 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   headGroup.add(faceMesh);
 
   // High-placed 3D Hair
-  if (hairStyle === "short" || hairStyle === "bun") {
-    const hg = track(new THREE.SphereGeometry(0.36, 24, 16));
+  if (hairStyle === "short") {
+    const hg = track(new THREE.SphereGeometry(0.365, 24, 16));
     const hm = noink(new THREE.Mesh(hg, hairMat));
     hm.position.set(0, 0.28, -0.02);
     hm.scale.set(1.06, 0.54, 1.04);
     hm.castShadow = true;
     headGroup.add(hm);
+  } else if (hairStyle === "bun") {
+    const hg = track(new THREE.SphereGeometry(0.365, 24, 16));
+    const hm = noink(new THREE.Mesh(hg, hairMat));
+    hm.position.set(0, 0.27, -0.02);
+    hm.scale.set(1.06, 0.54, 1.04);
+    hm.castShadow = true;
+    headGroup.add(hm);
+
+    const bunGeo = track(new THREE.SphereGeometry(0.15, 18, 14));
+    const bunMesh = noink(new THREE.Mesh(bunGeo, hairMat));
+    bunMesh.position.set(0, 0.45, -0.2);
+    bunMesh.castShadow = true;
+    headGroup.add(bunMesh);
+  } else if (hairStyle === "slick") {
+    const hg = track(new THREE.SphereGeometry(0.37, 24, 16));
+    const hm = noink(new THREE.Mesh(hg, hairMat));
+    hm.position.set(0, 0.29, -0.04);
+    hm.scale.set(1.04, 0.58, 1.12);
+    hm.castShadow = true;
+    headGroup.add(hm);
+
+    const waveGeo = track(new THREE.CapsuleGeometry(0.12, 0.28, 6, 12));
+    const wave = noink(new THREE.Mesh(waveGeo, hairMat));
+    wave.position.set(0.05, 0.41, 0.1);
+    wave.rotation.set(Math.PI / 2 - 0.25, 0, -0.2);
+    wave.castShadow = true;
+    headGroup.add(wave);
+  } else if (hairStyle === "messy") {
+    const capGeo = track(new THREE.SphereGeometry(0.365, 20, 14));
+    const cap = noink(new THREE.Mesh(capGeo, hairMat));
+    cap.position.set(0, 0.29, -0.02);
+    cap.scale.set(1.08, 0.55, 1.08);
+    cap.castShadow = true;
+    headGroup.add(cap);
+
+    const spikeGeo = track(new THREE.ConeGeometry(0.11, 0.24, 10));
+    for (const [sx, sy, sz, rx, rz] of [
+      [-0.14, 0.43, 0.14, 0.38, 0.25],
+      [0.02, 0.46, 0.16, 0.42, -0.08],
+      [0.18, 0.42, 0.1, 0.3, -0.35],
+      [-0.22, 0.36, -0.06, -0.15, 0.45],
+      [0.2, 0.36, -0.08, -0.18, -0.45],
+    ]) {
+      const spike = noink(new THREE.Mesh(spikeGeo, hairMat));
+      spike.position.set(sx, sy, sz);
+      spike.rotation.set(rx, 0, rz);
+      spike.castShadow = true;
+      headGroup.add(spike);
+    }
+  } else if (hairStyle === "long") {
+    const capGeo = track(new THREE.SphereGeometry(0.375, 24, 16));
+    const cap = noink(new THREE.Mesh(capGeo, hairMat));
+    cap.position.set(0, 0.26, -0.04);
+    cap.scale.set(1.09, 0.62, 1.09);
+    cap.castShadow = true;
+    headGroup.add(cap);
+
+    const curtainGeo = track(new THREE.CapsuleGeometry(0.14, 0.46, 8, 12));
+    for (const [lx, lz, rz] of [
+      [-0.31, -0.08, 0.14],
+      [0.31, -0.08, -0.14],
+      [-0.18, -0.27, 0.08],
+      [0.18, -0.27, -0.08],
+      [0, -0.32, 0],
+    ]) {
+      const lock = noink(new THREE.Mesh(curtainGeo, hairMat));
+      lock.position.set(lx, -0.06, lz);
+      lock.rotation.z = rz;
+      lock.castShadow = true;
+      headGroup.add(lock);
+    }
   } else if (hairStyle === "curly") {
     const curlyGroup = new THREE.Group();
     curlyGroup.position.set(0, 0.36, -0.02);
@@ -686,15 +872,85 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
       curlyGroup.add(cm);
     }
     headGroup.add(curlyGroup);
-  } else {
+  } else if (hairStyle === "bald") {
     const tuftGeo = track(new THREE.SphereGeometry(0.16, 12, 10));
-    const tuftMat = track(new THREE.MeshToonMaterial({ color: "#4a4e5c", gradientMap: toonGrad }));
+    const tuftMat = track(new THREE.MeshToonMaterial({ color: hairHex || "#4a4e5c", gradientMap: toonGrad }));
     for (const side of [-1, 1]) {
       const tm = noink(new THREE.Mesh(tuftGeo, tuftMat));
       tm.position.set(side * 0.38, 0.08, -0.05);
       tm.scale.set(0.32, 0.55, 0.7);
       headGroup.add(tm);
     }
+  }
+
+  // Head Accessories (glasses, sunglasses, headphones, cap, beard)
+  if (accessories.has("glasses") || accessories.has("sunglasses")) {
+    const isSunglasses = accessories.has("sunglasses");
+    const frameGroup = new THREE.Group();
+    frameGroup.position.set(0, 0.015, 0.408);
+    const rimGeo = track(new THREE.TorusGeometry(0.086, 0.017, 10, 22));
+    for (const side of [-1, 1]) {
+      const rim = noink(new THREE.Mesh(rimGeo, inkSolidMat));
+      rim.position.set(side * 0.135, 0, 0);
+      frameGroup.add(rim);
+      if (isSunglasses) {
+        const lensGeo = track(new THREE.CircleGeometry(0.082, 20));
+        const lensMat = track(new THREE.MeshBasicMaterial({ color: "#14161f", toneMapped: false }));
+        const lens = noink(new THREE.Mesh(lensGeo, lensMat));
+        lens.position.set(side * 0.135, 0, 0.006);
+        frameGroup.add(lens);
+      }
+    }
+    const bridgeGeo = track(new THREE.BoxGeometry(0.1, 0.022, 0.02));
+    const bridge = noink(new THREE.Mesh(bridgeGeo, inkSolidMat));
+    bridge.position.set(0, 0.01, 0);
+    frameGroup.add(bridge);
+    headGroup.add(frameGroup);
+  }
+
+  if (accessories.has("headphones")) {
+    const bandGeo = track(new THREE.TorusGeometry(0.45, 0.036, 10, 28, Math.PI));
+    const band = noink(new THREE.Mesh(bandGeo, accentMat));
+    band.position.set(0, 0.02, -0.01);
+    headGroup.add(band);
+
+    const cupGeo = track(new THREE.CylinderGeometry(0.125, 0.125, 0.075, 18));
+    for (const side of [-1, 1]) {
+      const cup = noink(new THREE.Mesh(cupGeo, inkSolidMat));
+      cup.position.set(side * 0.43, 0.01, -0.01);
+      cup.rotation.z = Math.PI / 2;
+      cup.castShadow = true;
+      headGroup.add(cup);
+
+      const pad = noink(new THREE.Mesh(track(new THREE.TorusGeometry(0.11, 0.022, 8, 18)), accentMat));
+      pad.position.set(side * 0.445, 0.01, -0.01);
+      pad.rotation.y = Math.PI / 2;
+      headGroup.add(pad);
+    }
+  }
+
+  if (accessories.has("cap")) {
+    const domeGeo = track(new THREE.SphereGeometry(0.43, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.48));
+    const dome = noink(new THREE.Mesh(domeGeo, accentMat));
+    dome.position.set(0, 0.12, -0.01);
+    dome.castShadow = true;
+    headGroup.add(dome);
+
+    const visorGeo = track(new THREE.CylinderGeometry(0.34, 0.36, 0.035, 20, 1, false, -Math.PI * 0.35, Math.PI * 0.7));
+    const visor = noink(new THREE.Mesh(visorGeo, inkSolidMat));
+    visor.position.set(0, 0.14, 0.24);
+    visor.rotation.x = 0.08;
+    visor.castShadow = true;
+    headGroup.add(visor);
+  }
+
+  if (accessories.has("beard")) {
+    const beardGeo = track(new THREE.SphereGeometry(0.29, 20, 14));
+    const beard = noink(new THREE.Mesh(beardGeo, hairMat));
+    beard.position.set(0, -0.22, 0.14);
+    beard.scale.set(1.06, 0.68, 0.92);
+    beard.castShadow = true;
+    headGroup.add(beard);
   }
 
   // Crisp floating 2D emotion pop (!, ?, sweat drop, anger mark, spark)
@@ -734,8 +990,13 @@ export const RoundfolkActor: React.FC<RoundfolkActorProps> = (props) => {
       props.actor.expression,
       props.actor.action,
       props.actor.facing,
+      props.member?.outfit_style,
       props.member?.outfit_color,
+      props.member?.accent_color,
+      props.member?.hair_style,
+      props.member?.hair_color,
       props.member?.hat,
+      (props.member?.accessories || []).join(","),
       props.member?.scale,
       props.position[0],
       props.position[1],

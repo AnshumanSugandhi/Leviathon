@@ -1503,16 +1503,21 @@ def api_render_still(req: RenderStillRequest):
                     break
 
         char_id = str(req.character_id or "").strip().lower()
+        from .assets import get_persisted_cast_map
+        persisted_cast = get_persisted_cast_map()
+        merged_presets = {**_STILL_CAST_PRESETS, **persisted_cast}
+
         cast_list: list[dict[str, Any]] = []
         if isinstance(req.cast, list) and req.cast:
             for c in req.cast:
-                if isinstance(c, dict) and c.get("id"):
-                    cast_list.append(c)
-        elif isinstance(req.cast, str) and req.cast.strip().lower() in _STILL_CAST_PRESETS:
+                if isinstance(c, dict) and (c.get("id") or c.get("name")):
+                    cid = str(c.get("id") or "custom").strip().lower()
+                    cast_list.append({**merged_presets.get(cid, {}), **c, "id": cid})
+        elif isinstance(req.cast, str) and req.cast.strip().lower() in merged_presets:
             char_id = req.cast.strip().lower()
 
         if not cast_list:
-            preset_char = _STILL_CAST_PRESETS.get(char_id or "bunty", _STILL_CAST_PRESETS["bunty"])
+            preset_char = merged_presets.get(char_id or "bunty") or merged_presets.get("bunty") or next(iter(merged_presets.values()))
             cast_list = [preset_char]
 
         lead_id = str(cast_list[0]["id"])

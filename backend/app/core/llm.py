@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -38,27 +39,56 @@ def _call_groq(prompt: str, model: str, temperature: float, max_tokens: int) -> 
     api_key = get_channel_api_key(None, "groq")
     if not api_key:
         raise LLMError("GROQ_API_KEY not configured.")
-    r = httpx.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {api_key}"},
-        json={
+    effective_max_tokens = min(max_tokens, 2200)
+    if model.startswith("openai/gpt-oss-"):
+        est_prompt_tokens = len(prompt) // 3 + 64
+        budget = 7500 - est_prompt_tokens
+        if budget < 256:
+            raise LLMError(
+                f"Prompt too large for {model} (~{est_prompt_tokens} est tokens > 7500 budget)."
+            )
+        effective_max_tokens = min(effective_max_tokens, budget)
+
+    use_json_mode = True
+    retried_429 = False
+    while True:
+        payload: dict[str, Any] = {
             "model": model,
             "temperature": temperature,
-            "max_tokens": max_tokens,
-            "response_format": {"type": "json_object"},
+            "max_tokens": effective_max_tokens,
             "messages": [
                 {"role": "system", "content": "Respond with a single valid JSON object only."},
                 {"role": "user", "content": prompt},
             ],
-        },
-        timeout=120,
-    )
-    if r.status_code != 200:
+        }
+        if use_json_mode:
+            payload["response_format"] = {"type": "json_object"}
+
+        r = httpx.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json=payload,
+            timeout=120,
+        )
+        if r.status_code == 200:
+            body = r.json()
+            content = body["choices"][0]["message"]["content"]
+            tokens = int((body.get("usage") or {}).get("total_tokens") or 0)
+            return parse_json_payload(content), tokens
+
+        if r.status_code == 429 and not retried_429:
+            m = re.search(r"please try again in\s+(\d+(?:\.\d+)?)\s*s", r.text, flags=re.I)
+            if m:
+                wait_s = min(6.0, float(m.group(1)) + 0.5)
+                time.sleep(wait_s)
+                retried_429 = True
+                continue
+
+        if r.status_code == 400 and use_json_mode and "json_validate_failed" in r.text:
+            use_json_mode = False
+            continue
+
         raise LLMError(f"Groq HTTP {r.status_code}: {r.text[:300]}")
-    body = r.json()
-    content = body["choices"][0]["message"]["content"]
-    tokens = int((body.get("usage") or {}).get("total_tokens") or 0)
-    return parse_json_payload(content), tokens
 
 
 def _call_gemini(prompt: str, model: str, temperature: float, max_tokens: int) -> tuple[dict[str, Any], int]:
@@ -123,7 +153,7 @@ def call_vision_direct(
     image_path: Path,
     model_override: str = "",
 ) -> dict[str, Any]:
-    """Multimodal JSON call: prioritizes Direct Gemini 2.5 Flash -> Groq Vision -> OpenRouter."""
+    """Multimodal JSON call: prioritizes Direct Gemini 3.5 Flash Lite -> Groq Vision -> OpenRouter."""
     image_path = Path(image_path)
     if not image_path.is_file():
         raise LLMError(f"Image not found: {image_path}")
@@ -131,11 +161,11 @@ def call_vision_direct(
     mime = "image/jpeg" if image_path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
     errors: list[str] = []
 
-    # 1. Direct Gemini API (gemini-2.5-flash)
+    # 1. Direct Gemini API (gemini-3.5-flash-lite)
     gemini_key = get_channel_api_key(None, "gemini")
     if gemini_key:
         try:
-            gemini_model = model_override if model_override.startswith("gemini") else "gemini-2.5-flash"
+            gemini_model = model_override if model_override.startswith("gemini") else "gemini-3.5-flash-lite"
             r = httpx.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent",
                 headers={"x-goog-api-key": gemini_key},
@@ -252,6 +282,8 @@ def call_json_llm(
     candidates: list[tuple[str, str]] = []
     if provider_override and model_override:
         candidates.append((provider_override, model_override))
+    if get_channel_api_key(None, "gemini"):
+        candidates.append(("gemini", "gemini-3.5-flash-lite"))
     if layer in ("story", "hooks"):
         candidates.append((settings.default_story_provider, settings.default_story_model))
     elif layer == "director":
@@ -261,10 +293,10 @@ def call_json_llm(
 
     # Fallback chain
     candidates.extend([
+        ("gemini", "gemini-3.5-flash-lite"),
         ("groq", "openai/gpt-oss-120b"),
         ("groq", "openai/gpt-oss-20b"),
-        ("gemini", "gemini-2.5-flash"),
-        ("openrouter", "google/gemini-2.5-flash"),
+        ("openrouter", "google/gemini-3.5-flash-lite"),
     ])
 
     errors: list[str] = []

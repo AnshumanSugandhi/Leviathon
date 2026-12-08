@@ -491,6 +491,36 @@ export const FrameEditor: React.FC<Props> = ({
             <div className="grid-2" style={{ gap: 14, alignItems: "start" }}>
               <AssetPreviewPicker
                 value={stageComp}
+                castNames={Object.fromEntries(
+                  (blueprintDraft?.cast || [])
+                    .filter((c) => c.id && c.name)
+                    .map((c) => [c.id, c.name!]),
+                )}
+                onRenameCast={(cid, newName) => {
+                  if (!blueprintDraft) return;
+                  const targets = cid === "viraj" ? ["viraj", "narrator"] : [cid];
+                  setBlueprintDraft((prev) => {
+                    if (!prev) return prev;
+                    const nextCast = [...(prev.cast || [])];
+                    targets.forEach((tid) => {
+                      const idx = nextCast.findIndex((c) => c.id === tid);
+                      if (idx >= 0) {
+                        nextCast[idx] = { ...nextCast[idx], name: newName };
+                      } else if (tid !== "narrator" || cid === "narrator") {
+                        nextCast.push({
+                          id: tid,
+                          name: newName,
+                          role: tid,
+                          outfit_color: tid === "boss" ? "#2B4C7E" : tid === "coworker" ? "#2E8B57" : tid === "bunty" ? "#E05A36" : "#D97706",
+                          hat: tid === "bunty" ? "curly" : "short",
+                          scale: 1.0,
+                        });
+                      }
+                    });
+                    return { ...prev, cast: nextCast };
+                  });
+                  setBlueprintDirty(true);
+                }}
                 onChange={(patch) => {
                   setStageComp((prev) => ({ ...prev, ...patch }));
                   if (blueprintDraft && timelineShots[activeShotIdx]) {
@@ -516,6 +546,13 @@ export const FrameEditor: React.FC<Props> = ({
               <ShotPreviewStage
                 set_id={stageComp.set_id}
                 character_id={stageComp.character_id}
+                characterLabel={
+                  blueprintDraft?.cast?.find(
+                    (c) =>
+                      c.id === stageComp.character_id ||
+                      (stageComp.character_id === "viraj" && c.id === "narrator"),
+                  )?.name
+                }
                 action={stageComp.action}
                 camera_preset={stageComp.camera_preset}
                 light={stageLight}

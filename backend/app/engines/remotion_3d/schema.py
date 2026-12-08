@@ -115,9 +115,16 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
                 "type": "OBJECT",
                 "properties": {
                     "id": {"type": "STRING"},
+                    "name": {"type": "STRING"},
                     "role": {"type": "STRING"},
+                    "outfit_style": {"type": "STRING"},
                     "outfit_color": {"type": "STRING"},
+                    "accent_color": {"type": "STRING"},
+                    "hair_style": {"type": "STRING"},
+                    "hair_color": {"type": "STRING"},
                     "hat": {"type": "STRING"},
+                    "accessories": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "voice_id": {"type": "STRING"},
                     "scale": {"type": "NUMBER"},
                 },
                 "required": ["id", "role", "outfit_color"],
@@ -211,11 +218,55 @@ class EpisodeBlueprint:
         }
 
 
+_ALLOWED_OUTFIT_STYLES = {"tshirt", "shirt", "coat", "hoodie"}
+_ALLOWED_HAIR_STYLES = {"none", "short", "messy", "slick", "bun", "long", "curly", "bald"}
+_ALLOWED_ACCESSORIES = {"glasses", "sunglasses", "tie", "lanyard", "headphones", "cap", "beard"}
+
+
+def _clean_cast_member(c: dict[str, Any]) -> dict[str, Any]:
+    cid = str(c.get("id") or "").strip().lower()
+    outfit_style = str(c.get("outfit_style") or "tshirt").strip().lower()
+    if outfit_style not in _ALLOWED_OUTFIT_STYLES:
+        outfit_style = "tshirt"
+    hair_style = str(c.get("hair_style") or "none").strip().lower()
+    if hair_style not in _ALLOWED_HAIR_STYLES:
+        hair_style = "none"
+    accs = [
+        str(a).strip().lower()
+        for a in (c.get("accessories") or [])
+        if str(a).strip().lower() in _ALLOWED_ACCESSORIES
+    ]
+    out = {
+        "id": cid,
+        "name": str(c.get("name") or _DEFAULT_CAST_NAMES.get(cid) or cid.replace("_", " ").title())[:40],
+        "role": str(c.get("role") or "narrator")[:40],
+        "outfit_style": outfit_style,
+        "outfit_color": str(c.get("outfit_color") or "#C84B31")[:16],
+        "accent_color": str(c.get("accent_color") or "#FACC15")[:16],
+        "hair_style": hair_style,
+        "hair_color": str(c.get("hair_color") or "#1c1917")[:16],
+        "hat": str(c.get("hat") or hair_style or "none")[:24],
+        "accessories": list(dict.fromkeys(accs)),
+        "voice_id": str(c.get("voice_id") or "")[:64],
+        "scale": max(0.75, min(1.3, float(c.get("scale") or 1.0))),
+    }
+    return out
+
+
 DEFAULT_CONTRAST_CAST = [
-    {"id": "bunty", "role": "protagonist", "outfit_color": "#E05A36", "hat": "curly", "scale": 1.0},
-    {"id": "boss", "role": "authority", "outfit_color": "#2B4C7E", "hat": "short", "scale": 1.06},
-    {"id": "coworker", "role": "coworker", "outfit_color": "#2E8B57", "hat": "short", "scale": 0.98},
+    {"id": "bunty", "name": "Bunty", "role": "protagonist", "outfit_style": "tshirt", "outfit_color": "#E05A36", "accent_color": "#FACC15", "hair_style": "messy", "hair_color": "#2b2229", "hat": "curly", "accessories": [], "scale": 1.0},
+    {"id": "boss", "name": "Boss", "role": "authority", "outfit_style": "coat", "outfit_color": "#2B4C7E", "accent_color": "#C83E3B", "hair_style": "short", "hair_color": "#2c303a", "hat": "short", "accessories": ["tie"], "scale": 1.06},
+    {"id": "coworker", "name": "Coworker", "role": "coworker", "outfit_style": "shirt", "outfit_color": "#2E8B57", "accent_color": "#F8FAFC", "hair_style": "short", "hair_color": "#4a3228", "hat": "short", "accessories": ["lanyard"], "scale": 0.98},
 ]
+
+_DEFAULT_CAST_NAMES = {
+    "bunty": "Bunty",
+    "boss": "Boss",
+    "coworker": "Coworker",
+    "narrator": "Rahul",
+    "viraj": "Rahul",
+    "rahul": "Rahul",
+}
 
 # 180-degree screen-direction priority for two-shots: bunty (left) -> coworker -> boss (right).
 SCREEN_SIDE_PRIORITY = {"bunty": 0, "coworker": 1, "boss": 2}
@@ -494,23 +545,17 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         if not cid or cid in seen_cast:
             continue
         seen_cast.add(cid)
-        cast.append({
-            "id": cid,
-            "role": str(c.get("role") or "narrator")[:40],
-            "outfit_color": str(c.get("outfit_color") or "#C84B31")[:16],
-            "hat": str(c.get("hat") or "none")[:24],
-            "scale": max(0.75, min(1.3, float(c.get("scale") or 1.0))),
-        })
+        cast.append(_clean_cast_member(c))
     if len(cast) < 2:
         for member in DEFAULT_CONTRAST_CAST:
             if member["id"] not in seen_cast:
                 cast.append(dict(member))
                 seen_cast.add(member["id"])
 
-    # Ensure every named scene speaker (bunty, boss, coworker) exists in cast so 1-to-1 locks never fail.
+    # Ensure every named scene speaker exists in cast so 1-to-1 locks never fail.
     for w in (scene_windows or []):
         spk = str(w.get("speaker") or "").strip().lower()
-        if spk in ("bunty", "boss", "coworker") and spk not in seen_cast:
+        if spk in ("bunty", "boss", "coworker", "narrator") and spk not in seen_cast:
             default_member = next((m for m in DEFAULT_CONTRAST_CAST if m["id"] == spk), None)
             if default_member:
                 cast.append(dict(default_member))
@@ -666,8 +711,15 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                 actors[target_idx]["expression"] = win_expr
                 actors[target_idx]["action"] = "talk" if win_act == "idle" else win_act
             else:
-                # Narrator line: show bunty (or two-shot with bunty); mouths stay closed in EpisodePlayer.
-                if "bunty" not in {a["cast_id"] for a in actors} and "bunty" in {c["id"] for c in cast}:
+                # Narrator line: keep explicitly staged narrator when present, else show bunty.
+                has_narrator = any(a["cast_id"] in ("narrator", "viraj", "rahul") for a in actors)
+                if has_narrator:
+                    for a in actors:
+                        if a["cast_id"] in ("narrator", "viraj", "rahul"):
+                            a["expression"] = win_expr
+                            a["action"] = "talk" if win_act == "idle" else win_act
+                            break
+                elif "bunty" not in {a["cast_id"] for a in actors} and "bunty" in {c["id"] for c in cast}:
                     if len(actors) == 1 and actors[0]["cast_id"] in ("boss", "coworker"):
                         actors.insert(0, {
                             "cast_id": "bunty",

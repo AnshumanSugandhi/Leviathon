@@ -1010,6 +1010,40 @@ export const StudioWorkspace: React.FC<Props> = ({
       ? "golden"
       : "day";
 
+  const castNames = useMemo(() => {
+    const out: Record<string, string> = {};
+    const rawList = blueprint?.cast || (activeJob?.script as { cast?: Array<{ id?: string; name?: string }> } | undefined)?.cast || [];
+    for (const c of rawList) {
+      if (c?.id && c?.name) out[c.id] = c.name;
+    }
+    return out;
+  }, [blueprint?.cast, activeJob?.script]);
+
+  const handleRenameCast = (cid: string, name: string) => {
+    const targets = cid === "viraj" ? ["viraj", "narrator"] : [cid];
+    setBlueprint((prev) => {
+      if (!prev) return prev;
+      const existing = [...(prev.cast || [])];
+      targets.forEach((tid) => {
+        const idx = existing.findIndex((c) => c.id === tid);
+        if (idx >= 0) {
+          existing[idx] = { ...existing[idx], name };
+        } else if (tid !== "narrator" || cid === "narrator") {
+          existing.push({
+            id: tid,
+            name,
+            role: tid,
+            outfit_color: tid === "boss" ? "#2B4C7E" : tid === "coworker" ? "#2E8B57" : tid === "bunty" ? "#E05A36" : "#D97706",
+            hat: tid === "bunty" ? "curly" : "short",
+            scale: 1.0,
+          });
+        }
+      });
+      return { ...prev, cast: existing };
+    });
+    if (blueprint) setBlueprintDirty(true);
+  };
+
   const handleCompositionChange = (patch: Partial<ShotComposition>) => {
     setPreviewComp((prev) => ({ ...prev, ...patch }));
     if (patch.set_id && !defaultSet) {
@@ -2281,10 +2315,19 @@ export const StudioWorkspace: React.FC<Props> = ({
             }
           >
             <div className="grid-2" style={{ gap: 18 }}>
-              <AssetPreviewPicker value={stageComposition} onChange={handleCompositionChange} />
+              <AssetPreviewPicker
+                value={stageComposition}
+                onChange={handleCompositionChange}
+                castNames={castNames}
+                onRenameCast={handleRenameCast}
+              />
               <ShotPreviewStage
                 set_id={stageComposition.set_id}
                 character_id={stageComposition.character_id}
+                characterLabel={
+                  castNames[stageComposition.character_id] ||
+                  (stageComposition.character_id === "viraj" ? castNames.narrator : undefined)
+                }
                 action={stageComposition.action}
                 camera_preset={stageComposition.camera_preset}
                 light={stageLight}

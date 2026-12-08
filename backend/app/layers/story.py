@@ -241,7 +241,7 @@ Return ONE JSON object:
                 temperature=0.5,
                 max_tokens=4096,
                 provider_override="gemini",
-                model_override="gemini-2.5-flash",
+                model_override="gemini-3.5-flash-lite",
             )
             tokens += tokens3
             s3 = out3.get("scenes") if isinstance(out3.get("scenes"), list) else []
@@ -259,6 +259,174 @@ Return ONE JSON object:
     return out, model, provider, tokens
 
 
+_HEADER_META_RE = re.compile(r"^(title|channel|set|topic|style|aspect|duration)\s*:\s*(.*)$", flags=re.I)
+_SPEAKER_BRACKET_RE = re.compile(
+    r"^\[([A-Za-z][A-Za-z0-9 _.-]{1,22})\]\s*(.*)$",
+    flags=re.I,
+)
+_SPEAKER_COLON_RE = re.compile(
+    r"^([A-Za-z][A-Za-z0-9_]{1,18})\s*:\s*(.*)$",
+    flags=re.I,
+)
+
+_SPEAKER_MAP: dict[str, tuple[str, str | None]] = {
+    "rahul": ("narrator", None),
+    "viraj": ("narrator", None),
+    "narrator": ("narrator", "Rahul"),
+    "coworker": ("coworker", "Coworker"),
+    "colleague": ("coworker", "Coworker"),
+    "bunty": ("bunty", "Bunty"),
+    "boss": ("boss", "Boss"),
+    "manager": ("boss", "Boss"),
+    "female": ("female", "Female"),
+}
+
+
+def _map_speaker_name(raw_label: str) -> tuple[str, str]:
+    clean_lbl = re.sub(r"\s+", " ", (raw_label or "").strip())
+    key = re.sub(r"[^a-z]", "", clean_lbl.lower())
+    if key in _SPEAKER_MAP:
+        role_id, fixed_name = _SPEAKER_MAP[key]
+        return role_id, fixed_name or clean_lbl.title()
+    # Any named colleague/side speaker (e.g. Rohan, Amit, Priya) maps to coworker keeping its exact name.
+    return "coworker", clean_lbl.title() or "Coworker"
+
+
+def _clean_turn_text(text: str) -> str:
+    """Trim whitespace and wrapping quotes while preserving 100% of spoken words verbatim."""
+    out = re.sub(r"\s+", " ", (text or "").strip())
+    out = out.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
+    for _ in range(2):
+        if len(out) >= 2 and out[0] == out[-1] and out[0] in ('"', "'"):
+            out = out[1:-1].strip()
+    return out
+
+
+def _split_text_into_beats(text: str, min_words: int = 10, max_words: int = 17) -> list[str]:
+    """Split a speaker paragraph into 1-2 sentence beats (~10-17 words each, <=6.5s) without dropping words."""
+    clean = _clean_turn_text(text)
+    if not clean:
+        return []
+    words_all = clean.split()
+    if len(words_all) <= max_words:
+        return [clean]
+
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", clean) if s.strip()]
+    units: list[str] = []
+    for sent in sentences:
+        sw = sent.split()
+        if len(sw) <= max_words:
+            units.append(sent)
+        else:
+            # Long single sentence -> split cleanly at ~15 words (<= 6.5s).
+            chunk_sz = max(min_words, 15)
+            for idx in range(0, len(sw), chunk_sz):
+                units.append(" ".join(sw[idx : idx + chunk_sz]))
+
+    beats: list[str] = []
+    cur = ""
+    for unit in units:
+        if not cur:
+            cur = unit
+        elif len(cur.split()) < min_words and len(cur.split()) + len(unit.split()) <= max_words:
+            cur = f"{cur} {unit}"
+        else:
+            beats.append(cur)
+            cur = unit
+    if cur:
+        beats.append(cur)
+    return beats
+
+
+def _split_raw_script_deterministic(
+    raw_clean: str,
+    hook_clean: str = "",
+) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]:
+    """Deterministically parse raw script headers, speaker turns, and 10-20 word beats preserving every word."""
+    meta: dict[str, str] = {}
+    speaker_names: dict[str, str] = {}
+    turns: list[tuple[str, list[str]]] = []
+    current_speaker = "narrator"
+    buffer: list[str] = []
+
+    def _flush() -> None:
+        nonlocal buffer
+        if buffer:
+            turns.append((current_speaker, list(buffer)))
+            buffer = []
+
+    for raw_line in raw_clean.splitlines():
+        line = raw_line.strip()
+        if not line:
+            _flush()
+            continue
+
+        hm = _HEADER_META_RE.match(line)
+        if hm:
+            meta[hm.group(1).lower()] = hm.group(2).strip()
+            continue
+
+        bm = _SPEAKER_BRACKET_RE.match(line)
+        if bm:
+            _flush()
+            sp_id, disp_name = _map_speaker_name(bm.group(1))
+            current_speaker = sp_id
+            if sp_id not in speaker_names or speaker_names[sp_id] in ("Coworker", "Narrator"):
+                speaker_names[sp_id] = disp_name
+            rest = bm.group(2).strip()
+            if rest:
+                buffer.append(rest)
+            continue
+
+        cm = _SPEAKER_COLON_RE.match(line)
+        if cm:
+            _flush()
+            sp_id, disp_name = _map_speaker_name(cm.group(1))
+            current_speaker = sp_id
+            if sp_id not in speaker_names or speaker_names[sp_id] in ("Coworker", "Narrator"):
+                speaker_names[sp_id] = disp_name
+            rest = cm.group(2).strip()
+            if rest:
+                buffer.append(rest)
+            continue
+
+        buffer.append(line)
+
+    _flush()
+
+    locked_beats: list[dict[str, Any]] = []
+    for sp, lines in turns:
+        para = " ".join(lines)
+        for beat_text in _split_text_into_beats(para, min_words=10, max_words=17):
+            wc = len(beat_text.split())
+            if wc == 0:
+                continue
+            locked_beats.append({
+                "index": len(locked_beats),
+                "speaker": sp,
+                "voiceover": beat_text,
+                "duration": round(min(7.0, max(2.5, wc / 2.6)), 1),
+            })
+
+    if hook_clean:
+        first_vo = locked_beats[0]["voiceover"].lower() if locked_beats else ""
+        hook_words = re.findall(r"\w+", hook_clean.lower())
+        first_words_joined = " ".join(re.findall(r"\w+", first_vo))
+        first_five = " ".join(hook_words[:5]) if len(hook_words) >= 5 else " ".join(hook_words)
+        already_in_first = bool(hook_clean.lower() in first_vo or (first_five and first_five in first_words_joined))
+        if not already_in_first:
+            locked_beats.insert(0, {
+                "index": 0,
+                "speaker": "narrator",
+                "voiceover": hook_clean,
+                "duration": round(min(7.0, max(2.5, len(hook_clean.split()) / 2.6)), 1),
+            })
+            for idx, b in enumerate(locked_beats):
+                b["index"] = idx
+
+    return locked_beats, meta, speaker_names
+
+
 def parse_raw_script_to_storyboard(
     raw_script: str,
     verbal_hook: str = "",
@@ -269,7 +437,7 @@ def parse_raw_script_to_storyboard(
     cast: list[dict[str, Any]] | None = None,
     skill_ids: list[str] | None = None,
 ) -> tuple[dict[str, Any], str, str, int]:
-    """Break a user-pasted refined script into structured storyboard scenes while keeping spoken lines verbatim."""
+    """Break a user-pasted refined script into structured storyboard scenes while guaranteeing 100% verbatim lines."""
     raw_clean = (raw_script or "").strip()
     if not raw_clean:
         raise ValueError("Paste your script first.")
@@ -281,119 +449,133 @@ def parse_raw_script_to_storyboard(
             f"- {c.get('id')}: {c.get('name', c.get('id'))}" for c in cast
         )
 
-    hook_clean = _clean_voiceover(verbal_hook)
+    hook_clean = _clean_turn_text(verbal_hook)
     text_hook_clean = strip_ai_slop(text_hook)
-    scene_hint = (
-        f"Target roughly {target_scenes} scenes."
-        if target_scenes and target_scenes > 0
-        else "Break naturally into 3-6 second beats (roughly 1 sentence or dialogue turn per scene)."
+    locked_beats, header_meta, speaker_names = _split_raw_script_deterministic(raw_clean, hook_clean=hook_clean)
+    if not locked_beats:
+        raise ValueError("No spoken dialogue lines found in the pasted script.")
+
+    beats_summary = "\n".join(
+        f"Beat {b['index']} [{b['speaker']}]: {b['voiceover']}" for b in locked_beats
     )
+    meta_hint = ""
+    if header_meta:
+        meta_hint = "SCRIPT HEADERS: " + ", ".join(f"{k}={v}" for k, v in header_meta.items() if v) + "\n"
 
-    prompt = f"""You are a storyboard parser for a {aspect} vertical animated short in {_lang_label(lang)}.
-Break the user's pasted script into structured storyboard scenes.
+    prompt = f"""You are a storyboard visual director for a {aspect} vertical animated short in {_lang_label(lang)}.
+I have ALREADY split the user's pasted script into {len(locked_beats)} numbered verbatim beats below.
+Do NOT rewrite, merge, skip, or modify any spoken words — ONLY supply visual metadata for EVERY index 0..{len(locked_beats) - 1}.
 
-STRICT VERBATIM RULE:
-1. Do NOT rewrite, summarize, paraphrase, or alter the user's spoken words. Keep every spoken line 100% VERBATIM in `voiceover`!
-2. If a line starts with a speaker label like `Boss:`, `Bunty:`, `Narrator:`, or `Coworker:`, strip that prefix from `voiceover` and put the lowercase speaker id into the `speaker` field (`narrator` | `bunty` | `boss` | `coworker`). Strip any wrapping quotes around `voiceover`.
-3. {f'VERBAL HOOK RULE: Place this opening verbal hook verbatim as Scene 1 voiceover unless the pasted script already starts with it: "{hook_clean}"' if hook_clean else "Preserve the script's opening line as Scene 1."}
-4. {f'TEXT HOOK RULE: Set "thumbnail_text" and "hook_text" to: "{text_hook_clean}"' if text_hook_clean else 'Create a punchy 2-5 word uppercase "thumbnail_text" / "hook_text" matching the script.'}
-5. {scene_hint}
-6. For each scene, choose matching `expr` (`neutral`|`smug`|`proud`|`shocked`|`angry`|`deadpan`|`worried`), `action` (`talk`|`point`|`idle`|`wave`|`walk`), `light` (`day`|`golden`), a concise English visual `prompt` describing who is speaking to whom, and realistic `duration` (~word_count / 2.6, clamped between 2.5 and 8.0 seconds).
+For each index i in 0..{len(locked_beats) - 1}, return:
+- "index": integer matching the beat index
+- "chapter": 2-3 UPPERCASE WORDS
+- "expr": one of ["neutral", "smug", "proud", "shocked", "angry", "deadpan", "worried"]
+- "action": one of ["talk", "point", "idle", "wave", "walk"]
+- "light": "day" or "golden"
+- "prompt": 12-22 word English visual staging prompt describing who is talking to whom
+- "image_prompt": 12-20 word English key art prompt
 
-{cast_lines}
+{meta_hint}{cast_lines}
 ACTIVE SKILLS:
 {skill_block}
 
-VERBAL HOOK (optional):
-{hook_clean or "(none)"}
+{f'TEXT HOOK: "{text_hook_clean}"' if text_hook_clean else ''}
 
-ON-SCREEN TEXT HOOK (optional):
-{text_hook_clean or "(none)"}
-
-PASTED USER SCRIPT:
-\"\"\"
-{raw_clean}
-\"\"\"
+LOCKED SPOKEN BEATS (DO NOT REWRITE):
+{beats_summary}
 
 Return ONE JSON object:
 {{
-  "title": "short catchy episode title",
+  "title": "{header_meta.get('title') or text_hook_clean or 'short catchy episode title'}",
   "description": "1-2 line summary",
   "hashtags": ["..."],
   "thumbnail_prompt": "English key art prompt",
   "thumbnail_text": "{text_hook_clean or '2-5 UPPERCASE WORDS'}",
   "hook_text": "{text_hook_clean or '2-5 UPPERCASE WORDS'}",
-  "scenes": [
+  "visuals": [
     {{
-      "chapter": "2-3 UPPERCASE WORDS",
-      "prompt": "15-25 word English visual action naming who is talking to whom",
-      "image_prompt": "15-25 word English key art",
-      "voiceover": "exact verbatim line without speaker prefix or wrapping quotes",
-      "speaker": "narrator|bunty|boss|coworker",
-      "expr": "neutral|smug|proud|shocked|angry|deadpan|worried",
-      "action": "talk|point|idle|wave|walk",
-      "light": "day|golden",
-      "duration": 4.2
+      "index": 0,
+      "chapter": "HOOK",
+      "expr": "neutral",
+      "action": "talk",
+      "light": "day",
+      "prompt": "...",
+      "image_prompt": "..."
     }}
   ]
 }}
 """
-    out, model, provider, tokens = call_json_llm("story", prompt, temperature=0.2, max_tokens=4096)
+    model, provider, tokens = "deterministic", "local", 0
+    out: dict[str, Any] = {}
+    try:
+        out, model, provider, tokens = call_json_llm("story", prompt, temperature=0.25, max_tokens=4096)
+    except Exception:
+        out = {}
 
-    raw_scenes = out.get("scenes") if isinstance(out.get("scenes"), list) else []
-    cleaned_scenes: list[dict[str, Any]] = []
-    for sc in raw_scenes:
-        if not isinstance(sc, dict):
+    raw_visuals = (
+        out.get("visuals")
+        if isinstance(out.get("visuals"), list)
+        else out.get("scenes")
+        if isinstance(out.get("scenes"), list)
+        else []
+    )
+    by_idx: dict[int, dict[str, Any]] = {}
+    for pos, v in enumerate(raw_visuals):
+        if not isinstance(v, dict):
             continue
-        vo_raw = str(sc.get("voiceover") or "")
-        detected, cleaned = _extract_speaker_prefix(vo_raw)
-        vo = _clean_voiceover(cleaned)
-        if not vo:
-            continue
-        sp = str(sc.get("speaker") or "").strip().lower()
-        if detected and (not sp or sp == "narrator"):
-            sp = detected
-        if sp not in ("narrator", "bunty", "boss", "coworker", "female"):
-            sp = detected or "narrator"
-        wc = len(vo.split())
-        default_dur = round(min(8.0, max(2.5, wc / 2.6)), 1)
         try:
-            dur = float(sc.get("duration") or default_dur)
+            idx_val = int(v["index"]) if v.get("index") is not None else pos
         except (TypeError, ValueError):
-            dur = default_dur
-        dur = round(min(8.0, max(2.5, dur)), 1)
-        cleaned_scenes.append({
-            "chapter": str(sc.get("chapter") or f"BEAT {len(cleaned_scenes) + 1}")[:32],
-            "prompt": str(sc.get("prompt") or "")[:240],
-            "image_prompt": str(sc.get("image_prompt") or sc.get("prompt") or "")[:240],
-            "voiceover": vo,
+            idx_val = pos
+        if 0 <= idx_val < len(locked_beats) and idx_val not in by_idx:
+            by_idx[idx_val] = v
+
+    merged_scenes: list[dict[str, Any]] = []
+    for beat in locked_beats:
+        i = beat["index"]
+        vis = by_idx.get(i) or {}
+        sp = beat["speaker"]
+        default_prompt = f"{sp.title()} speaks expressively inside {header_meta.get('set') or 'studio set'}."
+        merged_scenes.append({
+            "chapter": str(vis.get("chapter") or f"BEAT {i + 1}").strip()[:32],
+            "prompt": str(vis.get("prompt") or default_prompt).strip()[:240],
+            "image_prompt": str(vis.get("image_prompt") or vis.get("prompt") or default_prompt).strip()[:240],
+            "voiceover": beat["voiceover"],
             "speaker": sp,
-            "expr": str(sc.get("expr") or "neutral").strip().lower(),
-            "action": str(sc.get("action") or "talk").strip().lower(),
-            "light": str(sc.get("light") or "day").strip().lower(),
-            "duration": dur,
+            "expr": str(vis.get("expr") or "neutral").strip().lower(),
+            "action": str(vis.get("action") or "talk").strip().lower(),
+            "light": str(vis.get("light") or "day").strip().lower(),
+            "duration": beat["duration"],
         })
 
-    if hook_clean:
-        first_vo = cleaned_scenes[0]["voiceover"].lower() if cleaned_scenes else ""
-        if hook_clean.lower() not in first_vo:
-            cleaned_scenes.insert(0, {
-                "chapter": "HOOK",
-                "prompt": "Opening hook character delivers the line straight to camera in crisp medium shot",
-                "image_prompt": "Opening hook vertical 3D cartoon shot",
-                "voiceover": hook_clean,
-                "speaker": "narrator",
-                "expr": "deadpan",
-                "action": "talk",
-                "light": "day",
-                "duration": round(min(8.0, max(2.5, len(hook_clean.split()) / 2.6)), 1),
-            })
+    default_cast_specs = [
+        {"id": "bunty", "name": speaker_names.get("bunty") or "Bunty", "role": "protagonist", "outfit_color": "#E05A36", "hat": "curly", "scale": 1.0},
+        {"id": "boss", "name": speaker_names.get("boss") or "Boss", "role": "authority", "outfit_color": "#2B4C7E", "hat": "short", "scale": 1.06},
+        {"id": "coworker", "name": speaker_names.get("coworker") or "Coworker", "role": "coworker", "outfit_color": "#2E8B57", "hat": "short", "scale": 0.98},
+        {"id": "narrator", "name": speaker_names.get("narrator") or "Rahul", "role": "storyteller", "outfit_color": "#D97706", "hat": "short", "scale": 1.0},
+    ]
+    cast_by_id: dict[str, dict[str, Any]] = {c["id"]: dict(c) for c in default_cast_specs}
+    for c in (cast or []):
+        if isinstance(c, dict) and c.get("id"):
+            cid = str(c["id"]).strip().lower()
+            merged_c = {**cast_by_id.get(cid, {}), **c, "id": cid}
+            if speaker_names.get(cid) and not c.get("name"):
+                merged_c["name"] = speaker_names[cid]
+            cast_by_id[cid] = merged_c
 
-    out["scenes"] = cleaned_scenes
-    if text_hook_clean:
-        out["thumbnail_text"] = text_hook_clean
-        out["hook_text"] = text_hook_clean
-    else:
-        out.setdefault("hook_text", out.get("thumbnail_text") or "")
+    result: dict[str, Any] = {
+        "title": str(out.get("title") or header_meta.get("title") or text_hook_clean or merged_scenes[0]["voiceover"][:60]).strip()[:100],
+        "description": str(out.get("description") or "").strip()[:300],
+        "hashtags": list(out.get("hashtags") or [])[:8],
+        "thumbnail_prompt": str(out.get("thumbnail_prompt") or "").strip()[:240],
+        "thumbnail_text": text_hook_clean or str(out.get("thumbnail_text") or "").strip()[:40],
+        "hook_text": text_hook_clean or str(out.get("hook_text") or out.get("thumbnail_text") or "").strip()[:40],
+        "cast": list(cast_by_id.values()),
+        "scenes": merged_scenes,
+    }
+    if header_meta.get("set"):
+        result["set_id"] = header_meta["set"].strip()
+    if header_meta.get("channel"):
+        result["channel_hint"] = header_meta["channel"].strip()
 
-    return out, model, provider, tokens
+    return result, model, provider, tokens

@@ -31,7 +31,7 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
         "default_set": "office_interior",
         "default_font": "Poppins ExtraBold",
         "default_voices": {
-            "narrator/viraj": "evQzTzga6HvqLviqWOo6",
+            "narrator/rahul": "evQzTzga6HvqLviqWOo6",
             "bunty": "ibbx9zDYGvLgtYzRbqqG",
             "boss": "FmBhnvP58BK0vz65OOj7",
             "female": "m8xuPUrPnV7Qel198nAA",
@@ -86,7 +86,7 @@ class Settings(BaseSettings):
 
     # Default models per layer
     default_story_provider: str = "gemini"
-    default_story_model: str = "gemini-2.5-flash"
+    default_story_model: str = "gemini-3.5-flash-lite"
     default_director_provider: str = "groq"
     default_director_model: str = "openai/gpt-oss-120b"
     default_seo_provider: str = "groq"
@@ -336,6 +336,9 @@ def get_channel_voices(channel_id: str | None) -> dict[str, str]:
             key = part.strip().lower()
             if key:
                 voices[key] = val
+    if "narrator" in voices:
+        voices.setdefault("rahul", voices["narrator"])
+        voices.setdefault("viraj", voices["narrator"])
     return voices
 
 

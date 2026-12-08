@@ -902,7 +902,9 @@ function computeShotSceneState(
 }
 
 function formatCharacterLabel(member: CastMember | undefined, castId: string): string {
-  const raw = (member?.name || member?.id || castId || "CHARACTER").trim();
+  const idLower = (member?.id || castId || "").trim().toLowerCase();
+  const fallbackName = idLower === "narrator" || idLower === "viraj" ? "Rahul" : idLower || "Character";
+  const raw = (member?.name || fallbackName).trim();
   return raw.replace(/[_-]+/g, " ").toUpperCase();
 }
 

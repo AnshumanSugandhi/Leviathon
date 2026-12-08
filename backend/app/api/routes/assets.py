@@ -1,11 +1,14 @@
 """Visual Asset Catalog & Preview Stills API routes."""
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from ...core.config import get_channel_voices, settings
 from ...engines.remotion_3d.schema import ASSET_CATALOG, DEFAULT_DIRECTOR_SCORE
@@ -62,35 +65,149 @@ CAST_PRESETS: list[dict[str, Any]] = [
         "id": "bunty",
         "name": "Bunty",
         "role": "Protagonist · loud orange",
+        "outfit_style": "tshirt",
         "outfit_color": "#E05A36",
+        "accent_color": "#F8FAFC",
+        "hair_style": "curly",
+        "hair_color": "#2b2229",
+        "accessories": [],
         "accessory": "curly hair",
         "hat": "curly",
+        "scale": 1.0,
     },
     {
         "id": "viraj",
-        "name": "Viraj",
+        "name": "Rahul",
         "role": "Storyteller / lead voice",
+        "outfit_style": "coat",
         "outfit_color": "#D97706",
+        "accent_color": "#F8FAFC",
+        "hair_style": "short",
+        "hair_color": "#1c1917",
+        "accessories": ["glasses"],
         "accessory": "glasses & blazer",
         "hat": "short",
+        "scale": 1.0,
     },
     {
         "id": "boss",
         "name": "Boss",
         "role": "Authority · navy suit",
+        "outfit_style": "coat",
         "outfit_color": "#2B4C7E",
-        "accessory": "bald / tie",
+        "accent_color": "#C83E3B",
+        "hair_style": "none",
+        "hair_color": "#2c303a",
+        "accessories": ["tie"],
+        "accessory": "suit / tie",
         "hat": "bald",
+        "scale": 1.06,
     },
     {
         "id": "coworker",
         "name": "Coworker",
         "role": "Side character · emerald",
+        "outfit_style": "shirt",
         "outfit_color": "#2E8B57",
+        "accent_color": "#F8FAFC",
+        "hair_style": "bun",
+        "hair_color": "#4a3228",
+        "accessories": ["lanyard"],
         "accessory": "bun / badge",
         "hat": "bun",
+        "scale": 0.96,
     },
 ]
+
+_VALID_OUTFITS = {"tshirt", "shirt", "coat", "hoodie"}
+_VALID_HAIRS = {"none", "short", "messy", "slick", "bun", "long", "curly", "bald"}
+_VALID_ACCESSORIES = {"glasses", "sunglasses", "tie", "lanyard", "headphones", "cap", "beard"}
+
+
+def _cast_store_path() -> Path:
+    return settings.data_dir / "cast" / "characters.json"
+
+
+def _normalize_cast_record(raw: dict[str, Any], default_id: str | None = None) -> dict[str, Any]:
+    cid = re.sub(r"[^a-z0-9_]+", "_", str(raw.get("id") or default_id or "character").strip().lower()).strip("_") or "character"
+    name = str(raw.get("name") or cid.title()).strip()[:40] or cid.title()
+    role = str(raw.get("role") or "Custom character").strip()[:80]
+    outfit_style = str(raw.get("outfit_style") or "tshirt").strip().lower()
+    if outfit_style not in _VALID_OUTFITS:
+        outfit_style = "tshirt"
+    outfit_color = str(raw.get("outfit_color") or "#E05A36").strip()
+    accent_color = str(raw.get("accent_color") or "#F8FAFC").strip()
+    hair_style = str(raw.get("hair_style") or raw.get("hat") or "short").strip().lower()
+    if hair_style not in _VALID_HAIRS:
+        hair_style = "short"
+    hair_color = str(raw.get("hair_color") or "#1c1917").strip()
+    raw_acc = raw.get("accessories")
+    accessories: list[str] = []
+    if isinstance(raw_acc, list):
+        for a in raw_acc:
+            sa = str(a or "").strip().lower()
+            if sa in _VALID_ACCESSORIES and sa not in accessories:
+                accessories.append(sa)
+    scale_raw = raw.get("scale", 1.0)
+    try:
+        scale = round(max(0.85, min(1.15, float(scale_raw))), 2)
+    except (TypeError, ValueError):
+        scale = 1.0
+    voice_id = str(raw.get("voice_id") or "").strip()
+    acc_summary = ", ".join(accessories) if accessories else hair_style
+    return {
+        "id": cid,
+        "name": name,
+        "role": role,
+        "outfit_style": outfit_style,
+        "outfit_color": outfit_color,
+        "accent_color": accent_color,
+        "hair_style": hair_style,
+        "hair_color": hair_color,
+        "accessories": accessories,
+        "accessory": str(raw.get("accessory") or acc_summary),
+        "hat": hair_style,
+        "voice_id": voice_id,
+        "scale": scale,
+    }
+
+
+def _save_cast_list(items: list[dict[str, Any]]) -> None:
+    path = _cast_store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+
+def get_persisted_cast() -> list[dict[str, Any]]:
+    path = _cast_store_path()
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, list) and loaded:
+                return [_normalize_cast_record(dict(c)) for c in loaded if isinstance(c, dict)]
+        except Exception:
+            pass
+    seeded = [_normalize_cast_record(dict(c)) for c in CAST_PRESETS]
+    _save_cast_list(seeded)
+    return seeded
+
+
+def get_persisted_cast_map() -> dict[str, dict[str, Any]]:
+    return {c["id"]: c for c in get_persisted_cast()}
+
+
+class CastMemberPayload(BaseModel):
+    id: str | None = None
+    name: str = Field(..., min_length=1, max_length=40)
+    role: str = "Custom character"
+    outfit_style: str = "tshirt"
+    outfit_color: str = "#E05A36"
+    accent_color: str = "#F8FAFC"
+    hair_style: str = "short"
+    hair_color: str = "#1c1917"
+    accessories: list[str] = Field(default_factory=list)
+    voice_id: str = ""
+    scale: float = 1.0
 
 ACTION_CATALOG: list[dict[str, Any]] = [
     {"id": "walk", "label": "Walking", "desc": "Brisk stride with arm swing & body bob", "engine_action": "walk", "engine_expr": "determined"},
@@ -169,13 +286,14 @@ def api_asset_catalog():
                 "preview_url": _preview_url("sets", sk["id"]),
             })
 
+    cast_items = get_persisted_cast()
     characters = [
         {
             **c,
-            "default_voice_id": voices.get(c["id"], voices.get("narrator", "")),
+            "default_voice_id": c.get("voice_id") or voices.get(c["id"], voices.get("narrator", "")),
             "preview_url": _preview_url("characters", c["id"]),
         }
-        for c in CAST_PRESETS
+        for c in cast_items
     ]
 
     actions = [
@@ -221,3 +339,60 @@ def api_preview_image(filename: str):
     if not target.is_file():
         raise HTTPException(404, "Preview not found.")
     return FileResponse(target, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+
+
+def _enrich_cast_response(c: dict[str, Any]) -> dict[str, Any]:
+    voices = get_channel_voices("channel_1")
+    return {
+        **c,
+        "default_voice_id": c.get("voice_id") or voices.get(c["id"], voices.get("narrator", "")),
+        "preview_url": _preview_url("characters", c["id"]),
+    }
+
+
+@router.get("/cast")
+def api_list_cast():
+    return {"characters": [_enrich_cast_response(c) for c in get_persisted_cast()]}
+
+
+@router.post("/cast")
+def api_create_cast_member(req: CastMemberPayload):
+    cast_items = get_persisted_cast()
+    existing_ids = {c["id"] for c in cast_items}
+    base_slug = re.sub(r"[^a-z0-9]+", "_", req.id or req.name.lower()).strip("_") or "character"
+    cid = base_slug
+    idx = 2
+    while cid in existing_ids:
+        cid = f"{base_slug}_{idx}"
+        idx += 1
+    record = _normalize_cast_record(req.model_dump(), default_id=cid)
+    record["id"] = cid
+    cast_items.append(record)
+    _save_cast_list(cast_items)
+    return {"character": _enrich_cast_response(record)}
+
+
+@router.put("/cast/{char_id}")
+def api_update_cast_member(char_id: str, req: CastMemberPayload):
+    target_id = str(char_id or "").strip().lower()
+    cast_items = get_persisted_cast()
+    for i, item in enumerate(cast_items):
+        if item["id"] == target_id:
+            updated = _normalize_cast_record({**req.model_dump(), "id": target_id}, default_id=target_id)
+            cast_items[i] = updated
+            _save_cast_list(cast_items)
+            return {"character": _enrich_cast_response(updated)}
+    raise HTTPException(404, f"Character '{char_id}' not found.")
+
+
+@router.delete("/cast/{char_id}")
+def api_delete_cast_member(char_id: str):
+    target_id = str(char_id or "").strip().lower()
+    cast_items = get_persisted_cast()
+    if len(cast_items) <= 1:
+        raise HTTPException(400, "Cannot delete the last remaining character in the cast.")
+    remaining = [c for c in cast_items if c["id"] != target_id]
+    if len(remaining) == len(cast_items):
+        raise HTTPException(404, f"Character '{char_id}' not found.")
+    _save_cast_list(remaining)
+    return {"deleted": True, "id": target_id}

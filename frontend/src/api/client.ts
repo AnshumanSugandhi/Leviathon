@@ -125,9 +125,16 @@ export interface BlueprintShot {
 
 export interface BlueprintCastMember {
   id: string;
+  name?: string;
   role: string;
+  outfit_style?: string;
   outfit_color: string;
+  accent_color?: string;
+  hair_style?: string;
+  hair_color?: string;
   hat?: string;
+  accessories?: string[];
+  voice_id?: string;
   scale?: number;
 }
 
@@ -155,11 +162,32 @@ export interface CatalogCharacterItem {
   id: string;
   name: string;
   role: string;
+  outfit_style?: string;
   outfit_color: string;
+  accent_color?: string;
+  hair_style?: string;
+  hair_color?: string;
+  accessories?: string[];
   accessory: string;
   hat: string;
+  voice_id?: string;
   default_voice_id: string;
+  scale?: number;
   preview_url: string | null;
+}
+
+export interface CastMemberInput {
+  id?: string;
+  name: string;
+  role: string;
+  outfit_style: string;
+  outfit_color: string;
+  accent_color: string;
+  hair_style: string;
+  hair_color: string;
+  accessories: string[];
+  voice_id: string;
+  scale: number;
 }
 
 export interface CatalogActionItem {
@@ -879,12 +907,26 @@ export const api = {
       body: JSON.stringify({ director_score }),
     }),
   assetCatalog: () => req<VisualAssetCatalog>("/api/assets/catalog"),
+  listCast: () => req<{ characters: CatalogCharacterItem[] }>("/api/assets/cast"),
+  createCastMember: (payload: CastMemberInput) =>
+    req<{ character: CatalogCharacterItem }>("/api/assets/cast", jsonInit(payload)),
+  updateCastMember: (charId: string, payload: CastMemberInput) =>
+    req<{ character: CatalogCharacterItem }>(`/api/assets/cast/${encodeURIComponent(charId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  deleteCastMember: (charId: string) =>
+    req<{ deleted: boolean; id: string }>(`/api/assets/cast/${encodeURIComponent(charId)}`, {
+      method: "DELETE",
+    }),
   renderStill: (payload: {
     job_id?: string;
     shot_index?: number;
     frame?: number;
     set_id?: string;
     character_id?: string;
+    cast?: BlueprintCastMember[] | string;
     action?: string;
     camera_preset?: string;
     light?: string;

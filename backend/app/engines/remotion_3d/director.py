@@ -2,12 +2,212 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from ...core.llm import call_json_llm
 from ...skills.registry import compose_layer_instructions
-from .schema import ASSET_CATALOG, build_scene_windows, normalize_director_score, validate_blueprint
+from .schema import (
+    ASSET_CATALOG,
+    OPEN_WALK_ANCHORS,
+    build_scene_windows,
+    normalize_director_score,
+    validate_blueprint,
+)
+
+
+_STREET_CHAI_RE = re.compile(
+    r"\b(chai|tapri|tea\s*stall|street|outside|outdoor|bahar|road|sidewalk|crosswalk|bus\s*stop|sunset|evening|break|walk(?:ing)?)\b",
+    re.I,
+)
+_LAW_CTA_RE = re.compile(
+    r"\b(law\s*#?\d*|rule\s*#?\d*|golden\s*rule|moral|lesson|secret|outro|cta|subscribe|follow|comment|share|save\s*this|part\s*2)\b",
+    re.I,
+)
+_OFFICE_BEAT_RE = re.compile(
+    r"\b(office|desk|cubicle|meeting|appraisal|cabin|boss|salary|bonus|laptop|presentation|conference|report|email|hr|team)\b",
+    re.I,
+)
+_EXPRESSION_RULES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(betray|shock|zero|unreliable|busted|exposed|scam|fired|kya|what!?|unbelievable|wait\s+what)\b", re.I), "shocked"),
+    (re.compile(r"\b(worry|worried|tension|nervous|fear|risk|problem|fail|mistake|caught|panic|scared|trouble)\b", re.I), "worried"),
+    (re.compile(r"\b(promot|comeback|win|won|success|nailed|smart|clever|raised|salary\s*hike|top|champion|respect|boom)\b", re.I), "proud"),
+    (re.compile(r"\b(smug|smirk|joke|laugh|haha|taunt|flex|easy|chuckle|enjoy|chill|chai)\b", re.I), "smug"),
+    (re.compile(r"\b(angry|furious|scold|shout|idiot|useless|yell|blast|mad)\b", re.I), "angry"),
+    (re.compile(r"\b(confus|kaise|why|huh|mystery|secret|clue|notice|law|rule)\b", re.I), "curious"),
+]
+_FALLBACK_EXPRESSIONS = ("curious", "determined", "smug", "worried", "proud")
+
+
+def _infer_beat_expression(text: str, speaker: str, idx: int) -> str:
+    for pat, expr in _EXPRESSION_RULES:
+        if pat.search(text):
+            return expr
+    if speaker == "boss":
+        return "smug" if idx % 2 == 0 else "stern"
+    if speaker == "narrator":
+        return "determined" if idx > 0 else "curious"
+    return _FALLBACK_EXPRESSIONS[idx % len(_FALLBACK_EXPRESSIONS)]
+
+
+def _infer_beat_action(text: str, set_id: str, is_law_or_cta: bool) -> str:
+    if is_law_or_cta or re.search(r"\b(look|listen|check|dekho|point|rule|law|subscribe|follow|comment|notice)\b", text, re.I):
+        return "point"
+    if set_id == "indian_street_view" or re.search(r"\b(walk|walking|stroll|stepped\s+out|outside|street|chai|tapri)\b", text, re.I):
+        return "walk"
+    if re.search(r"\b(win|promot|celebrate|party|yay|bonus)\b", text, re.I):
+        return "wave"
+    if re.search(r"\b(shock|busted|zero|betray|scared|panic)\b", text, re.I):
+        return "shock"
+    return "talk"
+
+
+def _apply_director_variety(
+    raw: dict[str, Any],
+    scenes: list[dict[str, Any]],
+    scene_windows: list[dict[str, Any]],
+    chosen_set: str,
+    chosen_light: str,
+) -> None:
+    """Enforce per-shot set/lighting variety, narrator Law/CTA staging, and non-flat emotions/actions."""
+    shots = raw.get("shots")
+    if not isinstance(shots, list) or not shots:
+        return
+
+    # 1. Per-shot set_id & light variety (unless user pinned explicit overrides).
+    street_anchors = ASSET_CATALOG["sets"]["indian_street_view"]["anchors"]
+    office_anchors = ASSET_CATALOG["sets"]["office_interior"]["anchors"]
+    needs_narrator_in_cast = False
+
+    for i, sh in enumerate(shots):
+        if not isinstance(sh, dict):
+            continue
+        sc = scenes[i] if i < len(scenes) and isinstance(scenes[i], dict) else {}
+        win = scene_windows[i] if i < len(scene_windows) and isinstance(scene_windows[i], dict) else None
+        beat_text = " ".join(
+            str(x or "") for x in (sc.get("chapter"), sc.get("voiceover"), sc.get("prompt"), sh.get("beat_note"))
+        ).strip()
+        speaker = str((win or {}).get("speaker") or sc.get("speaker") or "").strip().lower()
+        is_last = i == len(shots) - 1
+        is_street = bool(_STREET_CHAI_RE.search(beat_text))
+        is_law_cta = bool(_LAW_CTA_RE.search(beat_text)) or (is_last and speaker in ("narrator", "viraj", "rahul"))
+        is_office = bool(_OFFICE_BEAT_RE.search(beat_text))
+
+        if chosen_set:
+            target_set = chosen_set
+        elif is_street or is_law_cta:
+            target_set = "indian_street_view"
+        elif is_office:
+            target_set = "office_interior"
+        else:
+            cur_s = str(sh.get("set_id") or "").strip()
+            target_set = cur_s if cur_s in ASSET_CATALOG["sets"] else str(raw.get("set_id") or "office_interior")
+
+        sh["set_id"] = target_set
+        if chosen_light:
+            sh["light"] = chosen_light
+        elif target_set == "indian_street_view":
+            sh["light"] = "golden"
+        elif target_set == "office_interior":
+            sh["light"] = "day"
+
+        valid_anchors = ASSET_CATALOG["sets"].get(target_set, ASSET_CATALOG["sets"]["office_interior"])["anchors"]
+        actors = sh.get("actors") if isinstance(sh.get("actors"), list) else []
+        if is_law_cta and target_set == "indian_street_view":
+            needs_narrator_in_cast = True
+            sh["actors"] = [{
+                "cast_id": "narrator",
+                "anchor": "chai_stall",
+                "expression": "determined",
+                "action": "point",
+                "facing": "camera",
+            }]
+            actors = sh["actors"]
+            if str(sh.get("camera_preset") or "") in ("", "medium_two_shot", "over_shoulder"):
+                sh["camera_preset"] = "low_hero"
+            if win is not None and speaker not in ("boss", "coworker", "bunty"):
+                win["speaker"] = "narrator"
+                win["action"] = "point"
+
+        for ai, act in enumerate(actors):
+            if not isinstance(act, dict):
+                continue
+            if act.get("anchor") not in valid_anchors:
+                pool = street_anchors if target_set == "indian_street_view" else (office_anchors if target_set == "office_interior" else valid_anchors)
+                act["anchor"] = pool[(i + ai) % len(pool)]
+
+    if needs_narrator_in_cast:
+        cast_list = raw.get("cast") if isinstance(raw.get("cast"), list) else []
+        if not any(isinstance(c, dict) and str(c.get("id") or "").lower() in ("narrator", "viraj", "rahul") for c in cast_list):
+            cast_list.append({
+                "id": "narrator",
+                "name": "Rahul",
+                "role": "storyteller",
+                "outfit_style": "coat",
+                "outfit_color": "#D97706",
+                "accent_color": "#F8FAFC",
+                "hair_style": "short",
+                "hair_color": "#1c1917",
+                "hat": "short",
+                "accessories": ["glasses"],
+                "scale": 1.0,
+            })
+            raw["cast"] = cast_list
+
+    # 2. Repair flat all-neutral episodes (>50% neutral) and sync expressive actions/emotions.
+    neutral_shots = 0
+    for i, sh in enumerate(shots):
+        if not isinstance(sh, dict):
+            continue
+        actors = sh.get("actors") if isinstance(sh.get("actors"), list) else []
+        win = scene_windows[i] if i < len(scene_windows) and isinstance(scene_windows[i], dict) else {}
+        lead_expr = str((actors[0].get("expression") if actors and isinstance(actors[0], dict) else "") or win.get("expr") or "neutral").lower()
+        win_expr = str(win.get("expr") or "neutral").lower()
+        if lead_expr == "neutral" or win_expr == "neutral":
+            neutral_shots += 1
+
+    fix_neutrals = (neutral_shots * 2) > len(shots)
+
+    for i, sh in enumerate(shots):
+        if not isinstance(sh, dict):
+            continue
+        sc = scenes[i] if i < len(scenes) and isinstance(scenes[i], dict) else {}
+        win = scene_windows[i] if i < len(scene_windows) and isinstance(scene_windows[i], dict) else None
+        beat_text = " ".join(str(x or "") for x in (sc.get("chapter"), sc.get("voiceover"), sc.get("prompt"))).strip()
+        speaker = str((win or {}).get("speaker") or sc.get("speaker") or "bunty").strip().lower()
+        is_last = i == len(shots) - 1
+        is_law_cta = bool(_LAW_CTA_RE.search(beat_text)) or (is_last and speaker in ("narrator", "viraj", "rahul"))
+        set_id = str(sh.get("set_id") or "office_interior")
+        actors = sh.get("actors") if isinstance(sh.get("actors"), list) else []
+
+        inferred_expr = _infer_beat_expression(beat_text, speaker, i)
+        inferred_action = _infer_beat_action(beat_text, set_id, is_law_cta)
+
+        if actors and isinstance(actors[0], dict):
+            cur_expr = str(actors[0].get("expression") or "neutral").strip().lower()
+            win_expr = str((win or {}).get("expr") or "neutral").strip().lower()
+            # If Director gave a real expression while Layer 1 defaulted to neutral, preserve Director's expression.
+            chosen_expr = cur_expr if cur_expr != "neutral" else (win_expr if win_expr != "neutral" else cur_expr)
+            if fix_neutrals and chosen_expr == "neutral":
+                chosen_expr = inferred_expr
+            actors[0]["expression"] = chosen_expr
+            if win is not None:
+                win["expr"] = chosen_expr
+
+            cur_act = str(actors[0].get("action") or "idle").strip().lower()
+            if cur_act in ("idle", "talk") and inferred_action in ("walk", "point", "wave", "shock"):
+                actors[0]["action"] = inferred_action
+                if win is not None:
+                    win["action"] = inferred_action
+                if inferred_action == "walk":
+                    valid_set_anchors = ASSET_CATALOG["sets"].get(set_id, ASSET_CATALOG["sets"]["office_interior"])["anchors"]
+                    walk_anchor = next((a for a in valid_set_anchors if a in OPEN_WALK_ANCHORS), "")
+                    if walk_anchor:
+                        actors[0]["anchor"] = walk_anchor
+        elif win is not None and fix_neutrals and str(win.get("expr") or "neutral").lower() == "neutral":
+            win["expr"] = inferred_expr
+            win["action"] = inferred_action
 
 
 def direct_episode(
@@ -94,23 +294,29 @@ MANDATORY DIRECTION RULES:
 6. Return ONLY ONE valid JSON object with keys: title, set_id, style ("roundfolk_3d"), director_score, cast, shots.
 
 CAST RULES:
-6. Define 2 to 3 DISTINCT cast members (never a single actor for the whole episode). Every cast member needs a different `outfit_color` so they are readable at a glance:
+6. Define 2 to 4 DISTINCT cast members (never a single actor for the whole episode). Every cast member needs a different `outfit_color` so they are readable at a glance:
    - bunty = protagonist, outfit_color "#E05A36" (loud orange), hat "curly"
    - boss = authority figure, outfit_color "#2B4C7E" (navy), hat "bald"
    - coworker = side character, outfit_color "#2E8B57" (emerald), hat "bun"
+   - narrator = storyteller (Rahul), outfit_color "#D97706" (amber), hat "short"
    Give each a short role string ("irresponsible employee", "strict manager", ...) and keep the same id across every shot.
 
+PER-SHOT SET & LIGHTING VARIETY:
+7. Vary `set_id` and `light` PER SHOT to match the scene location and mood (do NOT leave the whole episode on `office_interior` + `day` unless overridden above):
+   - Office / desk / meeting / appraisal / cabin beats -> `set_id: "office_interior"`, `light: "day"` (anchors: `bunty_desk`, `boss_cabin`, `conference_table`, `cubicle_aisle`, `watercooler`, `whiteboard_front`).
+   - Chai break / street / outside / Law reveal / Outro CTA beats -> `set_id: "indian_street_view"`, `light: "golden"` (anchors: `chai_stall`, `sidewalk_left`, `crosswalk_center`, `bus_stop`, `shopfront_right`, `alley_entrance`). When it is a Law reveal or CTA, stage `narrator` speaking to camera (`action: "point"` or `"talk"`, `facing: "camera"`).
+
 STAGING RULES:
-7. Move the story around the set: across the episode use AT LEAST 3 different anchors from the catalog (e.g. bunty_desk, conference_table, boss_cabin, cubicle_aisle). Never park one actor at the same anchor for more than 2 consecutive shots.
-8. SPEAKER-TO-SCREEN ALIGNMENT: Preserve each Layer 1 scene's exact `speaker` and `expr`! When a scene's `speaker` is `boss`, `boss` MUST be on screen with `action: "talk"` and that scene's exact `expr` (never replace `boss` with `bunty`!). When `speaker` is `coworker`, `coworker` must be talking on screen with that scene's `expr`.
-9. TWO-SHOT BANTER & 180-DEGREE CONTINUITY: When characters converse (e.g. `bunty` replies to `boss`, or `boss` scolds `bunty`), stage a `medium_two_shot` or `over_shoulder` with BOTH actors sharing the same primary anchor (`bunty` first / screen-left with `facing: "right"`, `boss` second / screen-right with `facing: "left"`). Never swap their left/right sides across cuts.
+8. Move the story around the set: across the episode use AT LEAST 3 different anchors from the catalog. Never park one actor at the same anchor for more than 2 consecutive shots.
+9. SPEAKER-TO-SCREEN ALIGNMENT: Preserve each Layer 1 scene's exact `speaker` and `expr`! When a scene's `speaker` is `boss`, `boss` MUST be on screen with `action: "talk"` and that scene's exact `expr` (never replace `boss` with `bunty`!). When `speaker` is `coworker`, `coworker` must be talking on screen with that scene's `expr`.
+10. TWO-SHOT BANTER & 180-DEGREE CONTINUITY: When characters converse (e.g. `bunty` replies to `boss`, or `boss` scolds `bunty`), stage a `medium_two_shot` or `over_shoulder` with BOTH actors sharing the same primary anchor (`bunty` first / screen-left with `facing: "right"`, `boss` second / screen-right with `facing: "left"`). Never swap their left/right sides across cuts.
 
 ACTING RULES:
-10. Carry over every scene's `expr` faithfully onto the speaking actor, and vary reactions on the listening partner (`smug`, `shocked`, `angry`, `worried`, `proud`, `panicked`, `confused`, `determined`, `relieved`, `awkward`, `curious`, `happy`, `deadpan`). Keep `deadpan` to at most twice in the whole episode.
-11. Give each actor a fitting `action` per beat (`talk`, `point`, `wave`, `idle`, `sit`; reserve `walk`/`march` for open aisle/street anchors only) and keep `facing` consistent with screen direction (`"right"` for left actor, `"left"` for right actor, `"camera"` for solo narrator/monologue).
+11. NEVER default to `neutral` across the episode! Match expressive faces per beat (`shocked`/`worried` on betrayal/zero/problem, `proud`/`happy` on promotion/comeback/win, `smug` on boss smirk/joke, `angry` on scolding, `curious`/`determined` on hooks & Laws). Keep `deadpan` and `neutral` to at most twice total in the whole episode.
+12. Give each actor a fitting `action` per beat (`talk`, `point`, `wave`, `shock`, `idle`, `sit`; use `walk` on walking/street beats and `point` on Law/CTA callouts) and keep `facing` consistent with screen direction (`"right"` for left actor, `"left"` for right actor, `"camera"` for solo narrator/monologue).
 
 MOTION HUD BADGES (hud_badge):
-12. Attach an optional `hud_badge` object on 2 to 4 high-impact beats (set `hud_badge: null` on normal beats) whenever the script mentions a percentage, money, timestamp, performance stat, risk, or Law/Rule number.
+13. Attach an optional `hud_badge` object on 2 to 4 high-impact beats (set `hud_badge: null` on normal beats) whenever the script mentions a percentage, money, timestamp, performance stat, risk, or Law/Rule number.
     - Numeric counter example: `{{"label": "REPORT GROWTH", "from": 0, "to": 40, "prefix": "+", "suffix": "%", "tone": "good"}}`
     - Money / risk example: `{{"label": "QUARTERLY BONUS", "from": 0, "to": 5, "prefix": "₹", "suffix": "L", "tone": "bad"}}`
     - Law / Timestamp callout example: `{{"label": "LAW #3", "value_text": "CONCEAL INTENTIONS", "tone": "gold"}}` or `{{"label": "TIME STAMP", "value_text": "09:02 AM", "tone": "info"}}`
@@ -125,22 +331,21 @@ MOTION HUD BADGES (hud_badge):
     )
     if isinstance(raw, dict):
         raw.setdefault("style", "roundfolk_3d")
+        script_cast = script.get("cast") if isinstance(script.get("cast"), list) else []
+        cast_name_map = {
+            str(c.get("id") or "").strip().lower(): str(c.get("name") or "").strip()
+            for c in script_cast
+            if isinstance(c, dict) and c.get("id") and c.get("name")
+        }
+        if isinstance(raw.get("cast"), list) and cast_name_map:
+            for c in raw["cast"]:
+                if isinstance(c, dict) and not c.get("name"):
+                    cid = str(c.get("id") or "").strip().lower()
+                    if cid in cast_name_map:
+                        c["name"] = cast_name_map[cid]
         if director_score:
             raw["director_score"] = normalize_director_score(director_score)
-        if chosen_set:
-            raw["set_id"] = chosen_set
-            valid_anchors = ASSET_CATALOG["sets"][chosen_set]["anchors"]
-            for sh in (raw.get("shots") or []):
-                if not isinstance(sh, dict):
-                    continue
-                sh["set_id"] = chosen_set
-                for ai, act in enumerate(sh.get("actors") or []):
-                    if isinstance(act, dict) and act.get("anchor") not in valid_anchors:
-                        act["anchor"] = valid_anchors[ai % len(valid_anchors)]
-        if chosen_light:
-            for sh in (raw.get("shots") or []):
-                if isinstance(sh, dict):
-                    sh["light"] = chosen_light
+        _apply_director_variety(raw, scenes, scene_windows, chosen_set, chosen_light)
     blueprint = validate_blueprint(
         raw,
         total_duration=total_duration,

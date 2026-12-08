@@ -9,6 +9,8 @@ import {
   type VisualAssetCatalog,
 } from "../api/client";
 import { Pill } from "./ui";
+import { drawRoundfolk2d, type Roundfolk2dMember } from "../utils/drawRoundfolk2d";
+import { CastEditorModal } from "./CastEditorModal";
 
 export type PickerTab = "sets" | "characters" | "actions" | "styles" | "cameras";
 
@@ -24,6 +26,8 @@ interface Props {
   value: ShotComposition;
   onChange: (patch: Partial<ShotComposition>) => void;
   catalog?: VisualAssetCatalog | null;
+  castNames?: Record<string, string>;
+  onRenameCast?: (id: string, name: string) => void;
 }
 
 export const FALLBACK_VISUAL_CATALOG: VisualAssetCatalog = {
@@ -101,7 +105,7 @@ export const FALLBACK_VISUAL_CATALOG: VisualAssetCatalog = {
   ],
   characters: [
     { id: "bunty", name: "Bunty", role: "Protagonist · loud orange", outfit_color: "#E05A36", accessory: "curly hair", hat: "curly", default_voice_id: "ibbx9zDYGvLgtYzRbqqG", preview_url: null },
-    { id: "viraj", name: "Viraj", role: "Storyteller / lead voice", outfit_color: "#D97706", accessory: "glasses & blazer", hat: "short", default_voice_id: "evQzTzga6HvqLviqWOo6", preview_url: null },
+    { id: "viraj", name: "Rahul", role: "Storyteller / lead voice", outfit_color: "#D97706", accessory: "glasses & blazer", hat: "short", default_voice_id: "evQzTzga6HvqLviqWOo6", preview_url: null },
     { id: "boss", name: "Boss", role: "Authority · navy suit", outfit_color: "#2B4C7E", accessory: "bald / tie", hat: "bald", default_voice_id: "FmBhnvP58BK0vz65OOj7", preview_url: null },
     { id: "coworker", name: "Coworker", role: "Side character · emerald", outfit_color: "#2E8B57", accessory: "bun / badge", hat: "bun", default_voice_id: "m8xuPUrPnV7Qel198nAA", preview_url: null },
   ],
@@ -151,8 +155,9 @@ const MiniAssetCanvas: React.FC<{
   id: string;
   color?: string;
   palette?: string[];
+  member?: Roundfolk2dMember;
   active: boolean;
-}> = ({ kind, id, color = "#E05A36", palette, active }) => {
+}> = ({ kind, id, color = "#E05A36", palette, member, active }) => {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -227,28 +232,6 @@ const MiniAssetCanvas: React.FC<{
           ctx.fill();
         }
       } else if (kind === "characters" || kind === "actions") {
-        // Floor shadow
-        const phase = t * (id === "panic" ? 12 : id === "walk" ? 6 : 3);
-        const bob =
-          kind === "actions" && id === "celebrate"
-            ? -Math.abs(Math.sin(phase)) * 12
-            : kind === "actions" && id === "walk"
-              ? Math.abs(Math.sin(phase)) * -4
-              : Math.sin(phase) * 1.5;
-        const cx =
-          kind === "actions" && id === "walk"
-            ? w * 0.5 + Math.sin(t * 2) * 18
-            : kind === "actions" && id === "panic"
-              ? w * 0.5 + Math.sin(t * 24) * 3
-              : w * 0.5;
-        const cy = h * 0.62 + bob;
-
-        ctx.fillStyle = "rgba(0,0,0,0.35)";
-        ctx.beginPath();
-        ctx.ellipse(cx, h * 0.84, 18, 5, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Torso
         const charColor =
           kind === "characters"
             ? color
@@ -257,57 +240,22 @@ const MiniAssetCanvas: React.FC<{
               : id === "celebrate"
                 ? "#10B981"
                 : "#E05A36";
-        ctx.fillStyle = charColor;
-        ctx.strokeStyle = "#0B0D14";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.roundRect(cx - 12, cy - 8, 24, 26, 8);
-        ctx.fill();
-        ctx.stroke();
-
-        // Arms for actions
-        ctx.strokeStyle = charColor;
-        ctx.lineWidth = 4;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        if (id === "celebrate" || id === "panic") {
-          ctx.moveTo(cx - 12, cy);
-          ctx.lineTo(cx - 22, cy - 14 + Math.sin(phase) * 4);
-          ctx.moveTo(cx + 12, cy);
-          ctx.lineTo(cx + 22, cy - 14 - Math.sin(phase) * 4);
-        } else if (id === "point") {
-          ctx.moveTo(cx + 12, cy);
-          ctx.lineTo(cx + 28, cy - 3);
-        } else {
-          ctx.moveTo(cx - 12, cy);
-          ctx.lineTo(cx - 18, cy + 12 + Math.sin(phase) * 5);
-          ctx.moveTo(cx + 12, cy);
-          ctx.lineTo(cx + 18, cy + 12 - Math.sin(phase) * 5);
-        }
-        ctx.stroke();
-
-        // White bean head
-        ctx.fillStyle = "#FFFDF7";
-        ctx.strokeStyle = "#0B0D14";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy - 22, 13, 15, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Eyes
-        ctx.fillStyle = "#0B0D14";
-        const blink = Math.sin(t * 2.1) > 0.96 ? 0.2 : 1;
-        ctx.beginPath();
-        ctx.ellipse(cx - 4, cy - 24, 2, 2.5 * blink, 0, 0, Math.PI * 2);
-        ctx.ellipse(cx + 4, cy - 24, 2, 2.5 * blink, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (id === "talk" || id === "celebrate") {
-          ctx.beginPath();
-          ctx.arc(cx, cy - 16, 3 + Math.abs(Math.sin(t * 8)) * 2, 0, Math.PI);
-          ctx.fill();
-        }
+        const cx =
+          kind === "actions" && id === "walk"
+            ? w * 0.5 + Math.sin(t * 2) * 18
+            : kind === "actions" && id === "panic"
+              ? w * 0.5 + Math.sin(t * 24) * 3
+              : w * 0.5;
+        drawRoundfolk2d({
+          ctx,
+          cx,
+          baseY: h * 0.86,
+          scale: 0.44,
+          timeSec: t,
+          action: kind === "actions" ? id : "idle",
+          expression: kind === "actions" && id === "panic" ? "panicked" : "happy",
+          member: member || { id, outfit_color: charColor },
+        });
       } else if (kind === "styles") {
         if (id === "versus_split") {
           ctx.fillStyle = "#E05A36";
@@ -381,20 +329,36 @@ const MiniAssetCanvas: React.FC<{
   );
 };
 
-export const AssetPreviewPicker: React.FC<Props> = ({ value, onChange, catalog: propCatalog }) => {
+export const AssetPreviewPicker: React.FC<Props> = ({
+  value,
+  onChange,
+  catalog: propCatalog,
+  castNames,
+  onRenameCast,
+}) => {
   const [tab, setTab] = useState<PickerTab>("sets");
   const [fetched, setFetched] = useState<VisualAssetCatalog | null>(null);
   const [hovered, setHovered] = useState("");
+  const [localNames, setLocalNames] = useState<Record<string, string>>({});
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingChar, setEditingChar] = useState<CatalogCharacterItem | null>(null);
 
-  useEffect(() => {
-    if (propCatalog) return;
+  const loadCatalog = React.useCallback(() => {
     api
       .assetCatalog()
-      .then(setFetched)
+      .then((res) => {
+        setFetched(res);
+        window.dispatchEvent(new CustomEvent("leviation:cast-updated", { detail: res.characters }));
+      })
       .catch(() => undefined);
-  }, [propCatalog]);
+  }, []);
 
-  const cat = propCatalog || fetched || FALLBACK_VISUAL_CATALOG;
+  useEffect(() => {
+    if (propCatalog && !fetched) return;
+    loadCatalog();
+  }, [propCatalog, loadCatalog]);
+
+  const cat = fetched || propCatalog || FALLBACK_VISUAL_CATALOG;
 
   const tabs: Array<{ id: PickerTab; label: string; count: number }> = useMemo(
     () => [
@@ -414,6 +378,7 @@ export const AssetPreviewPicker: React.FC<Props> = ({ value, onChange, catalog: 
     isSelected: boolean,
     color?: string,
     palette?: string[],
+    member?: Roundfolk2dMember,
   ) => {
     if (previewUrl) {
       return (
@@ -430,6 +395,7 @@ export const AssetPreviewPicker: React.FC<Props> = ({ value, onChange, catalog: 
         id={id}
         color={color}
         palette={palette}
+        member={member}
         active={isSelected || hovered === `${kind}:${id}`}
       />
     );
@@ -437,17 +403,31 @@ export const AssetPreviewPicker: React.FC<Props> = ({ value, onChange, catalog: 
 
   return (
     <div>
-      <div className="row" style={{ flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-        {tabs.map((t) => (
+      <div className="row-between" style={{ flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+        <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={`chip ${tab === t.id ? "active" : ""}`}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label} · {t.count}
+            </button>
+          ))}
+        </div>
+        {tab === "characters" && (
           <button
-            key={t.id}
             type="button"
-            className={`chip ${tab === t.id ? "active" : ""}`}
-            onClick={() => setTab(t.id)}
+            className="btn btn-sm btn-primary"
+            onClick={() => {
+              setEditingChar(null);
+              setModalOpen(true);
+            }}
           >
-            {t.label} · {t.count}
+            + New Character
           </button>
-        ))}
+        )}
       </div>
 
       <div className="asset-picker-grid">
@@ -477,32 +457,90 @@ export const AssetPreviewPicker: React.FC<Props> = ({ value, onChange, catalog: 
 
         {tab === "characters" &&
           cat.characters.map((c: CatalogCharacterItem) => {
-            const sel = value.character_id === c.id;
+            const sel =
+              value.character_id === c.id ||
+              (c.id === "viraj" && (value.character_id === "narrator" || value.character_id === "rahul"));
+            const displayName =
+              localNames[c.id] ??
+              castNames?.[c.id] ??
+              (c.id === "viraj" ? castNames?.narrator ?? castNames?.rahul : undefined) ??
+              c.name;
             return (
-              <button
+              <div
                 key={c.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 className={`asset-card${sel ? " active" : ""}`}
                 onMouseEnter={() => setHovered(`characters:${c.id}`)}
                 onMouseLeave={() => setHovered("")}
                 onClick={() => onChange({ character_id: c.id })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onChange({ character_id: c.id });
+                  }
+                }}
               >
-                {renderThumb("characters", c.id, c.preview_url, sel, c.outfit_color)}
-                <div className="row-between" style={{ width: "100%", marginTop: 6 }}>
-                  <strong style={{ fontSize: 12 }}>{c.name}</strong>
+                <div style={{ position: "relative", width: "100%" }}>
+                  {renderThumb("characters", c.id, null, sel, c.outfit_color, undefined, c)}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    title={`Edit ${c.name} wardrobe`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingChar(c);
+                      setModalOpen(true);
+                    }}
+                    style={{
+                      position: "absolute",
+                      top: 5,
+                      right: 5,
+                      padding: "2px 7px",
+                      fontSize: 11,
+                      height: 22,
+                      background: "rgba(11, 13, 20, 0.84)",
+                      border: "1px solid rgba(255,255,255,0.18)",
+                      borderRadius: 6,
+                    }}
+                  >
+                    ✎ Edit
+                  </button>
+                </div>
+                <div className="row-between" style={{ width: "100%", marginTop: 6, gap: 6 }}>
+                  <input
+                    value={displayName}
+                    aria-label={`${c.name} on-screen name tag`}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      const nextName = e.target.value;
+                      setLocalNames((prev) => ({ ...prev, [c.id]: nextName }));
+                      onRenameCast?.(c.id, nextName);
+                    }}
+                    placeholder={c.name}
+                    style={{
+                      width: "100%",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: "3px 6px",
+                      borderRadius: 6,
+                      height: 26,
+                    }}
+                  />
                   <span
                     style={{
                       width: 10,
                       height: 10,
+                      flexShrink: 0,
                       borderRadius: "50%",
                       background: c.outfit_color,
                     }}
                   />
                 </div>
-                <span className="tiny" style={{ textAlign: "left" }}>
+                <span className="tiny" style={{ textAlign: "left", marginTop: 3 }}>
                   {c.role}
                 </span>
-              </button>
+              </div>
             );
           })}
 
@@ -577,6 +615,26 @@ export const AssetPreviewPicker: React.FC<Props> = ({ value, onChange, catalog: 
             );
           })}
       </div>
+
+      <CastEditorModal
+        open={modalOpen}
+        initial={editingChar}
+        canDelete={cat.characters.length > 1}
+        onClose={() => setModalOpen(false)}
+        onSaved={(saved) => {
+          setLocalNames((prev) => ({ ...prev, [saved.id]: saved.name }));
+          onRenameCast?.(saved.id, saved.name);
+          onChange({ character_id: saved.id });
+          loadCatalog();
+        }}
+        onDeleted={(deletedId) => {
+          loadCatalog();
+          if (value.character_id === deletedId) {
+            const fallback = cat.characters.find((x) => x.id !== deletedId);
+            if (fallback) onChange({ character_id: fallback.id });
+          }
+        }}
+      />
     </div>
   );
 };

@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from "react";
-import { api, type DirectorScore } from "../api/client";
+import React, { useEffect, useMemo, useState } from "react";
+import { api, type CatalogCharacterItem, type DirectorScore } from "../api/client";
 import { captionFontStack } from "../captionPresets";
+import { drawRoundfolk2d, type Roundfolk2dMember } from "../utils/drawRoundfolk2d";
 import { Btn, Pill, Spinner } from "./ui";
 
 export interface ShotPreviewProps {
   set_id: string;
   character_id: string;
+  characterLabel?: string;
+  characterMember?: Roundfolk2dMember;
   action: string;
   camera_preset: string;
   light: "day" | "golden";
@@ -24,7 +27,9 @@ export interface ShotPreviewProps {
 
 const CHAR_PALETTE: Record<string, { color: string; hair: string; label: string }> = {
   bunty: { color: "#E05A36", hair: "curly", label: "Bunty" },
-  viraj: { color: "#D97706", hair: "short", label: "Viraj" },
+  viraj: { color: "#D97706", hair: "short", label: "Rahul" },
+  rahul: { color: "#D97706", hair: "short", label: "Rahul" },
+  narrator: { color: "#D97706", hair: "short", label: "Rahul" },
   boss: { color: "#2B4C7E", hair: "bald", label: "Boss" },
   coworker: { color: "#2E8B57", hair: "bun", label: "Coworker" },
 };
@@ -32,6 +37,8 @@ const CHAR_PALETTE: Record<string, { color: string; hair: string; label: string 
 export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
   set_id,
   character_id,
+  characterLabel,
+  characterMember,
   action,
   camera_preset,
   light,
@@ -54,11 +61,56 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
   const [stillUrl, setStillUrl] = useState("");
   const [stillFrame, setStillFrame] = useState<number | null>(null);
   const [stillApproved, setStillApproved] = useState(false);
+  const [castList, setCastList] = useState<CatalogCharacterItem[]>([]);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
+    const refresh = () => {
+      api
+        .listCast()
+        .then((res) => setCastList(res.characters || []))
+        .catch(() => undefined);
+    };
+    refresh();
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<CatalogCharacterItem[] | undefined>).detail;
+      if (Array.isArray(detail) && detail.length) {
+        setCastList(detail);
+      } else {
+        refresh();
+      }
+    };
+    window.addEventListener("leviation:cast-updated", onUpdated);
+    return () => window.removeEventListener("leviation:cast-updated", onUpdated);
+  }, []);
+
+  const activeMember = useMemo<Roundfolk2dMember>(() => {
+    if (characterMember) return characterMember;
+    const found = castList.find(
+      (c) =>
+        c.id === character_id ||
+        ((character_id === "narrator" || character_id === "rahul") && c.id === "viraj"),
+    );
+    if (found) return found;
+    const fb = CHAR_PALETTE[character_id] || CHAR_PALETTE.bunty;
+    return {
+      id: character_id || "bunty",
+      name: fb.label,
+      outfit_color: fb.color,
+      hair_style: fb.hair,
+      hat: fb.hair,
+      scale: 1.0,
+    };
+  }, [characterMember, castList, character_id]);
+
+  const bossMember = useMemo<Roundfolk2dMember>(
+    () => castList.find((c) => c.id === "boss") || { id: "boss", name: "Boss", outfit_style: "coat", outfit_color: "#2B4C7E", accent_color: "#C83E3B", hair_style: "none", accessories: ["tie"] },
+    [castList],
+  );
+
+  useEffect(() => {
     setStillApproved(false);
-  }, [set_id, character_id, action, camera_preset, light, style]);
+  }, [set_id, character_id, activeMember, action, camera_preset, light, style]);
 
   // Live 60fps Canvas2D composed shot renderer (with all 6 Director cues + camera + character + action + captions)
   useEffect(() => {
@@ -204,170 +256,50 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
         ctx.fill();
 
         // 4. Character + Action animation (Cue: MOTION)
-        const charSpec = CHAR_PALETTE[character_id] || CHAR_PALETTE.bunty;
+        const charColor = activeMember.outfit_color || CHAR_PALETTE[character_id]?.color || "#E05A36";
         const speed = action === "panic" ? 12 : action === "walk" ? 5.5 : 3.2;
-        const phase = t * speed;
         const walkTravel = action === "walk" ? ((t * 54) % (W * 0.66)) - W * 0.33 : 0;
         const cx =
           W / 2 +
           walkTravel +
           (action === "panic" ? Math.sin(t * 28) * 5 : 0) +
           (camera_preset === "medium_two_shot" ? -42 : 0);
-        const bounce =
-          action === "celebrate"
-            ? -Math.abs(Math.sin(phase)) * 28
-            : action === "walk"
-              ? -Math.abs(Math.sin(phase)) * 8
-              : Math.sin(phase) * 2;
-        const cy = floorY - 62 + bounce;
-
-        // Grounded contact shadow
-        ctx.fillStyle = "rgba(0,0,0,0.42)";
-        ctx.beginPath();
-        ctx.ellipse(cx, floorY + 8, action === "celebrate" ? 26 : 34, 9, 0, 0, Math.PI * 2);
-        ctx.fill();
+        const cy = floorY - 62;
 
         // Optional secondary character in two-shot / over-shoulder
         if (camera_preset === "medium_two_shot" || camera_preset === "over_shoulder") {
-          const sx = cx + 102;
-          const sy = floorY - 64;
-          ctx.fillStyle = "rgba(0,0,0,0.35)";
-          ctx.beginPath();
-          ctx.ellipse(sx, floorY + 8, 30, 8, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = "#2B4C7E";
-          ctx.strokeStyle = "#0B0D14";
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.roundRect(sx - 20, sy - 10, 40, 56, 12);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = "#FFFDF7";
-          ctx.beginPath();
-          ctx.ellipse(sx, sy - 34, 22, 25, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+          drawRoundfolk2d({
+            ctx,
+            cx: cx + 102,
+            baseY: floorY + 8,
+            scale: 0.88,
+            timeSec: t,
+            action: "idle",
+            expression: "smug",
+            member: bossMember,
+            facing: "left",
+          });
         }
 
-        // Legs (walk stride vs standing)
-        const stride = action === "walk" ? Math.sin(phase) * 16 : 0;
-        ctx.strokeStyle = "#111827";
-        ctx.lineWidth = 9;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(cx - 9, cy + 36);
-        ctx.lineTo(cx - 11 - stride, floorY + 4);
-        ctx.moveTo(cx + 9, cy + 36);
-        ctx.lineTo(cx + 11 + stride, floorY + 4);
-        ctx.stroke();
-
-        // Torso (Roundfolk 3D vs Deadlock 2D bold contrast)
-        ctx.fillStyle = charSpec.color;
-        ctx.strokeStyle = "#0B0D14";
-        ctx.lineWidth = style === "deadlock_2d" ? 4.5 : 3;
-        ctx.beginPath();
-        ctx.roundRect(cx - 24, cy - 12, 48, 56, 16);
-        ctx.fill();
-        ctx.stroke();
-
-        // Arms
-        ctx.strokeStyle = charSpec.color;
-        ctx.lineWidth = 10;
-        ctx.beginPath();
-        if (action === "celebrate" || action === "panic") {
-          ctx.moveTo(cx - 24, cy);
-          ctx.lineTo(cx - 46, cy - 28 + Math.sin(phase) * 8);
-          ctx.moveTo(cx + 24, cy);
-          ctx.lineTo(cx + 46, cy - 28 - Math.sin(phase) * 8);
-        } else if (action === "point") {
-          ctx.moveTo(cx - 24, cy);
-          ctx.lineTo(cx - 34, cy + 20);
-          ctx.moveTo(cx + 24, cy);
-          ctx.lineTo(cx + 58, cy - 6);
-        } else if (action === "type") {
-          ctx.moveTo(cx - 22, cy + 4);
-          ctx.lineTo(cx - 6, cy + 16 + Math.sin(t * 22) * 3);
-          ctx.moveTo(cx + 22, cy + 4);
-          ctx.lineTo(cx + 6, cy + 16 - Math.sin(t * 22) * 3);
-        } else {
-          const armSwing = action === "walk" ? Math.sin(phase) * 18 : Math.sin(t * 5) * 4;
-          ctx.moveTo(cx - 24, cy);
-          ctx.lineTo(cx - 34 - armSwing, cy + 24);
-          ctx.moveTo(cx + 24, cy);
-          ctx.lineTo(cx + 34 + armSwing, cy + 24);
-        }
-        ctx.stroke();
-
-        // Head
-        ctx.fillStyle = "#FFFDF7";
-        ctx.strokeStyle = "#0B0D14";
-        ctx.lineWidth = style === "deadlock_2d" ? 4.5 : 3;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy - 38, 25, 29, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Hair / accessory
-        if (charSpec.hair === "curly") {
-          ctx.fillStyle = "#1C1917";
-          for (const dx of [-14, -4, 6, 15]) {
-            ctx.beginPath();
-            ctx.arc(cx + dx, cy - 65, 8, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        } else if (charSpec.hair === "bun") {
-          ctx.fillStyle = "#1C1917";
-          ctx.beginPath();
-          ctx.arc(cx, cy - 70, 10, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // Eyes & Mouth
-        const blink = Math.sin(t * 2.2) > 0.96 ? 0.15 : 1;
-        ctx.fillStyle = "#0B0D14";
-        const eyeR = action === "panic" ? 5 : 3.5;
-        ctx.beginPath();
-        ctx.ellipse(cx - 8, cy - 42, eyeR, eyeR * 1.2 * blink, 0, 0, Math.PI * 2);
-        ctx.ellipse(cx + 8, cy - 42, eyeR, eyeR * 1.2 * blink, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (character_id === "viraj") {
-          ctx.strokeStyle = "#0B0D14";
-          ctx.lineWidth = 2;
-          ctx.strokeRect(cx - 16, cy - 49, 13, 12);
-          ctx.strokeRect(cx + 3, cy - 49, 13, 12);
-        }
-
-        if (action === "talk") {
-          ctx.beginPath();
-          ctx.ellipse(cx, cy - 26, 6, 3 + Math.abs(Math.sin(t * 10)) * 5, 0, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (action === "panic") {
-          ctx.beginPath();
-          ctx.ellipse(cx, cy - 25, 7, 9, 0, 0, Math.PI * 2);
-          ctx.fill();
-          // Sweat drop
-          ctx.fillStyle = "#38BDF8";
-          ctx.beginPath();
-          ctx.arc(cx + 26, cy - 52 + (t * 20) % 12, 3.5, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (action === "celebrate") {
-          ctx.strokeStyle = "#0B0D14";
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(cx, cy - 28, 8, 0.15 * Math.PI, 0.85 * Math.PI);
-          ctx.stroke();
-        } else {
-          ctx.strokeStyle = "#0B0D14";
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.moveTo(cx - 6, cy - 25);
-          ctx.lineTo(cx + 6, cy - 25);
-          ctx.stroke();
-        }
+        drawRoundfolk2d({
+          ctx,
+          cx,
+          baseY: floorY + 8,
+          scale: 1.0,
+          timeSec: t,
+          action,
+          expression: action === "panic" ? "panicked" : action === "celebrate" ? "happy" : "neutral",
+          member: activeMember,
+        });
 
         // 4b. 3D-style Floating Character Name Tag above active character head
-        const charLabel = (CHAR_PALETTE[character_id]?.label || character_id || "BUNTY")
+        const charLabel = (
+          characterLabel ||
+          activeMember.name ||
+          CHAR_PALETTE[character_id]?.label ||
+          character_id ||
+          "BUNTY"
+        )
           .replace(/[_-]+/g, " ")
           .toUpperCase();
         ctx.save();
@@ -395,7 +327,7 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
         ctx.fill();
 
         // Outfit color dot
-        ctx.fillStyle = charSpec.color || "#FACC15";
+        ctx.fillStyle = charColor || "#FACC15";
         ctx.beginPath();
         ctx.arc(tagX - pillW / 2 + 9, tagY - pillH / 2, 3, 0, Math.PI * 2);
         ctx.fill();
@@ -453,7 +385,7 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
 
     raf = requestAnimationFrame(renderFrame);
     return () => cancelAnimationFrame(raf);
-  }, [set_id, character_id, action, camera_preset, light, style, playing]);
+  }, [set_id, character_id, characterLabel, activeMember, bossMember, action, camera_preset, light, style, playing]);
 
   const handleRenderStill = async () => {
     setRenderingStill(true);
@@ -464,6 +396,23 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
         frame,
         set_id,
         character_id,
+        cast: !jobId && activeMember
+          ? [
+              {
+                id: activeMember.id || character_id || "bunty",
+                name: characterLabel || activeMember.name,
+                role: activeMember.id || character_id || "character",
+                outfit_style: activeMember.outfit_style,
+                outfit_color: activeMember.outfit_color || "#E05A36",
+                accent_color: activeMember.accent_color,
+                hair_style: activeMember.hair_style,
+                hair_color: activeMember.hair_color,
+                hat: activeMember.hair_style || activeMember.hat || "short",
+                accessories: activeMember.accessories,
+                scale: activeMember.scale,
+              },
+            ]
+          : undefined,
         action,
         camera_preset,
         light,
