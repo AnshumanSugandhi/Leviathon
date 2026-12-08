@@ -198,6 +198,14 @@ TIGHT_INDOOR_ANCHORS = {
 # Rotate office two-shots across open/clean anchors so the desk chair never silhouettes between characters.
 TWO_SHOT_ROTATION_OFFICE = ("cubicle_aisle", "conference_table", "boss_cabin")
 
+POWER_LAWS: dict[int, str] = {
+    1: "NEVER OUTSHINE",
+    2: "DON'T TRUST FRIENDS",
+    3: "CONCEAL INTENTIONS",
+    4: "SAY LESS",
+    5: "GUARD REPUTATION",
+}
+
 
 def _normalize_hud_badge(raw_badge: Any) -> dict[str, Any] | None:
     if not isinstance(raw_badge, dict):
@@ -222,6 +230,14 @@ def _normalize_hud_badge(raw_badge: Any) -> dict[str, Any] | None:
     tone = str(raw_badge.get("tone") or "gold").strip().lower()
     if tone not in ("good", "bad", "gold", "info"):
         tone = "gold"
+    m_law_lbl = re.match(r"^\s*law\s*#?\s*(\d{1,2})\b", label, flags=re.IGNORECASE)
+    if m_law_lbl:
+        law_num = int(m_law_lbl.group(1))
+        label = f"LAW #{law_num}"
+        if law_num in POWER_LAWS:
+            value_text = POWER_LAWS[law_num]
+        elif not value_text:
+            value_text = "POWER RULE"
     out: dict[str, Any] = {"label": label, "tone": tone}
     if value_text:
         out["value_text"] = value_text
@@ -256,9 +272,10 @@ def _extract_hud_badge_from_text(text: str) -> dict[str, Any] | None:
     # 1. "law <N>" rule callout
     m_law = re.search(r"\blaw\s*(?:#|number|no\.?)?\s*(\d{1,2})\b", low)
     if m_law:
+        law_num = int(m_law.group(1))
         return _normalize_hud_badge({
-            "label": f"LAW #{int(m_law.group(1))}",
-            "value_text": "POWER RULE",
+            "label": f"LAW #{law_num}",
+            "value_text": POWER_LAWS.get(law_num, "POWER RULE"),
             "tone": "gold",
         })
 

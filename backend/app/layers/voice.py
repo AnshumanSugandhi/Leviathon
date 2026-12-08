@@ -45,7 +45,7 @@ def _edge_tts(text: str, voice: str, out_mp3: Path) -> bool:
         import edge_tts
 
         async def _run():
-            comm = edge_tts.Communicate(text, voice=voice)
+            comm = edge_tts.Communicate(text, voice=voice, rate="+15%")
             await comm.save(str(out_mp3))
 
         asyncio.run(_run())
