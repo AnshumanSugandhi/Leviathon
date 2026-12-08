@@ -1,4 +1,4 @@
-"""Layer 2: Multi-Cast Voiceover Synthesis (Colab Free GPU XTTS-v2/Indic-Parler-TTS -> ElevenLabs -> Edge-TTS) + Word Timing."""
+"""Layer 2: Multi-Cast Voiceover Synthesis (ElevenLabs API -> Edge-TTS) + Custom VO Groq Whisper Alignment."""
 from __future__ import annotations
 
 import asyncio
@@ -9,9 +9,8 @@ from typing import Any, Callable
 
 import httpx
 
-from ..core.config import get_worker_url, settings
+from ..core.config import get_channel_api_key, get_channel_voices, settings
 from ..core.media import probe, run_ffmpeg
-from ..engines import worker_client
 
 DEFAULT_CAST_VOICES = {
     "narrator": "evQzTzga6HvqLviqWOo6",
@@ -21,12 +20,13 @@ DEFAULT_CAST_VOICES = {
 }
 
 
-def _elevenlabs_tts(text: str, voice_id: str, out_mp3: Path) -> bool:
-    if not settings.elevenlabs_api_key or not voice_id:
+def _elevenlabs_tts(text: str, voice_id: str, out_mp3: Path, channel_id: str | None = None) -> bool:
+    api_key = get_channel_api_key(channel_id, "elevenlabs")
+    if not api_key or not voice_id:
         return False
     r = httpx.post(
         f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
-        headers={"xi-api-key": settings.elevenlabs_api_key, "Content-Type": "application/json"},
+        headers={"xi-api-key": api_key, "Content-Type": "application/json"},
         json={
             "text": text,
             "model_id": "eleven_multilingual_v2",
@@ -92,17 +92,12 @@ EDGE_CAST_VOICES_EN = {
 }
 
 
-def _engine_voice(lang: str, speaker: str = "", raw_speaker: str = "") -> str:
+def _engine_voice(lang: str, speaker: str = "") -> str:
     table = EDGE_CAST_VOICES_HI if lang in ("hi", "hinglish", "hi-en") else EDGE_CAST_VOICES_EN
     default = "hi-IN-MadhurNeural" if lang in ("hi", "hinglish", "hi-en") else "en-US-AndrewNeural"
-    for cand in (speaker, raw_speaker):
-        key = str(cand or "").strip().lower()
-        if key in table:
-            return table[key]
-        # Handle emotion-suffixed clone names like "boss_angry" or "coworker_happy"
-        prefix = key.split("_", 1)[0]
-        if prefix in table:
-            return table[prefix]
+    key = str(speaker or "").strip().lower()
+    if key in table:
+        return table[key]
     return default
 
 
@@ -126,72 +121,53 @@ def _tts_one(
     idx: int,
     assets_dir: Path,
     voice_map: dict[str, str],
-    speaker_map: dict[str, str] | None,
     lang: str,
-    worker_url: str,
     tts_engine: str,
+    channel_id: str | None = None,
 ) -> tuple[Path, str, str, str]:
     """Synthesize exactly one scene and normalize it to 48 kHz stereo.
 
-    Priority when `tts_engine == "auto"`:
-    1. GPU worker XTTS-v2 / Indic-Parler-TTS (cloned voices).
-    2. ElevenLabs multilingual v2 (if an API key is configured).
-    3. Free Edge-TTS fallback (distinct neural voice per cast member).
+    Supported engines:
+    1. ElevenLabs multilingual v2 (when `tts_engine` is `"auto"` or `"elevenlabs"` and API key is configured).
+    2. Free Edge-TTS fallback (distinct neural voice per cast member).
 
-    When `tts_engine == "edge"`, skips GPU XTTS-v2 and ElevenLabs and uses Edge-TTS directly.
+    When `tts_engine == "edge"`, skips ElevenLabs and uses Edge-TTS directly.
     Returns `(norm_wav, speaker, emotion, engine)`.
     """
     text = str(scene.get("voiceover") or "").strip()
-    raw_speaker = str(scene.get("speaker") or "narrator").strip().lower()
-    # A cast role can be pointed at a cloned reference clip (bunty -> "boss_clone").
-    speaker = str((speaker_map or {}).get(raw_speaker) or raw_speaker).strip().lower()
+    speaker = str(scene.get("speaker") or "narrator").strip().lower()
     emotion = str(scene.get("expr") or scene.get("emotion") or "neutral").strip().lower()
-    vid = voice_map.get(speaker, voice_map.get(raw_speaker, voice_map["narrator"]))
-    edge_voice = _engine_voice(lang, speaker=speaker, raw_speaker=raw_speaker)
+    vid = voice_map.get(speaker, voice_map["narrator"])
+    edge_voice = _engine_voice(lang, speaker=speaker)
     engine_mode = str(tts_engine or "auto").strip().lower()
     if engine_mode == "edge-tts":
         engine_mode = "edge"
-    out_wav = assets_dir / f"scene_{idx + 1:02d}.wav"
     out_mp3 = assets_dir / f"scene_{idx + 1:02d}.mp3"
 
     ok = False
-    chosen_path = out_mp3
     used_engine = "edge-tts"
     if text:
-        if engine_mode != "edge" and worker_url and engine_mode in ("auto", "xtts_v2", "indic_parler"):
-            eng_name = "indic_parler" if engine_mode == "indic_parler" else "xtts_v2"
-            if worker_client.tts(
-                text=text, out_wav=out_wav, speaker=speaker, emotion=emotion,
-                lang=lang, engine=eng_name, url=worker_url,
-            ):
-                used_engine = f"gpu:{eng_name}"
-                chosen_path = out_wav
-                ok = True
-        if not ok and engine_mode in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, out_mp3):
+        if engine_mode in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, out_mp3, channel_id=channel_id):
             used_engine = "elevenlabs"
-            chosen_path = out_mp3
             ok = True
         edge_text = _normalize_edge_hinglish(text, lang, edge_voice)
         if not ok and _edge_tts(edge_text, edge_voice, out_mp3):
             used_engine = "edge-tts"
-            chosen_path = out_mp3
             ok = True
 
     if not ok:
         dur_fb = max(2.0, float(scene.get("duration") or 5.0))
         run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", f"{dur_fb:.2f}", "-b:a", "192k", str(out_mp3)])
-        chosen_path = out_mp3
 
     # Normalize every scene clip to 48kHz stereo WAV so concat never mismatches codecs.
     norm_wav = assets_dir / f"scene_{idx + 1:02d}_norm.wav"
-    run_ffmpeg(["-i", str(chosen_path), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(norm_wav)])
+    run_ffmpeg(["-i", str(out_mp3), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(norm_wav)])
     return norm_wav, speaker, emotion, used_engine
 
 
 def _rebuild_from_disk(
     scenes: list[dict[str, Any]],
     job_dir: Path,
-    speaker_map: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Re-stitch voice_master.wav + words.json from the normalized per-scene WAVs.
 
@@ -211,10 +187,9 @@ def _rebuild_from_disk(
             raise RuntimeError(f"Scene {i + 1} has no synthesized audio yet. Synthesize all scenes first.")
         dur = max(1.0, float(probe(norm_wav).get("duration") or sc.get("duration") or 4.0))
         text = str(sc.get("voiceover") or "")
-        raw_speaker = str(sc.get("speaker") or "narrator").strip().lower()
-        speaker = str((speaker_map or {}).get(raw_speaker) or raw_speaker).strip().lower()
+        speaker = str(sc.get("speaker") or "narrator").strip().lower()
         emotion = str(sc.get("expr") or sc.get("emotion") or "neutral").strip().lower()
-        words.extend(_estimate_words(text, cursor, dur, speaker=raw_speaker))
+        words.extend(_estimate_words(text, cursor, dur, speaker=speaker))
         voiceovers.append({
             "scene": i + 1,
             "speaker": speaker,
@@ -244,27 +219,26 @@ def synthesize(
     job_dir: Path,
     lang: str = "hinglish",
     cast_voices: dict[str, str] | None = None,
-    speaker_map: dict[str, str] | None = None,
     tts_engine: str = "auto",
     on_progress: Callable[[float], None] | None = None,
+    channel_id: str | None = None,
 ) -> dict[str, Any]:
     """Synthesize per-scene character audio, then stitch the master + word timeline."""
     assets_dir = Path(job_dir) / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
-    voice_map = {**DEFAULT_CAST_VOICES, **(cast_voices or {})}
-    worker_url = get_worker_url()
+    voice_map = {**DEFAULT_CAST_VOICES, **get_channel_voices(channel_id), **(cast_voices or {})}
 
     used_engine = "edge-tts"
     total = max(1, len(scenes))
     for i, sc in enumerate(scenes):
         _, _, _, engine = _tts_one(
-            sc, i, assets_dir, voice_map, speaker_map, lang, worker_url, tts_engine,
+            sc, i, assets_dir, voice_map, lang, tts_engine, channel_id=channel_id,
         )
         used_engine = engine or used_engine
         if on_progress:
             on_progress((i + 1) / total)
 
-    result = _rebuild_from_disk(scenes, job_dir, speaker_map=speaker_map)
+    result = _rebuild_from_disk(scenes, job_dir)
     result["engine"] = used_engine
     return result
 
@@ -275,66 +249,23 @@ def retake_scene(
     job_dir: Path,
     lang: str = "hinglish",
     cast_voices: dict[str, str] | None = None,
-    speaker_map: dict[str, str] | None = None,
     tts_engine: str = "auto",
+    channel_id: str | None = None,
 ) -> dict[str, Any]:
     """Re-record just one scene, then re-stitch the master + word timeline in seconds."""
     if scene_idx < 0 or scene_idx >= len(scenes):
         raise ValueError(f"Scene {scene_idx + 1} does not exist (storyboard has {len(scenes)} scenes).")
     assets_dir = Path(job_dir) / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
-    voice_map = {**DEFAULT_CAST_VOICES, **(cast_voices or {})}
-    worker_url = get_worker_url()
+    voice_map = {**DEFAULT_CAST_VOICES, **get_channel_voices(channel_id), **(cast_voices or {})}
 
     _, _, _, engine = _tts_one(
-        scenes[scene_idx], scene_idx, assets_dir, voice_map, speaker_map, lang, worker_url, tts_engine,
+        scenes[scene_idx], scene_idx, assets_dir, voice_map, lang, tts_engine, channel_id=channel_id,
     )
-    result = _rebuild_from_disk(scenes, job_dir, speaker_map=speaker_map)
+    result = _rebuild_from_disk(scenes, job_dir)
     result["engine"] = engine
     result["retake_index"] = scene_idx
     return result
-
-
-def synthesize_preview(
-    text: str,
-    out_path: Path,
-    speaker: str = "narrator",
-    emotion: str = "neutral",
-    lang: str = "hinglish",
-    engine: str = "auto",
-    voice_id: str = "",
-) -> dict[str, Any]:
-    """One-off audition line for the Voice Clone tab: GPU XTTS -> ElevenLabs -> Edge-TTS."""
-    text = (text or "").strip()
-    if not text:
-        raise ValueError("Nothing to audition: the line is empty.")
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    worker_url = get_worker_url()
-
-    engine_mode = str(engine or "auto").strip().lower()
-    if engine_mode == "edge-tts":
-        engine_mode = "edge"
-
-    if engine_mode != "edge" and worker_url and engine_mode in ("auto", "xtts_v2", "indic_parler"):
-        eng_name = "indic_parler" if engine_mode == "indic_parler" else "xtts_v2"
-        if worker_client.tts(
-            text=text, out_wav=out_path, speaker=speaker, emotion=emotion,
-            lang=lang, engine=eng_name, url=worker_url,
-        ):
-            return {"ok": True, "engine": f"gpu:{eng_name}", "path": str(out_path)}
-
-    vid = voice_id or DEFAULT_CAST_VOICES.get(speaker, DEFAULT_CAST_VOICES["narrator"])
-    mp3 = out_path.with_suffix(".mp3")
-    if engine_mode in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, mp3):
-        return {"ok": True, "engine": "elevenlabs", "path": str(mp3)}
-
-    edge_voice = _engine_voice(lang, speaker=speaker)
-    edge_text = _normalize_edge_hinglish(text, lang, edge_voice)
-    if _edge_tts(edge_text, edge_voice, mp3):
-        return {"ok": True, "engine": "edge-tts", "path": str(mp3)}
-
-    raise RuntimeError("No TTS engine produced audio. Connect the GPU worker or check Edge-TTS access.")
 
 
 def _norm_tok(tok: str) -> str:
@@ -498,7 +429,8 @@ def align_audio_groq_whisper(
     audio and clean Roman Hinglish text + `speaker` from `scenes`, and every scene carries real
     `start_s`, `end_s`, and `duration`.
     """
-    if not settings.groq_api_key:
+    groq_key = get_channel_api_key(None, "groq")
+    if not groq_key:
         raise RuntimeError("GROQ_API_KEY is not configured.")
 
     audio_path = Path(audio_path)
@@ -517,7 +449,7 @@ def align_audio_groq_whisper(
         with upload_path.open("rb") as fh:
             resp = httpx.post(
                 "https://api.groq.com/openai/v1/audio/transcriptions",
-                headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+                headers={"Authorization": f"Bearer {groq_key}"},
                 files={"file": (upload_path.name, fh, mime)},
                 data=[
                     ("model", "whisper-large-v3-turbo"),
@@ -573,7 +505,7 @@ def align_custom_vo(
     total_dur = max(1.0, float(total_dur or 1.0))
 
     # 1. Try Groq whisper-large-v3-turbo word-level forced alignment first.
-    if settings.groq_api_key:
+    if get_channel_api_key(None, "groq"):
         try:
             vo_entries, tagged_words = align_audio_groq_whisper(master_wav, scenes)
             return vo_entries, tagged_words, "groq:whisper-large-v3-turbo"

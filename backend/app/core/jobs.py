@@ -9,7 +9,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
-from .config import settings
+from .config import ALLOWED_CHANNELS, DEFAULT_CHANNEL, settings
+
+
+def normalize_channel_id(channel_id: str | None) -> str:
+    cid = str(channel_id or "").strip().lower()
+    return cid if cid in ALLOWED_CHANNELS else DEFAULT_CHANNEL
 
 
 class JobStore:
@@ -19,54 +24,82 @@ class JobStore:
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="leviathon-job")
         self._load_existing()
 
-    def _load_existing(self) -> None:
-        for meta in sorted(settings.jobs_dir.glob("*/job.json")):
+    def _load_meta(self, meta: Path, inferred_channel: str | None = None) -> None:
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(data, dict) or not data.get("id"):
+            return
+        jid = str(data["id"])
+        if jid in self._jobs:
+            return
+        opts = data.get("options") if isinstance(data.get("options"), dict) else {}
+        cid = normalize_channel_id(data.get("channel_id") or opts.get("channel_id") or inferred_channel)
+        data["channel_id"] = cid
+        if isinstance(data.get("options"), dict):
+            data["options"].setdefault("channel_id", cid)
+        if not data.get("dir") or not Path(str(data["dir"])).exists():
+            data["dir"] = str(meta.parent)
+        # A job can only be "running" while this process owns the thread. Anything still
+        # queued/running at startup died with the previous backend, so close it out instead
+        # of leaving a phantom active job in the UI forever.
+        if data.get("status") in ("queued", "running"):
+            data["status"] = "error"
+            data["stage"] = "Interrupted"
+            data["error"] = (
+                "Backend restarted while this job was running, so the render thread is gone. "
+                "Re-launch the job."
+            )
             try:
-                data = json.loads(meta.read_text(encoding="utf-8"))
+                meta.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
             except Exception:
-                continue
-            if not isinstance(data, dict) or not data.get("id"):
-                continue
-            # A job can only be "running" while this process owns the thread. Anything still
-            # queued/running at startup died with the previous backend, so close it out instead
-            # of leaving a phantom active job in the UI forever.
-            if data.get("status") in ("queued", "running"):
-                data["status"] = "error"
-                data["stage"] = "Interrupted"
-                data["error"] = (
-                    "Backend restarted while this job was running, so the render thread is gone. "
-                    "Re-launch the job."
-                )
-                try:
-                    meta.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-                except Exception:
-                    pass
-            self._jobs[data["id"]] = data
+                pass
+        self._jobs[jid] = data
+
+    def _load_existing(self) -> None:
+        # 1. v3 multi-channel layout: data/outputs/<channel_id>/<job_id>/job.json
+        for meta in sorted(settings.outputs_dir.glob("*/*/job.json")):
+            parent_channel = meta.parent.parent.name
+            inferred = parent_channel if parent_channel in ALLOWED_CHANNELS else None
+            self._load_meta(meta, inferred_channel=inferred)
+
+        # 2. Legacy outputs layout: data/outputs/<job_id>/job.json
+        for meta in sorted(settings.outputs_dir.glob("*/job.json")):
+            self._load_meta(meta, inferred_channel=DEFAULT_CHANNEL)
+
+        # 3. Legacy v2 jobs layout: data/jobs/<job_id>/job.json
+        for meta in sorted(settings.jobs_dir.glob("*/job.json")):
+            self._load_meta(meta, inferred_channel=DEFAULT_CHANNEL)
 
     def create(
         self,
         options: dict[str, Any],
         status: str = "queued",
         stage: str = "Queued",
+        channel_id: str | None = None,
     ) -> dict[str, Any]:
+        cid = normalize_channel_id(channel_id or options.get("channel_id"))
+        opts = {**options, "channel_id": cid}
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]
-        jdir = settings.jobs_dir / jid
+        jdir = settings.outputs_dir / cid / jid
         (jdir / "clips").mkdir(parents=True, exist_ok=True)
         (jdir / "assets").mkdir(parents=True, exist_ok=True)
 
         job: dict[str, Any] = {
             "id": jid,
+            "channel_id": cid,
             "dir": str(jdir),
             "created": time.time(),
             "status": status,
             "stage": stage,
             "progress": 0.0,
-            "title": str(options.get("topic") or "Untitled Short")[:120],
-            "options": options,
+            "title": str(opts.get("topic") or "Untitled Short")[:120],
+            "options": opts,
             "layers": {
                 "story": {"status": "pending", "model": "", "skills": []},
                 "voice": {"status": "pending", "engine": "", "duration": 0.0},
-                "visuals": {"status": "pending", "engine": "", "render_mode": options.get("render_mode", "local")},
+                "visuals": {"status": "pending", "engine": "", "render_mode": opts.get("render_mode", "local")},
                 "thumbnail": {"status": "pending", "engine": ""},
                 "publish": {"status": "pending", "model": ""},
             },
@@ -91,9 +124,38 @@ class JobStore:
         with self._lock:
             return self._jobs.get(job_id)
 
-    def list_all(self) -> list[dict[str, Any]]:
+    def list_all(
+        self,
+        channel_id: str | None = None,
+        status: str | None = None,
+        search: str | None = None,
+    ) -> list[dict[str, Any]]:
         with self._lock:
             items = list(self._jobs.values())
+
+        cid = str(channel_id or "").strip().lower()
+        if cid and cid != "all":
+            items = [j for j in items if normalize_channel_id(j.get("channel_id")) == cid]
+
+        st = str(status or "").strip().lower()
+        if st and st != "all":
+            if st in ("running", "active"):
+                items = [j for j in items if str(j.get("status") or "").lower() in ("running", "queued")]
+            else:
+                items = [j for j in items if str(j.get("status") or "").lower() == st]
+
+        q = str(search or "").strip().lower()
+        if q:
+            items = [
+                j
+                for j in items
+                if q in str(j.get("title") or "").lower()
+                or q in str(j.get("stage") or "").lower()
+                or q in str(j.get("id") or "").lower()
+                or q in str((j.get("options") or {}).get("topic") or "").lower()
+                or q in str(j.get("channel_id") or "").lower()
+            ]
+
         return sorted(items, key=lambda j: j.get("created", 0), reverse=True)
 
     def submit(self, fn: Callable[[], None]) -> None:

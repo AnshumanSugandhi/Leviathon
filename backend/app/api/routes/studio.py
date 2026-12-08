@@ -5,13 +5,14 @@ import json
 import shutil
 import traceback
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ...core.jobs import job_store
+from ...core.config import ACTIVE_CHANNEL_CTX, get_channel_presets, update_channel_config
+from ...core.jobs import job_store, normalize_channel_id
 from ...core.media import probe, run_ffmpeg
 from ...engines import worker_client
 from ...engines.remotion_3d import director
@@ -26,8 +27,12 @@ DEFAULT_SKILLS = ["cartoon_3d_short", "ig_reel", "youtube_publishing"]
 
 CAST_ROLES = ["narrator", "viraj", "bunty", "boss", "coworker"]
 
+ChannelId = Literal["chupchaap", "deadlock", "clipper"]
+TtsEngine = Literal["auto", "edge", "edge-tts", "elevenlabs"]
+
 
 class HooksRequest(BaseModel):
+    channel_id: ChannelId = "chupchaap"
     topic: str
     lang: str = "hinglish"
     aspect: str = "9:16"
@@ -37,6 +42,7 @@ class HooksRequest(BaseModel):
 
 
 class StoryboardRequest(BaseModel):
+    channel_id: ChannelId = "chupchaap"
     topic: str
     duration: int = 60
     scenes: int = 8
@@ -51,6 +57,7 @@ class StoryboardRequest(BaseModel):
 
 class RawScriptRequest(BaseModel):
     job_id: str | None = None
+    channel_id: ChannelId = "chupchaap"
     raw_script: str
     verbal_hook: str = ""
     text_hook: str = ""
@@ -62,8 +69,7 @@ class RawScriptRequest(BaseModel):
 
 
 class Layer2Request(BaseModel):
-    speaker_map: dict[str, str] | None = None  # cast role -> cloned speaker name
-    tts_engine: str = "auto"  # auto | edge | xtts_v2 | indic_parler | elevenlabs
+    tts_engine: TtsEngine = "auto"  # auto | edge | elevenlabs
     cast_voices: dict[str, str] | None = None
     scenes: list[dict[str, Any]] | None = None
     script: dict[str, Any] | None = None
@@ -74,8 +80,7 @@ class Layer2SceneRequest(BaseModel):
     speaker: str | None = None
     emotion: str | None = None
     duration: float | None = None
-    tts_engine: str = "auto"  # auto | edge | xtts_v2 | indic_parler | elevenlabs
-    speaker_map: dict[str, str] | None = None
+    tts_engine: TtsEngine = "auto"  # auto | edge | elevenlabs
     cast_voices: dict[str, str] | None = None
 
 
@@ -90,7 +95,17 @@ class SaveSeoRequest(BaseModel):
     pack: dict[str, Any]
 
 
+class JobMetricsRequest(BaseModel):
+    views: int = 0
+    likes: int = 0
+    comments: int = 0
+    shares: int = 0
+    youtube_url: str = ""
+    instagram_url: str = ""
+
+
 class RunJobRequest(BaseModel):
+    channel_id: ChannelId | None = None
     topic: str | None = None
     duration: int | None = None
     scenes: int | None = None
@@ -99,8 +114,7 @@ class RunJobRequest(BaseModel):
     skill_ids: list[str] | None = None
     render_mode: str | None = None
     quality: str | None = None
-    tts_engine: str | None = None
-    speaker_map: dict[str, str] | None = None
+    tts_engine: TtsEngine | None = None
     script: dict[str, Any] | None = None
     notes: str | None = None
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
@@ -129,6 +143,7 @@ class Layer5Request(BaseModel):
 
 
 class CreateJobRequest(BaseModel):
+    channel_id: ChannelId = "chupchaap"
     topic: str
     duration: int = 60
     scenes: int = 8
@@ -140,8 +155,7 @@ class CreateJobRequest(BaseModel):
     quality: str = "hd"  # draft (0.5x review) | hd (1.0x final)
     cast: list[dict[str, Any]] | None = None
     cast_voices: dict[str, str] | None = None
-    speaker_map: dict[str, str] | None = None  # cast role -> cloned speaker name
-    tts_engine: str = "auto"  # auto | edge | xtts_v2 | indic_parler | elevenlabs
+    tts_engine: TtsEngine = "auto"  # auto | edge | elevenlabs
     script: dict[str, Any] | None = None
     notes: str = ""
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
@@ -192,6 +206,7 @@ def _decorate(job: dict[str, Any]) -> dict[str, Any]:
     has_thumb = thumb.is_file() or final_thumb.is_file() or fallback_thumb.is_file()
     return {
         **job,
+        "channel_id": normalize_channel_id(job.get("channel_id")),
         "has_video": has_video,
         "has_episode": (jdir / "episode.json").is_file(),
         "has_script": (jdir / "script.json").is_file(),
@@ -233,9 +248,205 @@ def _read_blueprint(job: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(400, f"Blueprint is unreadable: {e}") from e
 
 
+class ChannelUpdateRequest(BaseModel):
+    label: str | None = None
+    default_set: str | None = None
+    default_layout: str | None = None
+    default_font: str | None = None
+    default_voices: dict[str, str] | None = None
+    api_keys: dict[str, str] | None = None
+
+
+@router.get("/channels")
+def api_list_channels():
+    return get_channel_presets()
+
+
+@router.put("/channels/{channel_id}")
+def api_update_channel(channel_id: ChannelId, req: ChannelUpdateRequest):
+    try:
+        updated = update_channel_config(channel_id, req.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"ok": True, "channel_id": channel_id, "channel": updated, "channels": get_channel_presets()}
+
+
 @router.get("/jobs")
-def api_list_jobs():
-    return {"jobs": [_decorate(j) for j in job_store.list_all()]}
+def api_list_jobs(
+    channel_id: str | None = None,
+    status: str | None = None,
+    search: str | None = None,
+):
+    return {"jobs": [_decorate(j) for j in job_store.list_all(channel_id=channel_id, status=status, search=search)]}
+
+
+@router.get("/insights")
+def api_insights(channel_id: str | None = None):
+    """Aggregate per-channel, per-layer, engine, diagnostic, and post-publish metrics."""
+    all_jobs = [_decorate(j) for j in job_store.list_all()]
+    cid_filter = str(channel_id or "").strip().lower()
+    scoped = (
+        all_jobs
+        if not cid_filter or cid_filter == "all"
+        else [j for j in all_jobs if j.get("channel_id") == cid_filter]
+    )
+
+    def _inc(bucket: dict[str, int], key: str) -> None:
+        k = str(key or "").strip()
+        if k:
+            bucket[k] = bucket.get(k, 0) + 1
+
+    ready = sum(1 for j in scoped if j.get("status") == "done" or j.get("has_video"))
+    running = sum(1 for j in scoped if j.get("status") in ("running", "queued"))
+    failed = sum(1 for j in scoped if j.get("status") == "error")
+    draft = sum(1 for j in scoped if j.get("status") == "draft")
+    denom = ready + failed
+    success_rate = round((ready / denom) * 100) if denom > 0 else 0
+
+    hd_count = sum(1 for j in scoped if str((j.get("options") or {}).get("quality") or "hd").lower() == "hd")
+    draft_quality_count = len(scoped) - hd_count
+
+    total_voice_sec = round(sum(float(((j.get("layers") or {}).get("voice") or {}).get("duration") or 0.0) for j in scoped), 2)
+    voiced_jobs = sum(1 for j in scoped if float(((j.get("layers") or {}).get("voice") or {}).get("duration") or 0.0) > 0)
+    avg_voice_sec = round(total_voice_sec / voiced_jobs, 1) if voiced_jobs > 0 else 0.0
+    total_scenes = sum(len(((j.get("script") or {}).get("scenes") or [])) for j in scoped)
+    seo_ready = sum(
+        1
+        for j in scoped
+        if bool(((j.get("seo") or {}).get("youtube") or {}).get("title") or ((j.get("seo") or {}).get("instagram") or {}).get("first_line"))
+    )
+    thumbnail_ready = sum(1 for j in scoped if j.get("has_thumbnail"))
+
+    total_views = 0
+    total_likes = 0
+    total_comments = 0
+    total_shares = 0
+
+    layer_keys = ("story", "voice", "visuals", "thumbnail", "publish")
+    layer_stats: dict[str, dict[str, Any]] = {
+        k: {"done": 0, "running": 0, "error": 0, "pending": 0, "engines": {}}
+        for k in layer_keys
+    }
+    story_models: dict[str, int] = {}
+    voice_engines: dict[str, int] = {}
+    visual_engines: dict[str, int] = {}
+    seo_models: dict[str, int] = {}
+
+    for j in scoped:
+        layers = j.get("layers") or {}
+        for lk in layer_keys:
+            ld = layers.get(lk) if isinstance(layers.get(lk), dict) else {}
+            st = str(ld.get("status") or "pending").lower()
+            if st not in ("done", "running", "error", "pending"):
+                st = "pending"
+            layer_stats[lk][st] += 1
+            eng = str(ld.get("engine") or ld.get("model") or "").strip()
+            if eng:
+                _inc(layer_stats[lk]["engines"], eng)
+                if lk == "story":
+                    _inc(story_models, eng)
+                elif lk == "voice":
+                    _inc(voice_engines, eng)
+                elif lk == "visuals":
+                    _inc(visual_engines, eng)
+                elif lk == "publish":
+                    _inc(seo_models, eng)
+
+        m = j.get("metrics") if isinstance(j.get("metrics"), dict) else {}
+        total_views += int(m.get("views") or 0)
+        total_likes += int(m.get("likes") or 0)
+        total_comments += int(m.get("comments") or 0)
+        total_shares += int(m.get("shares") or 0)
+
+    presets = get_channel_presets()
+    by_channel: list[dict[str, Any]] = []
+    for cid, preset in presets.items():
+        ch_jobs = [j for j in all_jobs if j.get("channel_id") == cid]
+        ch_ready = sum(1 for j in ch_jobs if j.get("status") == "done" or j.get("has_video"))
+        ch_failed = sum(1 for j in ch_jobs if j.get("status") == "error")
+        ch_running = sum(1 for j in ch_jobs if j.get("status") in ("running", "queued"))
+        ch_denom = ch_ready + ch_failed
+        ch_views = sum(int(((j.get("metrics") or {}).get("views") or 0)) for j in ch_jobs if isinstance(j.get("metrics"), dict))
+        ch_seo = sum(
+            1
+            for j in ch_jobs
+            if bool(((j.get("seo") or {}).get("youtube") or {}).get("title") or ((j.get("seo") or {}).get("instagram") or {}).get("first_line"))
+        )
+        by_channel.append({
+            "channel_id": cid,
+            "label": preset.get("label") or cid,
+            "engine": preset.get("engine") or "",
+            "total": len(ch_jobs),
+            "ready": ch_ready,
+            "running": ch_running,
+            "failed": ch_failed,
+            "success_rate": round((ch_ready / ch_denom) * 100) if ch_denom > 0 else 0,
+            "seo_ready": ch_seo,
+            "views": ch_views,
+        })
+
+    recent_errors = [
+        {
+            "id": j["id"],
+            "channel_id": j.get("channel_id"),
+            "title": j.get("title"),
+            "stage": j.get("stage"),
+            "error": str(j.get("error") or "")[:240],
+            "created": j.get("created"),
+        }
+        for j in scoped
+        if j.get("status") == "error"
+    ][:8]
+
+    publish_ready = [
+        {
+            "id": j["id"],
+            "channel_id": j.get("channel_id"),
+            "title": j.get("title"),
+            "created": j.get("created"),
+            "quality": str((j.get("options") or {}).get("quality") or "hd").upper(),
+            "has_thumbnail": bool(j.get("has_thumbnail")),
+            "has_youtube_seo": bool(((j.get("seo") or {}).get("youtube") or {}).get("title")),
+            "has_instagram_seo": bool(((j.get("seo") or {}).get("instagram") or {}).get("first_line")),
+            "metrics": j.get("metrics") or {"views": 0, "likes": 0, "comments": 0, "shares": 0, "youtube_url": "", "instagram_url": ""},
+            "video_url": j.get("video_url") or "",
+        }
+        for j in scoped
+        if j.get("has_video")
+    ]
+
+    return {
+        "channel_id": cid_filter or "all",
+        "summary": {
+            "total": len(scoped),
+            "ready": ready,
+            "running": running,
+            "failed": failed,
+            "draft": draft,
+            "success_rate": success_rate,
+            "hd_count": hd_count,
+            "draft_quality_count": draft_quality_count,
+            "total_voice_sec": total_voice_sec,
+            "avg_voice_sec": avg_voice_sec,
+            "total_scenes": total_scenes,
+            "seo_ready": seo_ready,
+            "thumbnail_ready": thumbnail_ready,
+            "total_views": total_views,
+            "total_likes": total_likes,
+            "total_comments": total_comments,
+            "total_shares": total_shares,
+        },
+        "by_channel": by_channel,
+        "layers": layer_stats,
+        "engines": {
+            "story_models": story_models,
+            "voice_engines": voice_engines,
+            "visual_engines": visual_engines,
+            "seo_models": seo_models,
+        },
+        "recent_errors": recent_errors,
+        "publish_ready": publish_ready,
+    }
 
 
 @router.get("/jobs/{job_id}")
@@ -250,21 +461,29 @@ def api_get_job(job_id: str):
 def api_hooks(req: HooksRequest):
     if not req.topic.strip():
         raise HTTPException(400, "Topic is required.")
-    return story.generate_hooks(
-        topic=req.topic, lang=req.lang, aspect=req.aspect,
-        skill_ids=req.skill_ids, count=req.count, notes=req.notes,
-    )
+    tok = ACTIVE_CHANNEL_CTX.set(req.channel_id)
+    try:
+        return story.generate_hooks(
+            topic=req.topic, lang=req.lang, aspect=req.aspect,
+            skill_ids=req.skill_ids, count=req.count, notes=req.notes,
+        )
+    finally:
+        ACTIVE_CHANNEL_CTX.reset(tok)
 
 
 @router.post("/script")
 def api_script(req: StoryboardRequest):
     if not req.topic.strip():
         raise HTTPException(400, "Topic is required.")
-    sb, model, prov, tokens = story.generate_storyboard(
-        topic=req.topic, duration=req.duration, scenes=req.scenes,
-        lang=req.lang, aspect=req.aspect, chosen_hook=req.chosen_hook,
-        skill_ids=req.skill_ids, cast=req.cast, notes=req.notes,
-    )
+    tok = ACTIVE_CHANNEL_CTX.set(req.channel_id)
+    try:
+        sb, model, prov, tokens = story.generate_storyboard(
+            topic=req.topic, duration=req.duration, scenes=req.scenes,
+            lang=req.lang, aspect=req.aspect, chosen_hook=req.chosen_hook,
+            skill_ids=req.skill_ids, cast=req.cast, notes=req.notes,
+        )
+    finally:
+        ACTIVE_CHANNEL_CTX.reset(tok)
 
     scenes = _normalize_scenes(sb.get("scenes") or [])
     sb["scenes"] = scenes
@@ -297,16 +516,20 @@ def api_script(req: StoryboardRequest):
 def api_script_from_raw(req: RawScriptRequest):
     if not req.raw_script.strip():
         raise HTTPException(400, "Paste your script first.")
-    sb, model, prov, tokens = story.parse_raw_script_to_storyboard(
-        raw_script=req.raw_script,
-        verbal_hook=req.verbal_hook,
-        text_hook=req.text_hook,
-        lang=req.lang,
-        aspect=req.aspect,
-        target_scenes=req.target_scenes,
-        cast=req.cast,
-        skill_ids=req.skill_ids,
-    )
+    tok = ACTIVE_CHANNEL_CTX.set(req.channel_id)
+    try:
+        sb, model, prov, tokens = story.parse_raw_script_to_storyboard(
+            raw_script=req.raw_script,
+            verbal_hook=req.verbal_hook,
+            text_hook=req.text_hook,
+            lang=req.lang,
+            aspect=req.aspect,
+            target_scenes=req.target_scenes,
+            cast=req.cast,
+            skill_ids=req.skill_ids,
+        )
+    finally:
+        ACTIVE_CHANNEL_CTX.reset(tok)
     scenes = _normalize_scenes(sb.get("scenes") or [])
     if not scenes:
         raise HTTPException(400, "Could not parse any scenes from the pasted script.")
@@ -330,6 +553,7 @@ def api_script_from_raw(req: RawScriptRequest):
     else:
         job = job_store.create(
             {
+                "channel_id": req.channel_id,
                 "topic": derived_title,
                 "duration": total_dur,
                 "scenes": len(scenes),
@@ -343,6 +567,7 @@ def api_script_from_raw(req: RawScriptRequest):
             },
             status="draft",
             stage="Draft",
+            channel_id=req.channel_id,
         )
 
     jdir = Path(job["dir"])
@@ -421,9 +646,7 @@ def api_create_job(req: CreateJobRequest):
     if not req.run:
         # Draft-only: create the job record (storyboard can be saved via /api/script with job_id)
         # without submitting anything to the render pool.
-        job = job_store.create(options, status="draft", stage="Draft")
-        if req.speaker_map:
-            job["speaker_map"] = req.speaker_map
+        job = job_store.create(options, status="draft", stage="Draft", channel_id=req.channel_id)
         if req.script and isinstance(req.script, dict) and req.script.get("scenes"):
             sb = dict(req.script)
             sb["scenes"] = _normalize_scenes(sb["scenes"])
@@ -438,13 +661,16 @@ def api_create_job(req: CreateJobRequest):
 
 @router.post("/jobs/{job_id}/run")
 def api_run_job(job_id: str, req: RunJobRequest):
-    """Run all 5 layers automatically on an existing draft/idle job (preserving edited storyboard & speaker_map)."""
+    """Run all 5 layers automatically on an existing draft/idle job (preserving edited storyboard)."""
     job = job_store.get(job_id)
     if not job:
         raise HTTPException(404, "Job not found.")
     _guard_idle(job)
 
     o = job["options"]
+    if req.channel_id is not None:
+        o["channel_id"] = req.channel_id
+        job["channel_id"] = req.channel_id
     if req.topic is not None:
         o["topic"] = req.topic
         job["title"] = str(req.topic or job["title"])[:120]
@@ -469,9 +695,6 @@ def api_run_job(job_id: str, req: RunJobRequest):
         if req.render_mode not in ("auto", "local", "colab", "kaggle"):
             raise HTTPException(400, "render_mode must be auto, local, colab or kaggle.")
         o["render_mode"] = req.render_mode
-    if req.speaker_map is not None:
-        o["speaker_map"] = req.speaker_map
-        job["speaker_map"] = req.speaker_map
     if req.tts_engine is not None:
         o["tts_engine"] = req.tts_engine
     if req.caption_config is not None:
@@ -533,6 +756,8 @@ def api_layer2_voice(job_id: str, req: Layer2Request):
     scenes = script.get("scenes") or []
     lang = str(job["options"].get("lang") or "hinglish")
 
+    channel_id = normalize_channel_id(job.get("channel_id"))
+    tok = ACTIVE_CHANNEL_CTX.set(channel_id)
     job["layers"]["voice"]["status"] = "running"
     job_store.save(job)
     try:
@@ -541,18 +766,18 @@ def api_layer2_voice(job_id: str, req: Layer2Request):
             job_dir=jdir,
             lang=lang,
             cast_voices=req.cast_voices,
-            speaker_map=req.speaker_map,
             tts_engine=req.tts_engine,
+            channel_id=channel_id,
         )
     except Exception as e:
         job["layers"]["voice"]["status"] = "error"
         job_store.save(job)
         raise HTTPException(500, str(e)) from e
+    finally:
+        ACTIVE_CHANNEL_CTX.reset(tok)
 
     voiceovers = _enrich_voiceovers(job_id, vo.get("voiceovers") or [], scenes)
     job["layers"]["voice"].update(status="done", engine=vo["engine"], duration=vo["duration"])
-    job["speaker_map"] = req.speaker_map or {}
-    job["options"]["speaker_map"] = req.speaker_map or {}
     job["options"]["tts_engine"] = req.tts_engine
     job["voiceovers"] = voiceovers
     job_store.save(job)
@@ -592,14 +817,13 @@ def api_layer2_scene(job_id: str, scene_idx: int, req: Layer2SceneRequest):
         scenes[scene_idx]["expr"] = req.emotion
     if req.duration is not None:
         scenes[scene_idx]["duration"] = float(req.duration)
-    if req.speaker_map is not None:
-        job["speaker_map"] = req.speaker_map
-        job["options"]["speaker_map"] = req.speaker_map
 
     # Persist the edited storyboard so a later "Run All" keeps the retake.
     job["script"] = script
     (jdir / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
 
+    channel_id = normalize_channel_id(job.get("channel_id"))
+    tok = ACTIVE_CHANNEL_CTX.set(channel_id)
     lang = str(job["options"].get("lang") or "hinglish")
     job["layers"]["voice"]["status"] = "running"
     job_store.save(job)
@@ -610,13 +834,15 @@ def api_layer2_scene(job_id: str, scene_idx: int, req: Layer2SceneRequest):
             job_dir=jdir,
             lang=lang,
             cast_voices=req.cast_voices,
-            speaker_map=job.get("speaker_map") or {},
             tts_engine=req.tts_engine,
+            channel_id=channel_id,
         )
     except Exception as e:
         job["layers"]["voice"]["status"] = "error"
         job_store.save(job)
         raise HTTPException(500, str(e)) from e
+    finally:
+        ACTIVE_CHANNEL_CTX.reset(tok)
 
     voiceovers = _enrich_voiceovers(job_id, result.get("voiceovers") or [], scenes)
     job["layers"]["voice"].update(status="done", engine=result.get("engine"), duration=result.get("duration"))
@@ -660,6 +886,8 @@ async def api_layer2_upload_vo(job_id: str, file: UploadFile = File(...)):
     master_wav = assets_dir / "voice_master.wav"
     job["layers"]["voice"]["status"] = "running"
     job_store.save(job)
+    channel_id = normalize_channel_id(job.get("channel_id"))
+    tok = ACTIVE_CHANNEL_CTX.set(channel_id)
     try:
         raw_bytes = await file.read()
         if not raw_bytes:
@@ -684,6 +912,7 @@ async def api_layer2_upload_vo(job_id: str, file: UploadFile = File(...)):
         job_store.save(job)
         raise HTTPException(500, str(e)) from e
     finally:
+        ACTIVE_CHANNEL_CTX.reset(tok)
         tmp_raw.unlink(missing_ok=True)
 
     voiceovers = _enrich_voiceovers(job_id, vo_entries, scenes)
@@ -1009,14 +1238,19 @@ def api_layer5_publish(job_id: str, req: Layer5Request):
     skill_ids = list(req.skill_ids or job["options"].get("skill_ids") or DEFAULT_SKILLS)
     lang = str(job["options"].get("lang") or "hinglish")
 
+    channel_id = normalize_channel_id(job.get("channel_id"))
+    tok = ACTIVE_CHANNEL_CTX.set(channel_id)
     job["layers"]["publish"]["status"] = "running"
     job_store.save(job)
-    pub = publish.optimize_publish_pack(
-        topic=str(job["options"].get("topic") or ""),
-        script=script,
-        lang=lang,
-        skill_ids=skill_ids,
-    )
+    try:
+        pub = publish.optimize_publish_pack(
+            topic=str(job["options"].get("topic") or ""),
+            script=script,
+            lang=lang,
+            skill_ids=skill_ids,
+        )
+    finally:
+        ACTIVE_CHANNEL_CTX.reset(tok)
     job["layers"]["publish"].update(status="done", model=pub["model"])
     job["seo"] = pub["pack"]
     job_store.save(job)
@@ -1041,6 +1275,25 @@ def api_save_seo(job_id: str, req: SaveSeoRequest):
     job["seo"] = req.pack
     job_store.save(job)
     return {"ok": True, "job_id": job_id, "pack": req.pack}
+
+
+@router.put("/jobs/{job_id}/metrics")
+def api_save_job_metrics(job_id: str, req: JobMetricsRequest):
+    """Persist post-publish YouTube/Instagram performance metrics on a job."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    metrics = {
+        "views": max(0, int(req.views)),
+        "likes": max(0, int(req.likes)),
+        "comments": max(0, int(req.comments)),
+        "shares": max(0, int(req.shares)),
+        "youtube_url": str(req.youtube_url or "").strip(),
+        "instagram_url": str(req.instagram_url or "").strip(),
+    }
+    job["metrics"] = metrics
+    job_store.save(job)
+    return {"ok": True, "job_id": job_id, "metrics": metrics}
 
 
 @router.get("/jobs/{job_id}/assets/{filename}")

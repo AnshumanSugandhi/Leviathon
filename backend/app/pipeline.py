@@ -7,6 +7,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from .core.config import ACTIVE_CHANNEL_CTX, DEFAULT_CHANNEL
 from .core.jobs import job_store
 from .core.media import probe
 from .engines.remotion_3d import director
@@ -36,6 +37,8 @@ def _stage_writer(job: dict[str, Any]):
 def run_pipeline(job: dict[str, Any]) -> None:
     jdir = Path(job["dir"])
     o = job["options"]
+    channel_id = str(job.get("channel_id") or o.get("channel_id") or DEFAULT_CHANNEL)
+    token = ACTIVE_CHANNEL_CTX.set(channel_id)
     skill_ids: list[str] = list(o.get("skill_ids") or ["cartoon_3d_short"])
     lang = str(o.get("lang") or "hinglish")
     aspect = str(o.get("aspect") or "9:16")
@@ -83,9 +86,9 @@ def run_pipeline(job: dict[str, Any]) -> None:
             job_dir=jdir,
             lang=lang,
             cast_voices=o.get("cast_voices"),
-            speaker_map=o.get("speaker_map") or job.get("speaker_map"),
             tts_engine=str(o.get("tts_engine") or "auto"),
             on_progress=lambda f: _update(progress=0.28 + 0.18 * f),
+            channel_id=channel_id,
         )
         jid = job["id"]
         for item in vo.get("voiceovers") or []:
@@ -164,6 +167,8 @@ def run_pipeline(job: dict[str, Any]) -> None:
     except Exception as e:
         (jdir / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
         _update(status="error", stage="Failed", error=str(e))
+    finally:
+        ACTIVE_CHANNEL_CTX.reset(token)
 
 
 # --------------------------------------------------------------------------------------------

@@ -1,11 +1,55 @@
-"""Leviathon Studio v2.1 configuration (decoupled from PeakCut)."""
+"""Leviathon Studio v3.0 configuration (decoupled from PeakCut)."""
 from __future__ import annotations
 
+import contextvars
+import copy
+import json
 import os
 from pathlib import Path
+from typing import Any
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+DEFAULT_CHANNEL = "chupchaap"
+ALLOWED_CHANNELS = ("chupchaap", "deadlock", "clipper")
+ACTIVE_CHANNEL_CTX: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "leviathon_active_channel", default=DEFAULT_CHANNEL
+)
+
+CHANNEL_KEY_LABELS: dict[str, str] = {
+    "groq": "Groq (Story / Director / SEO)",
+    "gemini": "Google Gemini (LLM)",
+    "openrouter": "OpenRouter (LLM)",
+    "elevenlabs": "ElevenLabs (Voice)",
+}
+
+CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
+    "chupchaap": {
+        "label": "ChupChaap",
+        "engine": "roundfolk",
+        "default_set": "office_interior",
+        "default_font": "Poppins ExtraBold",
+        "default_voices": {
+            "narrator/viraj": "evQzTzga6HvqLviqWOo6",
+            "bunty": "ibbx9zDYGvLgtYzRbqqG",
+            "boss": "FmBhnvP58BK0vz65OOj7",
+            "female": "m8xuPUrPnV7Qel198nAA",
+        },
+    },
+    "deadlock": {
+        "label": "Deadlock.2D",
+        "engine": "deadlock_2d",
+        "default_set": "deserted_classroom",
+        "default_font": "Anton",
+    },
+    "clipper": {
+        "label": "Viral Clips #3",
+        "engine": "clipper",
+        "default_layout": "facecam_top",
+        "default_font": "Poppins Black",
+    },
+}
 
 
 class Settings(BaseSettings):
@@ -16,7 +60,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Leviathon Studio"
-    app_version: str = "2.1.0"
+    app_version: str = "3.0.0"
     host: str = "127.0.0.1"
     port: int = 8765
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8765"
@@ -59,6 +103,12 @@ class Settings(BaseSettings):
         return p
 
     @property
+    def outputs_dir(self) -> Path:
+        p = self.data_dir / "outputs"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
     def custom_skills_dir(self) -> Path:
         p = self.data_dir / "skills"
         p.mkdir(parents=True, exist_ok=True)
@@ -67,13 +117,6 @@ class Settings(BaseSettings):
     @property
     def voice_uploads_dir(self) -> Path:
         p = self.data_dir / "voice_uploads"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
-
-    @property
-    def voices_dir(self) -> Path:
-        """Cloned voice reference clips (22.05 kHz mono WAV), mirrored to the GPU worker."""
-        p = self.data_dir / "voices"
         p.mkdir(parents=True, exist_ok=True)
         return p
 
@@ -184,3 +227,131 @@ def set_worker_url(url: str, kind: str = "kaggle") -> str:
 def worker_slots() -> dict[str, str]:
     """Both provider slots, for the GPU Worker tab (so Kaggle + Colab are both visible)."""
     return {"kaggle": get_kaggle_url(), "colab": get_colab_url(), "active": active_worker_kind()}
+
+
+CHANNEL_OVERRIDES_FILE = settings.data_dir / "channels.json"
+CHANNEL_SECRETS_FILE = settings.data_dir / "channel_secrets.json"
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    try:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _write_json_dict(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def get_channel_api_key(channel_id: str | None, provider: str) -> str:
+    """Return channel-specific API key override if set, otherwise the global .env key."""
+    prov = str(provider or "").strip().lower()
+    cid = str(channel_id or ACTIVE_CHANNEL_CTX.get() or DEFAULT_CHANNEL).strip().lower()
+    secrets = _read_json_dict(CHANNEL_SECRETS_FILE)
+    ch_secrets = secrets.get(cid)
+    if isinstance(ch_secrets, dict):
+        override = str(ch_secrets.get(prov) or "").strip()
+        if override:
+            return override
+    return str(getattr(settings, f"{prov}_api_key", "") or "").strip()
+
+
+def get_channel_presets() -> dict[str, dict[str, Any]]:
+    """Return merged channel presets with masked per-channel API key status (never raw secrets)."""
+    overrides = _read_json_dict(CHANNEL_OVERRIDES_FILE)
+    secrets = _read_json_dict(CHANNEL_SECRETS_FILE)
+    out: dict[str, dict[str, Any]] = {}
+    for cid in ALLOWED_CHANNELS:
+        base = copy.deepcopy(CHANNEL_PRESETS[cid])
+        ov = overrides.get(cid)
+        if isinstance(ov, dict):
+            for key in ("label", "default_set", "default_layout", "default_font"):
+                if ov.get(key):
+                    base[key] = str(ov[key])
+            if isinstance(ov.get("default_voices"), dict):
+                merged_voices = dict(base.get("default_voices") or {})
+                for role, vid in ov["default_voices"].items():
+                    if str(vid or "").strip():
+                        merged_voices[str(role)] = str(vid).strip()
+                base["default_voices"] = merged_voices
+        ch_secrets = secrets.get(cid) if isinstance(secrets.get(cid), dict) else {}
+        base["api_keys"] = {
+            prov: {
+                "provider": prov,
+                "label": lbl,
+                "configured": bool(str(ch_secrets.get(prov) or "").strip()),
+                "length": len(str(ch_secrets.get(prov) or "").strip()),
+            }
+            for prov, lbl in CHANNEL_KEY_LABELS.items()
+        }
+        out[cid] = base
+    return out
+
+
+def get_channel_voices(channel_id: str | None) -> dict[str, str]:
+    """Expand `default_voices` into role -> voice_id mapping for Layer 2."""
+    cid = str(channel_id or ACTIVE_CHANNEL_CTX.get() or DEFAULT_CHANNEL).strip().lower()
+    preset = get_channel_presets().get(cid, {})
+    raw = preset.get("default_voices") or {}
+    voices: dict[str, str] = {}
+    for role, vid in raw.items():
+        val = str(vid or "").strip()
+        if not val:
+            continue
+        for part in str(role).split("/"):
+            key = part.strip().lower()
+            if key:
+                voices[key] = val
+    return voices
+
+
+def update_channel_config(channel_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+    """Persist non-secret preset overrides and optional per-channel API key overrides."""
+    cid = str(channel_id or "").strip().lower()
+    if cid not in ALLOWED_CHANNELS:
+        raise ValueError(f"Unknown channel '{channel_id}'.")
+
+    overrides = _read_json_dict(CHANNEL_OVERRIDES_FILE)
+    ch_ov = dict(overrides.get(cid) or {}) if isinstance(overrides.get(cid), dict) else {}
+    for field in ("label", "default_set", "default_layout", "default_font"):
+        if field in patch and patch[field] is not None:
+            val = str(patch[field]).strip()
+            if val:
+                ch_ov[field] = val
+    if isinstance(patch.get("default_voices"), dict):
+        dv = dict(ch_ov.get("default_voices") or CHANNEL_PRESETS[cid].get("default_voices") or {})
+        for role, vid in patch["default_voices"].items():
+            r_clean = str(role or "").strip()
+            v_clean = str(vid or "").strip()
+            if r_clean and v_clean:
+                dv[r_clean] = v_clean
+        ch_ov["default_voices"] = dv
+    overrides[cid] = ch_ov
+    _write_json_dict(CHANNEL_OVERRIDES_FILE, overrides)
+
+    if isinstance(patch.get("api_keys"), dict):
+        secrets = _read_json_dict(CHANNEL_SECRETS_FILE)
+        ch_sec = dict(secrets.get(cid) or {}) if isinstance(secrets.get(cid), dict) else {}
+        for prov, val in patch["api_keys"].items():
+            p = str(prov or "").strip().lower()
+            if p not in CHANNEL_KEY_LABELS:
+                continue
+            if val is None:
+                continue
+            cleaned = str(val).strip()
+            if cleaned:
+                ch_sec[p] = cleaned
+            else:
+                ch_sec.pop(p, None)
+        secrets[cid] = ch_sec
+        _write_json_dict(CHANNEL_SECRETS_FILE, secrets)
+
+    return get_channel_presets()[cid]

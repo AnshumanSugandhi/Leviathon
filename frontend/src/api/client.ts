@@ -1,3 +1,25 @@
+export type ChannelId = "chupchaap" | "deadlock" | "clipper";
+export type ActiveChannel = "all" | ChannelId;
+
+export interface ChannelKeyStatus {
+  provider: string;
+  label: string;
+  configured: boolean;
+  length: number;
+}
+
+export interface ChannelPreset {
+  label: string;
+  engine: string;
+  default_set?: string;
+  default_layout?: string;
+  default_font: string;
+  default_voices?: Record<string, string>;
+  api_keys?: Record<string, ChannelKeyStatus>;
+}
+
+export type ChannelPresetsMap = Record<ChannelId, ChannelPreset>;
+
 export interface SkillItem {
   id: string;
   name: string;
@@ -135,8 +157,88 @@ export interface PublishPack {
   pinned_comment?: string;
 }
 
+export interface JobMetrics {
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  youtube_url?: string;
+  instagram_url?: string;
+}
+
+export interface InsightsLayerStats {
+  done: number;
+  running: number;
+  error: number;
+  pending: number;
+  engines: Record<string, number>;
+}
+
+export interface InsightsSnapshot {
+  channel_id: string;
+  summary: {
+    total: number;
+    ready: number;
+    running: number;
+    failed: number;
+    draft: number;
+    success_rate: number;
+    hd_count: number;
+    draft_quality_count: number;
+    total_voice_sec: number;
+    avg_voice_sec: number;
+    total_scenes: number;
+    seo_ready: number;
+    thumbnail_ready: number;
+    total_views: number;
+    total_likes: number;
+    total_comments: number;
+    total_shares: number;
+  };
+  by_channel: Array<{
+    channel_id: ChannelId;
+    label: string;
+    engine: string;
+    total: number;
+    ready: number;
+    running: number;
+    failed: number;
+    success_rate: number;
+    seo_ready: number;
+    views: number;
+  }>;
+  layers: Record<string, InsightsLayerStats>;
+  engines: {
+    story_models: Record<string, number>;
+    voice_engines: Record<string, number>;
+    visual_engines: Record<string, number>;
+    seo_models: Record<string, number>;
+  };
+  recent_errors: Array<{
+    id: string;
+    channel_id?: ChannelId;
+    title: string;
+    stage: string;
+    error: string;
+    created?: number;
+  }>;
+  publish_ready: Array<{
+    id: string;
+    channel_id?: ChannelId;
+    title: string;
+    created?: number;
+    quality: string;
+    has_thumbnail: boolean;
+    has_youtube_seo: boolean;
+    has_instagram_seo: boolean;
+    metrics: JobMetrics;
+    video_url: string;
+  }>;
+}
+
 export interface StudioJob {
   id: string;
+  channel_id?: ChannelId;
   title: string;
   status: "queued" | "running" | "done" | "error" | "draft";
   stage: string;
@@ -145,6 +247,7 @@ export interface StudioJob {
   error?: string | null;
   layers: Record<string, LayerState>;
   options?: {
+    channel_id?: ChannelId;
     topic?: string;
     duration?: number;
     scenes?: number;
@@ -156,12 +259,10 @@ export interface StudioJob {
     quality?: string;
     tts_engine?: string;
     notes?: string;
-    speaker_map?: Record<string, string>;
     caption_config?: Partial<CaptionConfig>;
   };
   script?: ScriptData | null;
   blueprint?: EpisodeBlueprint | null;
-  speaker_map?: Record<string, string>;
   voiceovers?: VoiceoverScene[];
   thumbnail_text?: string;
   has_video?: boolean;
@@ -173,6 +274,7 @@ export interface StudioJob {
   video_url?: string;
   thumbnail_url?: string;
   seo?: PublishPack | null;
+  metrics?: JobMetrics | null;
 }
 
 export interface WorkerSlot {
@@ -198,17 +300,6 @@ export interface WorkerStatus {
   gl?: string;
   slots?: WorkerSlot;
   platform?: string;
-}
-
-export interface VoiceItem {
-  name: string;
-  speaker: string;
-  emotion: string;
-  path: string;
-  size_kb: number;
-  duration: number;
-  modified?: number;
-  synced?: boolean;
 }
 
 export interface FrameItem {
@@ -361,7 +452,44 @@ export const api = {
     }>("/api/skills/from-reference", { method: "POST", body: fd });
   },
   deleteSkill: (id: string) => req<{ ok: boolean }>(`/api/skills/${id}`, { method: "DELETE" }),
-  listJobs: () => req<{ jobs: StudioJob[] }>("/api/jobs"),
+  listChannels: () => req<ChannelPresetsMap>("/api/channels"),
+  updateChannel: (
+    channelId: ChannelId,
+    payload: {
+      label?: string;
+      default_set?: string;
+      default_layout?: string;
+      default_font?: string;
+      default_voices?: Record<string, string>;
+      api_keys?: Record<string, string>;
+    },
+  ) =>
+    req<{ ok: boolean; channel_id: ChannelId; channel: ChannelPreset; channels: ChannelPresetsMap }>(
+      `/api/channels/${channelId}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+    ),
+  listJobs: (params?: { channel_id?: string; status?: string; search?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.channel_id && params.channel_id !== "all") sp.set("channel_id", params.channel_id);
+    if (params?.status && params.status !== "all") sp.set("status", params.status);
+    if (params?.search?.trim()) sp.set("search", params.search.trim());
+    const qs = sp.toString();
+    return req<{ jobs: StudioJob[] }>(`/api/jobs${qs ? `?${qs}` : ""}`);
+  },
+  insights: (channel_id?: string) => {
+    const qs = channel_id && channel_id !== "all" ? `?channel_id=${encodeURIComponent(channel_id)}` : "";
+    return req<InsightsSnapshot>(`/api/insights${qs}`);
+  },
+  saveJobMetrics: (jobId: string, payload: JobMetrics) =>
+    req<{ ok: boolean; job_id: string; metrics: JobMetrics }>(`/api/jobs/${jobId}/metrics`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
   getJob: (id: string) => req<StudioJob>(`/api/jobs/${id}`),
   createJob: (payload: Record<string, unknown> & CaptionStudioPayload) =>
     req<{ ok: boolean; job: StudioJob; draft?: boolean }>("/api/jobs", jsonInit(payload)),
@@ -503,49 +631,6 @@ export const api = {
     req<{ ok: boolean; quality: string; scale: number }>(`/api/jobs/${jobId}/rerender`, jsonInit({ quality })),
   clearFrames: (jobId: string) => req<{ ok: boolean }>(`/api/jobs/${jobId}/frames`, { method: "DELETE" }),
 
-  // --- voices
-  listVoices: () =>
-    req<{
-      voices: VoiceItem[];
-      remote_only: string[];
-      unsynced: string[];
-      worker: { connected: boolean; kind: string; gpu: string; reason: string; url: string };
-      hint: string;
-    }>("/api/voices"),
-  uploadVoice: (file: File, name: string, emotion: string) => {
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("name", name);
-    fd.append("emotion", emotion);
-    return req<{
-      ok: boolean;
-      voice: VoiceItem;
-      worker: { connected: boolean; error: string };
-      voices: VoiceItem[];
-    }>("/api/voices/upload", { method: "POST", body: fd });
-  },
-  deleteVoice: (name: string) => req<{ ok: boolean }>(`/api/voices/${name}`, { method: "DELETE" }),
-  audition: async (payload: {
-    text: string;
-    speaker: string;
-    emotion: string;
-    lang: string;
-    engine: string;
-  }): Promise<{ url: string; engine: string }> => {
-    const res = await fetch("/api/voices/audition", jsonInit(payload));
-    if (!res.ok) {
-      let detail = await res.text();
-      try {
-        detail = JSON.parse(detail).detail || detail;
-      } catch {
-        /* plain text */
-      }
-      throw new Error(detail || `HTTP ${res.status}`);
-    }
-    const blob = await res.blob();
-    return { url: URL.createObjectURL(blob), engine: res.headers.get("X-Leviathon-TTS-Engine") || "" };
-  },
-
   // --- watermark
   watermarkPresets: () =>
     req<{ presets: PresetItem[]; methods: Array<{ id: string; label: string; note: string }> }>(
@@ -585,11 +670,6 @@ export const api = {
   diagnoseWorker: () =>
     req<{ slots: WorkerSlot; kind: string; url: string; health: WorkerStatus; hint: string }>(
       "/api/worker/diagnose",
-    ),
-  syncVoices: () =>
-    req<{ ok: boolean; pushed: number; total: number; results: Array<{ name: string; pushed: boolean; error: string }> }>(
-      "/api/worker/voices/sync",
-      jsonInit({}),
     ),
 
   // --- settings

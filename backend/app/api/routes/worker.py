@@ -1,7 +1,7 @@
-"""GPU Worker routes (Kaggle T4 x2 / Google Colab T4): connect, probe, sync voices."""
+"""GPU Worker routes (Kaggle T4 x2 / Google Colab T4): connect and probe."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import BaseModel
 
 from ...core.config import set_worker_url, worker_slots
@@ -50,25 +50,3 @@ def worker_diagnose():
             "Colab: run Cell 5 then Cell 6."
         ),
     }
-
-
-class SyncVoicesRequest(BaseModel):
-    names: list[str] | None = None
-
-
-@router.post("/voices/sync")
-def sync_voices(req: SyncVoicesRequest | None = None):
-    """Re-push every local reference clip to the worker (e.g. after a runtime restart)."""
-    from ...core.config import settings
-
-    wanted = set(req.names or []) if req and req.names else None
-    results = []
-    for wav in sorted(settings.voices_dir.glob("*.wav")):
-        if wanted and wav.stem not in wanted:
-            continue
-        res = worker_client.push_voice(wav.stem, wav)
-        results.append({"name": wav.stem, "pushed": bool(res.get("pushed")), "error": res.get("error") or ""})
-    if not results:
-        raise HTTPException(404, "No local voice clips to sync. Upload one in the Voice Clone tab first.")
-    pushed = sum(1 for r in results if r["pushed"])
-    return {"ok": pushed > 0, "pushed": pushed, "total": len(results), "results": results}

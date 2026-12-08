@@ -1,20 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  type ActiveChannel,
   type AssetCatalog,
   type BlueprintActor,
   type BlueprintShot,
   type CaptionConfig,
   type CaptionStyle,
+  type ChannelId,
+  type ChannelPresetsMap,
   type EpisodeBlueprint,
   type HookOption,
   type PublishPack,
   type SkillItem,
   type StoryboardScene,
   type StudioJob,
-  type VoiceItem,
   type VoiceoverScene,
-  type WorkerStatus,
 } from "../api/client";
 import { Bar, Btn, Card, Dot, Empty, Field, LayerRail, Pill, Spinner, fmtTime, statusClass } from "./ui";
 import {
@@ -33,14 +34,6 @@ const STEPS: Array<{ num: StepNum; code: string; title: string; layerKey: string
   { num: 3, code: "03", title: "Visuals & 3D", layerKey: "visuals" },
   { num: 4, code: "04", title: "Thumbnail", layerKey: "thumbnail" },
   { num: 5, code: "05", title: "Publish", layerKey: "publish" },
-];
-
-const CAST_ROLES: Array<{ id: string; label: string; hint: string }> = [
-  { id: "narrator", label: "Narrator", hint: "Voiceover / framing lines" },
-  { id: "viraj", label: "Viraj", hint: "Storyteller / lead voice" },
-  { id: "bunty", label: "Bunty", hint: "Protagonist · rust outfit" },
-  { id: "boss", label: "Boss", hint: "Authority · navy outfit" },
-  { id: "coworker", label: "Coworker", hint: "Side character · green outfit" },
 ];
 
 /** Mirrors engines/remotion-3d/src/types.ts DEFAULT_CAPTION_CONFIG. */
@@ -237,10 +230,11 @@ interface Props {
   skills: SkillItem[];
   selectedSkills?: string[];
   onToggleSkill?: (id: string) => void;
-  voices: VoiceItem[];
-  worker: WorkerStatus;
   jobs?: StudioJob[];
   latestJob?: StudioJob;
+  activeChannel: ActiveChannel;
+  channelPresets: ChannelPresetsMap;
+  showRemoteGpu?: boolean;
   onLaunched: (job: StudioJob) => void;
   onRefreshJobs?: () => void;
   onOpenEditor: (jobId: string) => void;
@@ -251,10 +245,11 @@ export const StudioWorkspace: React.FC<Props> = ({
   skills,
   selectedSkills,
   onToggleSkill,
-  voices,
-  worker,
   jobs = [],
   latestJob,
+  activeChannel,
+  channelPresets,
+  showRemoteGpu = false,
   onLaunched,
   onRefreshJobs,
   onOpenEditor,
@@ -262,6 +257,9 @@ export const StudioWorkspace: React.FC<Props> = ({
 }) => {
   const [step, setStep] = useState<StepNum>(1);
   const [studioJobId, setStudioJobId] = useState<string>(() => localStorage.getItem(STUDIO_JOB_STORAGE) || "");
+  const [channelId, setChannelId] = useState<ChannelId>(
+    activeChannel === "all" ? "chupchaap" : activeChannel,
+  );
 
   // Layer 01 state
   const [storyMode, setStoryMode] = useState<"topic" | "paste">("topic");
@@ -281,8 +279,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [scenesDirty, setScenesDirty] = useState(false);
 
   // Layer 02 state
-  const [speakerMap, setSpeakerMap] = useState<Record<string, string>>({});
-  const [ttsEngine, setTtsEngine] = useState<"edge" | "xtts_v2" | "elevenlabs">("edge");
+  const [ttsEngine, setTtsEngine] = useState<"edge" | "elevenlabs">("elevenlabs");
   const [voiceovers, setVoiceovers] = useState<VoiceoverScene[]>([]);
   const [masterAudioUrl, setMasterAudioUrl] = useState("");
   const [voiceEngine, setVoiceEngine] = useState("");
@@ -350,6 +347,31 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
   }, [studioJobId]);
 
+  // Apply active channel defaults when switching global channel or starting a fresh draft.
+  const applyChannelDefaults = (cid: ChannelId) => {
+    const preset = channelPresets[cid];
+    if (!preset) return;
+    if (preset.default_set) {
+      setDefaultSet(preset.default_set);
+      setBulkSet(preset.default_set);
+    }
+    if (preset.default_font) {
+      setCaption((c) => ({ ...c, fontFamily: preset.default_font }));
+    }
+  };
+
+  useEffect(() => {
+    if (activeChannel !== "all") {
+      setChannelId(activeChannel);
+      if (!studioJobId) {
+        applyChannelDefaults(activeChannel);
+      }
+    } else if (!studioJobId) {
+      applyChannelDefaults(channelId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChannel, channelPresets]);
+
   // If no studioJobId yet, adopt an actively running job if one exists.
   useEffect(() => {
     if (!studioJobId && latestJob && (latestJob.status === "running" || latestJob.status === "queued")) {
@@ -361,11 +383,12 @@ export const StudioWorkspace: React.FC<Props> = ({
   useEffect(() => {
     if (!activeJob) return;
     const o = activeJob.options || {};
+    if (activeJob.channel_id) setChannelId(activeJob.channel_id);
     if (!topic && o.topic) setTopic(o.topic);
     if (o.lang && !scenesDirty) setLang(o.lang);
     if (o.duration && !scenesDirty) setDuration(o.duration);
     if (o.quality === "draft" || o.quality === "hd") setQuality(o.quality);
-    if (o.tts_engine === "edge" || o.tts_engine === "xtts_v2" || o.tts_engine === "elevenlabs") {
+    if (o.tts_engine === "edge" || o.tts_engine === "elevenlabs") {
       setTtsEngine(o.tts_engine);
     }
     if (
@@ -379,9 +402,6 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (!scenesDirty && activeJob.script?.scenes?.length) {
       setScenes(activeJob.script.scenes);
       setScriptTitle(activeJob.script.title || activeJob.title || "");
-    }
-    if (activeJob.speaker_map && Object.keys(speakerMap).length === 0) {
-      setSpeakerMap(activeJob.speaker_map);
     }
     if (activeJob.voiceovers?.length) {
       setVoiceovers(activeJob.voiceovers);
@@ -415,6 +435,7 @@ export const StudioWorkspace: React.FC<Props> = ({
 
   const loadJobIntoStudio = (job: StudioJob) => {
     setStudioJobId(job.id);
+    if (job.channel_id) setChannelId(job.channel_id);
     setTopic(job.options?.topic || job.title || "");
     setLang(job.options?.lang || "hinglish");
     setDuration(job.options?.duration || 50);
@@ -425,7 +446,6 @@ export const StudioWorkspace: React.FC<Props> = ({
     setScenes(job.script?.scenes || []);
     setScriptTitle(job.script?.title || job.title || "");
     setScenesDirty(false);
-    setSpeakerMap(job.speaker_map || job.options?.speaker_map || {});
     setVoiceovers(job.voiceovers || []);
     setMasterAudioUrl(job.has_master ? `/api/jobs/${job.id}/assets/voice_master.wav` : "");
     setVoiceEngine(String(job.layers?.voice?.engine || ""));
@@ -452,7 +472,10 @@ export const StudioWorkspace: React.FC<Props> = ({
   };
 
   const resetDraft = () => {
+    const nextChannel: ChannelId = activeChannel === "all" ? channelId : activeChannel;
     setStudioJobId("");
+    setChannelId(nextChannel);
+    applyChannelDefaults(nextChannel);
     setStep(1);
     setTopic("");
     setHooks([]);
@@ -500,30 +523,12 @@ export const StudioWorkspace: React.FC<Props> = ({
     });
   }, [scenes, voiceovers]);
 
-  const speakers = useMemo(
-    () => Array.from(new Set(voices.map((v) => v.speaker))).sort(),
-    [voices],
-  );
-
   const sceneSpeakers = useMemo(() => {
-    const base = ["narrator", "viraj", "bunty", "boss", "coworker", "female", ...speakers];
+    const base = ["narrator", "viraj", "bunty", "boss", "coworker", "female"];
     for (const s of scenes) {
       if (s.speaker) base.push(s.speaker.toLowerCase());
     }
     return Array.from(new Set(base));
-  }, [speakers, scenes]);
-
-  const voiceMapRoles = useMemo(() => {
-    const base = [...CAST_ROLES];
-    const known = new Set(base.map((r) => r.id));
-    for (const sc of scenes) {
-      const sp = (sc.speaker || "").trim().toLowerCase();
-      if (sp && !known.has(sp)) {
-        known.add(sp);
-        base.push({ id: sp, label: sp.charAt(0).toUpperCase() + sp.slice(1), hint: "Scene speaker" });
-      }
-    }
-    return base;
   }, [scenes]);
 
   const groupedSkills = useMemo(() => {
@@ -542,20 +547,13 @@ export const StudioWorkspace: React.FC<Props> = ({
       .map((k) => ({ key: k, label: groupedSkills[k]?.[0]?.category_label || k }));
   }, [groupedSkills]);
 
-  const cleanSpeakerMap = useMemo(() => {
-    const out: Record<string, string> = {};
-    for (const [role, val] of Object.entries(speakerMap)) {
-      if (val) out[role] = val;
-    }
-    return out;
-  }, [speakerMap]);
-
   const ensureDraftJob = async (): Promise<string> => {
     if (studioJobId && activeJob) return studioJobId;
     if (!topic.trim() && scenes.length === 0) {
       throw new Error("Write an episode topic first.");
     }
     const { job } = await api.createJob({
+      channel_id: channelId,
       topic: topic.trim() || scriptTitle || "Untitled Short",
       duration,
       scenes: Math.max(4, scenes.length || sceneCount),
@@ -563,9 +561,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       aspect: "9:16",
       chosen_hook: chosenHook,
       skill_ids: activeSkills,
-      render_mode: renderMode,
+      render_mode: showRemoteGpu ? renderMode : "auto",
       quality,
-      speaker_map: cleanSpeakerMap,
       tts_engine: ttsEngine,
       script: scenes.length > 0 ? { title: scriptTitle || topic, thumbnail_text: thumbnailText, scenes } : undefined,
       notes,
@@ -597,6 +594,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setBusyAction("hooks");
     try {
       const res = await api.hooks({
+        channel_id: channelId,
         topic,
         lang,
         aspect: "9:16",
@@ -622,6 +620,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     try {
       const jid = await ensureDraftJob();
       const res = await api.script({
+        channel_id: channelId,
         topic,
         duration,
         scenes: sceneCount,
@@ -661,6 +660,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           : undefined;
       const res = await api.parseRawScript({
         job_id: existingIdleId,
+        channel_id: channelId,
         raw_script: rawScript,
         verbal_hook: verbalHook,
         text_hook: textHook,
@@ -747,7 +747,6 @@ export const StudioWorkspace: React.FC<Props> = ({
       const jid = await ensureDraftJob();
       await persistScriptIfNeeded(jid, true);
       const res = await api.layer2Voice(jid, {
-        speaker_map: cleanSpeakerMap,
         tts_engine: ttsEngine,
         scenes,
       });
@@ -779,7 +778,6 @@ export const StudioWorkspace: React.FC<Props> = ({
         speaker: sc.speaker,
         emotion: sc.expr,
         duration: sc.duration,
-        speaker_map: cleanSpeakerMap,
         tts_engine: ttsEngine,
       });
       setVoiceovers(res.voiceovers || []);
@@ -964,7 +962,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       const res = await api.layer3Render(jid, {
         episode: blueprint || undefined,
         quality,
-        render_mode: renderMode,
+        render_mode: showRemoteGpu ? renderMode : "auto",
         caption_config: caption,
       });
       if (res.blueprint) setBlueprint(res.blueprint);
@@ -1095,15 +1093,15 @@ export const StudioWorkspace: React.FC<Props> = ({
           : undefined;
       if (studioJobId && activeJob && activeJob.status !== "running" && activeJob.status !== "queued") {
         const { job } = await api.runJob(studioJobId, {
+          channel_id: channelId,
           topic: topic.trim() || scriptTitle || activeJob.title,
           duration,
           scenes: Math.max(4, scenes.length || sceneCount),
           lang,
           chosen_hook: chosenHook,
           skill_ids: activeSkills,
-          render_mode: renderMode,
+          render_mode: showRemoteGpu ? renderMode : "auto",
           quality,
-          speaker_map: cleanSpeakerMap,
           tts_engine: ttsEngine,
           script: payloadScript,
           notes,
@@ -1113,6 +1111,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         notify(`Running all 5 layers for "${job.title}" (${quality.toUpperCase()}).`, "ok");
       } else {
         const { job } = await api.createJob({
+          channel_id: channelId,
           topic: topic.trim() || scriptTitle || "Untitled Short",
           duration,
           scenes: Math.max(4, scenes.length || sceneCount),
@@ -1120,9 +1119,8 @@ export const StudioWorkspace: React.FC<Props> = ({
           aspect: "9:16",
           chosen_hook: chosenHook,
           skill_ids: activeSkills,
-          render_mode: renderMode,
+          render_mode: showRemoteGpu ? renderMode : "auto",
           quality,
-          speaker_map: cleanSpeakerMap,
           tts_engine: ttsEngine,
           script: payloadScript,
           notes,
@@ -1163,6 +1161,26 @@ export const StudioWorkspace: React.FC<Props> = ({
       {/* Studio Topbar */}
       <div className="studio-topbar">
         <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+          {activeChannel === "all" ? (
+            <select
+              aria-label="Creation Channel"
+              style={{ width: "auto", minWidth: 155 }}
+              value={channelId}
+              onChange={(e) => {
+                const next = e.target.value as ChannelId;
+                setChannelId(next);
+                if (!studioJobId) applyChannelDefaults(next);
+              }}
+            >
+              {(["chupchaap", "deadlock", "clipper"] as ChannelId[]).map((cid) => (
+                <option key={cid} value={cid}>
+                  Channel: {channelPresets[cid]?.label || cid}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <Pill tone="accent">{channelPresets[channelId]?.label || channelId}</Pill>
+          )}
           <select
             style={{ width: "auto", minWidth: 220, maxWidth: 320 }}
             value={studioJobId}
@@ -1665,51 +1683,17 @@ export const StudioWorkspace: React.FC<Props> = ({
         <div>
           <Card
             className="hero"
-            title="Layer 02 · Voiceover & Cloned Cast"
-            sub="Map each character to a cloned voice from your Voice Clone library, synthesize every scene, and retake any single line in seconds."
-            right={
-              <Pill tone={worker.connected ? "ok" : "warn"}>
-                <Dot state={worker.connected ? "ok" : "warn"} />
-                {worker.connected ? `XTTS-v2 on ${worker.kind || "GPU"}` : "GPU offline · ElevenLabs / Edge-TTS fallback"}
-              </Pill>
-            }
+            title="Layer 02 · Voiceover & Cast Timing"
+            sub="Choose ElevenLabs API, Edge-TTS, or upload a custom voiceover (.mp3/.wav) aligned with Groq whisper-large-v3-turbo."
           >
-            <div className="voice-cast-grid" style={{ marginBottom: 14 }}>
-              {voiceMapRoles.map((role) => (
-                <div key={role.id}>
-                  <label className="field" title={role.hint}>
-                    {role.label}
-                  </label>
-                  <select
-                    value={speakerMap[role.id] || ""}
-                    onChange={(e) => setSpeakerMap((m) => ({ ...m, [role.id]: e.target.value }))}
-                  >
-                    <option value="">Default ({role.id})</option>
-                    {speakers.map((sp) => (
-                      <option key={sp} value={sp}>
-                        {sp} (cloned)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
-            </div>
-
-            {voices.length === 0 && (
-              <div className="tiny" style={{ marginBottom: 12 }}>
-                No cloned clips in <code>/api/voices</code> yet — upload 6-10s clips in the <strong>Voice Clone</strong> tab or synthesize using ElevenLabs / Edge-TTS.
-              </div>
-            )}
-
             <div className="row" style={{ flexWrap: "wrap", gap: 12 }}>
               <div>
                 <label className="field">Voice Engine</label>
                 <div className="row" style={{ flexWrap: "wrap", gap: 7 }}>
                   {(
                     [
+                      { id: "elevenlabs", label: "ElevenLabs API" },
                       { id: "edge", label: "Edge-TTS (Fast Draft)" },
-                      { id: "xtts_v2", label: "Kaggle XTTS-v2 (Cloned)" },
-                      { id: "elevenlabs", label: "ElevenLabs" },
                     ] as const
                   ).map((eng) => (
                     <button
@@ -1742,9 +1726,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                   variant="ghost"
                   onClick={() => customVoInputRef.current?.click()}
                   disabled={busyAction !== "" || isRunning || scenes.length === 0}
-                  title="Upload your own ElevenLabs Viraj / mic recording and auto-align words"
+                  title="Upload your own ElevenLabs / mic recording and auto-align words with Groq Whisper"
                 >
-                  {busyAction === "upload_vo" ? <Spinner /> : "Or upload custom VO (.mp3/.wav)"}
+                  {busyAction === "upload_vo" ? <Spinner /> : "Upload Custom VO (.mp3/.wav)"}
                 </Btn>
               </div>
               {masterAudioUrl && (
@@ -2179,7 +2163,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           <div>
             <Card
               title="Render 3D Video"
-              sub="Choose Draft (0.5x fast review) or HD (1.0x final 1080×1920) on Kaggle/Colab GPU or local Remotion."
+              sub="Choose Draft (0.5x fast review) or HD (1.0x final 1080×1920) render quality."
             >
               {/* ------------------------------------------------ caption studio */}
               <div className="row-between" style={{ marginBottom: 8 }}>
@@ -2382,15 +2366,17 @@ export const StudioWorkspace: React.FC<Props> = ({
                     </button>
                   </div>
                 </div>
-                <div style={{ flex: 1, minWidth: 180 }}>
-                  <label className="field">Worker</label>
-                  <select value={renderMode} onChange={(e) => setRenderMode(e.target.value as typeof renderMode)}>
-                    <option value="auto">Auto ({worker.connected ? `GPU ${worker.kind || ""}` : "local CPU/ANGLE"})</option>
-                    <option value="kaggle">Kaggle T4 x2</option>
-                    <option value="colab">Google Colab T4</option>
-                    <option value="local">This PC (ANGLE, CPU)</option>
-                  </select>
-                </div>
+                {showRemoteGpu && (
+                  <div style={{ flex: 1, minWidth: 180 }}>
+                    <label className="field">Worker</label>
+                    <select value={renderMode} onChange={(e) => setRenderMode(e.target.value as typeof renderMode)}>
+                      <option value="auto">Auto</option>
+                      <option value="kaggle">Kaggle T4 x2</option>
+                      <option value="colab">Google Colab T4</option>
+                      <option value="local">This PC (ANGLE, CPU)</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div className="row" style={{ gap: 10, marginBottom: 14 }}>

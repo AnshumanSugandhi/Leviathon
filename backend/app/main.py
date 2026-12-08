@@ -1,21 +1,21 @@
-"""Leviathon Studio v2.1 — Clean Modular FastAPI Application Entrypoint."""
+"""Leviathon Studio v3.0 — Clean Modular FastAPI Application Entrypoint."""
 from __future__ import annotations
 
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api.routes import colab, editor, settings as settings_routes, skills, studio, voices, watermark, worker
+from .api.routes import colab, editor, settings as settings_routes, skills, studio, watermark, worker
 from .core.config import active_worker_kind, get_worker_url, settings
 from .core.jobs import job_store
 from .engines.remotion_3d.renderer import QUALITY_SCALES
 
 app = FastAPI(
-    title="Leviathon Studio v2.1",
+    title="Leviathon Studio v3.0",
     version=settings.app_version,
     description=(
-        "Modular 5-Layer AI Short-Form Studio: Composable Skills, Kaggle/Colab GPU rendering, "
-        "Voice Cloning, Watermark Remover and a post-render Frame Editor."
+        "Multi-Channel 5-Layer AI Short-Form Studio: Composable Skills, Kaggle/Colab GPU rendering, "
+        "Watermark Remover, and post-render Frame Editor."
     ),
 )
 
@@ -31,7 +31,6 @@ app.add_middleware(
 app.include_router(studio.router)
 app.include_router(editor.router)
 app.include_router(skills.router)
-app.include_router(voices.router)
 app.include_router(watermark.router)
 app.include_router(worker.router)
 app.include_router(colab.router)  # legacy aliases
@@ -55,9 +54,9 @@ def healthz():
         "colab_configured": bool(worker_url),
         "quality_presets": QUALITY_SCALES,
         "features": [
+            "multi_channel",
             "kaggle_gpu",
             "colab_gpu",
-            "voice_clone",
             "watermark_remover",
             "frame_editor",
             "ai_edits",

@@ -6,9 +6,10 @@ interface Props {
   worker: WorkerStatus;
   onChanged: () => void;
   notify: (msg: string, kind?: "ok" | "err") => void;
+  showApiKeys?: boolean;
 }
 
-export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify }) => {
+export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify, showApiKeys = true }) => {
   const [kind, setKind] = useState<"kaggle" | "colab">(
     (worker.kind as "kaggle" | "colab") || "kaggle",
   );
@@ -18,11 +19,12 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify }) => {
   const [settings, setSettings] = useState<SettingsSnapshot | null>(null);
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({});
   const [keyBusy, setKeyBusy] = useState("");
-  const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
-    api.settings().then(setSettings).catch(() => undefined);
-  }, [worker.connected]);
+    if (showApiKeys) {
+      api.settings().then(setSettings).catch(() => undefined);
+    }
+  }, [worker.connected, showApiKeys]);
 
   useEffect(() => {
     const saved = worker.slots?.[kind];
@@ -54,18 +56,6 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify }) => {
       notify(res.health?.connected ? "Worker reachable." : res.health?.reason || "Worker unreachable.", res.health?.connected ? "ok" : "err");
     } catch (e) {
       notify(String(e), "err");
-    }
-  };
-
-  const syncVoices = async () => {
-    setSyncing(true);
-    try {
-      const res = await api.syncVoices();
-      notify(`Synced ${res.pushed}/${res.total} clips.`, res.ok ? "ok" : "err");
-    } catch (e) {
-      notify(String(e), "err");
-    } finally {
-      setSyncing(false);
     }
   };
 
@@ -139,9 +129,6 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify }) => {
               {saving ? <Spinner /> : "Save & test"}
             </Btn>
             <Btn variant="ghost" onClick={diagnose}>Diagnose</Btn>
-            <Btn variant="ghost" onClick={syncVoices} disabled={syncing || !connected}>
-              {syncing ? <Spinner /> : "Re-sync voices"}
-            </Btn>
             <Btn
               variant="ghost"
               onClick={async () => {
@@ -162,8 +149,6 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify }) => {
             <span>{worker.gl || (worker.remotion_ready ? "ready" : "—")}</span>
             <span>Remotion project</span>
             <span>{worker.remotion_ready === undefined ? "—" : worker.remotion_ready ? "ready" : "missing (run Cell 2)"}</span>
-            <span>Voices on worker</span>
-            <span>{(worker.voices || []).join(", ") || "none"}</span>
             <span>Active renders</span>
             <span>{worker.active_renders ?? 0}</span>
             <span>Latency</span>
@@ -181,49 +166,51 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify }) => {
         </Card>
 
         <div>
-          <Card title="API keys" sub="Values are written to .env and never echoed back.">
-            {!settings && <div className="skeleton" style={{ height: 80 }} />}
-            {settings && (
-              <>
-                {(settings.keys || []).map((k) => (
-                  <div key={k.provider} style={{ marginBottom: 14 }}>
-                    <div className="row-between" style={{ marginBottom: 6 }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>{k.label}</span>
-                      {k.configured ? <Pill tone="ok">configured</Pill> : <Pill tone="warn">missing</Pill>}
+          {showApiKeys && (
+            <Card title="API keys" sub="Values are written to .env and never echoed back.">
+              {!settings && <div className="skeleton" style={{ height: 80 }} />}
+              {settings && (
+                <>
+                  {(settings.keys || []).map((k) => (
+                    <div key={k.provider} style={{ marginBottom: 14 }}>
+                      <div className="row-between" style={{ marginBottom: 6 }}>
+                        <span style={{ fontSize: 12.5, fontWeight: 600 }}>{k.label}</span>
+                        {k.configured ? <Pill tone="ok">configured</Pill> : <Pill tone="warn">missing</Pill>}
+                      </div>
+                      <div className="row">
+                        <input
+                          type="password"
+                          placeholder={k.configured ? `•••••••• (${k.length} chars)` : `Paste ${k.env_key}`}
+                          value={keyInputs[k.provider] || ""}
+                          onChange={(e) => setKeyInputs((prev) => ({ ...prev, [k.provider]: e.target.value }))}
+                        />
+                        <Btn
+                          variant="ghost"
+                          sm
+                          onClick={() => saveKey(k.provider)}
+                          disabled={keyBusy === k.provider}
+                        >
+                          {keyBusy === k.provider ? <Spinner /> : "Save"}
+                        </Btn>
+                      </div>
                     </div>
-                    <div className="row">
-                      <input
-                        type="password"
-                        placeholder={k.configured ? `•••••••• (${k.length} chars)` : `Paste ${k.env_key}`}
-                        value={keyInputs[k.provider] || ""}
-                        onChange={(e) => setKeyInputs((prev) => ({ ...prev, [k.provider]: e.target.value }))}
-                      />
-                      <Btn
-                        variant="ghost"
-                        sm
-                        onClick={() => saveKey(k.provider)}
-                        disabled={keyBusy === k.provider}
-                      >
-                        {keyBusy === k.provider ? <Spinner /> : "Save"}
-                      </Btn>
-                    </div>
+                  ))}
+                  <div className="kv" style={{ marginTop: 8 }}>
+                    <span>Story model</span>
+                    <span>{settings.models.story}</span>
+                    <span>Director model</span>
+                    <span>{settings.models.director}</span>
+                    <span>SEO model</span>
+                    <span>{settings.models.seo}</span>
+                    <span>Draft scale</span>
+                    <span>{settings.quality.draft_scale}×</span>
+                    <span>HD scale</span>
+                    <span>{settings.quality.hd_scale}×</span>
                   </div>
-                ))}
-                <div className="kv" style={{ marginTop: 8 }}>
-                  <span>Story model</span>
-                  <span>{settings.models.story}</span>
-                  <span>Director model</span>
-                  <span>{settings.models.director}</span>
-                  <span>SEO model</span>
-                  <span>{settings.models.seo}</span>
-                  <span>Draft scale</span>
-                  <span>{settings.quality.draft_scale}×</span>
-                  <span>HD scale</span>
-                  <span>{settings.quality.hd_scale}×</span>
-                </div>
-              </>
-            )}
-          </Card>
+                </>
+              )}
+            </Card>
+          )}
 
           <Card title="Worker setup checklist">
             <div className="kv">

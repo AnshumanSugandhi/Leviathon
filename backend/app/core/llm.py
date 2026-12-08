@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from .config import settings
+from .config import get_channel_api_key, settings
 
 
 class LLMError(RuntimeError):
@@ -35,11 +35,12 @@ def parse_json_payload(text: str) -> dict[str, Any]:
 
 
 def _call_groq(prompt: str, model: str, temperature: float, max_tokens: int) -> tuple[dict[str, Any], int]:
-    if not settings.groq_api_key:
+    api_key = get_channel_api_key(None, "groq")
+    if not api_key:
         raise LLMError("GROQ_API_KEY not configured.")
     r = httpx.post(
         "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+        headers={"Authorization": f"Bearer {api_key}"},
         json={
             "model": model,
             "temperature": temperature,
@@ -61,12 +62,13 @@ def _call_groq(prompt: str, model: str, temperature: float, max_tokens: int) -> 
 
 
 def _call_gemini(prompt: str, model: str, temperature: float, max_tokens: int) -> tuple[dict[str, Any], int]:
-    if not settings.gemini_api_key:
+    api_key = get_channel_api_key(None, "gemini")
+    if not api_key:
         raise LLMError("GEMINI_API_KEY not configured.")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     r = httpx.post(
         url,
-        headers={"x-goog-api-key": settings.gemini_api_key},
+        headers={"x-goog-api-key": api_key},
         json={
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -86,12 +88,13 @@ def _call_gemini(prompt: str, model: str, temperature: float, max_tokens: int) -
 
 
 def _call_openrouter(prompt: str, model: str, temperature: float, max_tokens: int) -> tuple[dict[str, Any], int]:
-    if not settings.openrouter_api_key:
+    api_key = get_channel_api_key(None, "openrouter")
+    if not api_key:
         raise LLMError("OPENROUTER_API_KEY not configured.")
     r = httpx.post(
         "https://openrouter.ai/api/v1/chat/completions",
         headers={
-            "Authorization": f"Bearer {settings.openrouter_api_key}",
+            "Authorization": f"Bearer {api_key}",
             "HTTP-Referer": "https://github.com/AnshumanSugandhi/Leviathon",
             "X-Title": "Leviathon Studio",
         },
@@ -129,12 +132,13 @@ def call_vision_direct(
     errors: list[str] = []
 
     # 1. Direct Gemini API (gemini-2.5-flash)
-    if settings.gemini_api_key:
+    gemini_key = get_channel_api_key(None, "gemini")
+    if gemini_key:
         try:
             gemini_model = model_override if model_override.startswith("gemini") else "gemini-2.5-flash"
             r = httpx.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent",
-                headers={"x-goog-api-key": settings.gemini_api_key},
+                headers={"x-goog-api-key": gemini_key},
                 json={
                     "contents": [
                         {
@@ -158,12 +162,13 @@ def call_vision_direct(
             errors.append(f"gemini: {exc}")
 
     # 2. Groq Vision (meta-llama/llama-4-scout-17b-16e-instruct)
-    if settings.groq_api_key:
+    groq_key = get_channel_api_key(None, "groq")
+    if groq_key:
         try:
             groq_model = model_override if model_override.startswith("meta-llama/") else "meta-llama/llama-4-scout-17b-16e-instruct"
             r = httpx.post(
                 "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+                headers={"Authorization": f"Bearer {groq_key}"},
                 json={
                     "model": groq_model,
                     "temperature": 0.2,
@@ -192,13 +197,14 @@ def call_vision_direct(
             errors.append(f"groq: {exc}")
 
     # 3. OpenRouter Vision (qwen/qwen2.5-vl-72b-instruct)
-    if settings.openrouter_api_key:
+    or_key = get_channel_api_key(None, "openrouter")
+    if or_key:
         try:
             or_model = model_override or "qwen/qwen2.5-vl-72b-instruct"
             r = httpx.post(
                 "https://openrouter.ai/api/v1/chat/completions",
                 headers={
-                    "Authorization": f"Bearer {settings.openrouter_api_key}",
+                    "Authorization": f"Bearer {or_key}",
                     "HTTP-Referer": "https://github.com/AnshumanSugandhi/Leviathon",
                     "X-Title": "Leviathon Studio",
                 },
