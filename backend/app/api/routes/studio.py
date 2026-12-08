@@ -684,31 +684,21 @@ async def api_layer2_upload_vo(job_id: str, file: UploadFile = File(...)):
     job["options"]["tts_engine"] = "custom_vo"
     job["voiceovers"] = voiceovers
 
-    # Snap an existing episode.json blueprint to exact aligned [start_s, end_s] boundaries while preserving edits.
+    # Always re-snap an existing episode.json to the aligned voiceover boundaries (never keep the
+    # old Edge-TTS timings after uploading a shorter/longer custom VO), preserving hand edits.
     ep_file = jdir / "episode.json"
     if ep_file.is_file() or (isinstance(job.get("blueprint"), dict) and job["blueprint"].get("shots")):
         try:
             ep = json.loads(ep_file.read_text(encoding="utf-8")) if ep_file.is_file() else dict(job["blueprint"])
-            ep_shots = list(ep.get("shots") or [])
-            fps = max(1, int(ep.get("fps") or 30))
-            total_frames = max(fps * 6, int(round((total_dur + 0.6) * fps)))
-            if ep_shots and voiceovers:
-                for idx in range(min(len(ep_shots), len(voiceovers))):
-                    s_a = float(voiceovers[idx].get("start_s") or 0.0)
-                    s_b = float(voiceovers[idx].get("end_s") or (s_a + float(voiceovers[idx].get("duration") or 1.0)))
-                    a_f = 0 if idx == 0 else max(int(ep_shots[idx - 1]["a"]) + 12, int(round(s_a * fps)))
-                    b_f = max(a_f + 12, min(total_frames, int(round(s_b * fps))))
-                    ep_shots[idx] = {**ep_shots[idx], "a": a_f, "b": b_f}
-                    if idx > 0:
-                        ep_shots[idx - 1]["b"] = a_f
-                ep_shots[0]["a"] = 0
-                ep_shots[-1]["b"] = total_frames
-                ep["shots"] = ep_shots
-                ep["total_frames"] = total_frames
-                ep_file.write_text(json.dumps(ep, indent=2, ensure_ascii=False), encoding="utf-8")
-                job["blueprint"] = ep
+            ep = remotion_renderer.sync_episode_to_voiceovers(
+                ep, voiceovers, total_dur, aligner=align_engine,
+            )
+            remotion_renderer.save_episode_blueprint(
+                ep, words, jdir, master_wav=str(master_wav),
+            )
+            job["blueprint"] = ep
         except Exception:
-            pass
+            traceback.print_exc()
 
     job_store.save(job)
 
@@ -913,6 +903,8 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
             quality=quality,
             on_progress=lambda f: _update(progress=LAYER3_START + LAYER3_SPAN * f),
             on_stage=lambda s: _update(stage=f"Layer 3 - {s}"),
+            voiceovers=voiceovers,
+            aligner=str(job["layers"]["voice"].get("engine") or "custom-vo"),
         )
         job["layers"]["visuals"].update(
             status="done",

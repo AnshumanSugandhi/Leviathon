@@ -285,6 +285,70 @@ def resolve_episode_duration(
     return round(fallback + 0.6, 3)
 
 
+def _voiceover_windows(voiceovers: list[dict[str, Any]]) -> list[tuple[float, float]]:
+    """(start_s, end_s) per voiceover, falling back to cumulative clip durations."""
+    windows: list[tuple[float, float]] = []
+    cursor = 0.0
+    for vo in voiceovers or []:
+        dur = float(vo.get("duration") or 0.0)
+        start = vo.get("start_s")
+        end = vo.get("end_s")
+        s = float(start) if start is not None else cursor
+        e = float(end) if end is not None else (s + (dur or 1.0))
+        windows.append((max(0.0, s), max(s + 0.05, e)))
+        cursor = windows[-1][1]
+    return windows
+
+
+def sync_episode_to_voiceovers(
+    blueprint: dict[str, Any],
+    voiceovers: list[dict[str, Any]],
+    audio_dur: float,
+    aligner: str = "voiceovers",
+    fps: int | None = None,
+) -> dict[str, Any]:
+    """Re-snap every shot's [a, b] frames directly to the aligned voiceover windows.
+
+    The voiceover timeline is authoritative: a shorter/longer custom VO must shrink or grow
+    `total_frames` and every shot's cut points instead of staying stuck on stale TTS timings.
+    """
+    fps = max(1, int(fps or blueprint.get("fps") or 30))
+    total_frames = max(fps, int(round((float(audio_dur) + 0.4) * fps)))
+    ep = dict(blueprint)
+    shots = [dict(s) for s in (blueprint.get("shots") or [])]
+    windows = _voiceover_windows(voiceovers)
+    if shots and windows:
+        for idx in range(min(len(shots), len(windows))):
+            s, e = windows[idx]
+            shots[idx]["a"] = max(0, min(total_frames - 1, int(round(s * fps))))
+            shots[idx]["b"] = max(shots[idx]["a"] + 1, min(total_frames, int(round(e * fps))))
+        shots[0]["a"] = 0
+        shots[-1]["b"] = total_frames
+    elif shots:
+        # No aligned windows (older jobs): still keep every shot inside the real audio length.
+        for shot in shots:
+            shot["a"] = max(0, min(int(shot.get("a") or 0), total_frames - 1))
+            shot["b"] = max(shot["a"] + 1, min(int(shot.get("b") or total_frames), total_frames))
+    ep["shots"] = shots
+    ep["total_frames"] = total_frames
+    print(f"[sync] aligned {len(shots)} shots to {float(audio_dur):.2f}s via {aligner}", flush=True)
+    return ep
+
+
+def save_episode_blueprint(
+    blueprint: dict[str, Any],
+    words: list[dict[str, Any]],
+    job_dir: Path,
+    master_wav: str = "",
+) -> Path:
+    """Persist a re-synced blueprint to episode.json + remotion_props.json (keeps caption/FX styles)."""
+    job_dir = Path(job_dir)
+    (job_dir / "episode.json").write_text(
+        json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    return _write_props(blueprint, words, job_dir, master_wav=master_wav, reset_style=False)
+
+
 def render_blueprint(
     blueprint: dict[str, Any],
     words: list[dict[str, Any]],
@@ -294,6 +358,8 @@ def render_blueprint(
     quality: str = "hd",
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
+    voiceovers: list[dict[str, Any]] | None = None,
+    aligner: str = "custom-vo",
 ) -> dict[str, Any]:
     """Render an already-directed (optionally hand-edited) episode.json without re-running the LLM."""
     job_dir = Path(job_dir).resolve()
@@ -302,16 +368,13 @@ def render_blueprint(
     if audio_path.is_file():
         probed_dur = float(probe(audio_path).get("duration") or 0.0)
         if probed_dur > 0.0:
-            fps = int(blueprint.get("fps") or 30)
-            min_frames = int(round((probed_dur + 0.6) * fps))
-            if min_frames > int(blueprint.get("total_frames") or 0):
-                blueprint = dict(blueprint)
-                blueprint["total_frames"] = min_frames
-                shots = list(blueprint.get("shots") or [])
-                if shots:
-                    shots[-1] = {**shots[-1], "b": min_frames}
-                    blueprint["shots"] = shots
-                (job_dir / "episode.json").write_text(json.dumps(blueprint, indent=2), encoding="utf-8")
+            # Always re-snap an existing episode.json to the real voiceover length, never only grow it.
+            blueprint = sync_episode_to_voiceovers(
+                blueprint, list(voiceovers or []), probed_dur, aligner=aligner,
+            )
+            (job_dir / "episode.json").write_text(
+                json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
     _write_props(blueprint, words, job_dir, master_wav=master_wav, reset_style=False)
     return render_from_props(
         job_dir=job_dir,
@@ -434,6 +497,7 @@ def render_episode(
     master_wav: str = "",
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
+    aligner: str = "custom-vo",
 ) -> dict[str, Any]:
     job_dir = Path(job_dir).resolve()
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -443,17 +507,37 @@ def render_episode(
     if on_progress:
         on_progress(0.10)
 
-    blueprint = director.direct_episode(
-        script=script,
-        words=words,
-        total_duration=total_dur,
-        job_dir=job_dir,
-        aspect=aspect,
-        fps=30,
-        skill_ids=skill_ids,
-        model_override=model_override,
-        voiceovers=voiceovers,
+    # Reuse an existing (possibly hand-edited) episode.json so a re-render keeps its edits, but never
+    # its stale timings. Read it before the director runs, because direct_episode overwrites it.
+    ep_file = job_dir / "episode.json"
+    existing: dict[str, Any] | None = None
+    if ep_file.is_file():
+        try:
+            candidate = json.loads(ep_file.read_text(encoding="utf-8"))
+            if isinstance(candidate, dict) and candidate.get("shots"):
+                existing = candidate
+        except Exception:
+            existing = None
+
+    if existing is not None:
+        blueprint = existing
+    else:
+        blueprint = director.direct_episode(
+            script=script,
+            words=words,
+            total_duration=total_dur,
+            job_dir=job_dir,
+            aspect=aspect,
+            fps=30,
+            skill_ids=skill_ids,
+            model_override=model_override,
+            voiceovers=voiceovers,
+        )
+    # ALWAYS re-snap shot frames + total_frames to the actual voiceover duration.
+    blueprint = sync_episode_to_voiceovers(
+        blueprint, list(voiceovers or []), total_dur, aligner=aligner,
     )
+    ep_file.write_text(json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8")
     if on_progress:
         on_progress(0.28)
 
