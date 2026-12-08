@@ -20,9 +20,17 @@ def direct_episode(
     skill_ids: list[str] | None = None,
     model_override: str = "",
     voiceovers: list[dict[str, Any]] | None = None,
+    default_set: str = "",
+    default_light: str = "",
 ) -> dict[str, Any]:
     scenes = script.get("scenes") or []
     title = str(script.get("title") or "Untitled Short").strip()
+    chosen_set = str(default_set or "").strip()
+    if chosen_set not in ASSET_CATALOG["sets"]:
+        chosen_set = ""
+    chosen_light = str(default_light or "").strip().lower()
+    if chosen_light not in ASSET_CATALOG["lighting_presets"]:
+        chosen_light = ""
     scene_windows = build_scene_windows(script, voiceovers=voiceovers, total_duration=total_duration)
     narration_summary = "\n".join(
         f"- Scene {i+1} [{scene_windows[i]['start_sec']:.2f}s–{scene_windows[i]['end_sec']:.2f}s, "
@@ -46,13 +54,24 @@ def direct_episode(
     )
 
     skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short"], layer="director")
+    override_lines = []
+    if chosen_set:
+        override_anchors = ASSET_CATALOG["sets"][chosen_set]["anchors"]
+        override_lines.append(
+            f"- REQUIRED 3D SET OVERRIDE: Set top-level `set_id` to `{chosen_set}` and set EVERY shot's `set_id` to `{chosen_set}` using ONLY anchors from {override_anchors}."
+        )
+    if chosen_light:
+        override_lines.append(
+            f"- REQUIRED LIGHTING OVERRIDE: Set `light` to `{chosen_light}` on EVERY shot."
+        )
+    override_block = ("\nUSER OVERRIDES:\n" + "\n".join(override_lines) + "\n") if override_lines else ""
 
     prompt = f"""You are the Animation Director for a 3D Roundfolk (`roundfolk_3d`: sculpted 3D characters with unlit white sticker heads in a 3D world) vertical cartoon short (Three.js + Remotion, {fps}fps, {total_duration:.1f}s total).
 Convert the script and word timeline into a strict JSON EpisodeBlueprint using ONLY sets, anchors, expressions, actions, camera presets, and SFX cues in the catalog.
 
 Title: {title}
 Total duration: {total_duration:.2f} seconds
-
+{override_block}
 ACTIVE SKILL DIRECTION RULES:
 {skill_block}
 
@@ -104,6 +123,20 @@ MOTION HUD BADGES (hud_badge):
     )
     if isinstance(raw, dict):
         raw.setdefault("style", "roundfolk_3d")
+        if chosen_set:
+            raw["set_id"] = chosen_set
+            valid_anchors = ASSET_CATALOG["sets"][chosen_set]["anchors"]
+            for sh in (raw.get("shots") or []):
+                if not isinstance(sh, dict):
+                    continue
+                sh["set_id"] = chosen_set
+                for ai, act in enumerate(sh.get("actors") or []):
+                    if isinstance(act, dict) and act.get("anchor") not in valid_anchors:
+                        act["anchor"] = valid_anchors[ai % len(valid_anchors)]
+        if chosen_light:
+            for sh in (raw.get("shots") or []):
+                if isinstance(sh, dict):
+                    sh["light"] = chosen_light
     blueprint = validate_blueprint(
         raw,
         total_duration=total_duration,

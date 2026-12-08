@@ -297,6 +297,10 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [catalog, setCatalog] = useState<AssetCatalog>(DEFAULT_CATALOG);
   const [blueprint, setBlueprint] = useState<EpisodeBlueprint | null>(null);
   const [blueprintDirty, setBlueprintDirty] = useState(false);
+  const [defaultSet, setDefaultSet] = useState<string>("");
+  const [defaultLight, setDefaultLight] = useState<string>("");
+  const [bulkSet, setBulkSet] = useState<string>("office_interior");
+  const [bulkLight, setBulkLight] = useState<string>("day");
   const [quality, setQuality] = useState<"draft" | "hd">("draft");
   const [renderMode, setRenderMode] = useState<"auto" | "local" | "kaggle" | "colab">("auto");
   const [videoBust, setVideoBust] = useState(() => Date.now());
@@ -833,9 +837,15 @@ export const StudioWorkspace: React.FC<Props> = ({
     try {
       const jid = await ensureDraftJob();
       await persistScriptIfNeeded(jid);
-      const res = await api.layer3Direct(jid, { quality });
+      const res = await api.layer3Direct(jid, {
+        quality,
+        default_set: defaultSet,
+        default_light: defaultLight,
+      });
       if (res.catalog) setCatalog(res.catalog);
       setBlueprint(res.blueprint);
+      setBulkSet(res.blueprint?.set_id || defaultSet || "office_interior");
+      setBulkLight(res.blueprint?.shots?.[0]?.light || defaultLight || "day");
       setBlueprintDirty(false);
       onRefreshJobs?.();
       notify(`3D Blueprint ready · ${(res.shots || []).length} shots across ${res.set_id}.`, "ok");
@@ -844,6 +854,28 @@ export const StudioWorkspace: React.FC<Props> = ({
     } finally {
       setBusyAction("");
     }
+  };
+
+  const applyBulkSetAndLight = () => {
+    if (!blueprint) return;
+    const nextSet = bulkSet || blueprint.set_id;
+    const nextLight = bulkLight || "day";
+    const anchors = catalog.sets[nextSet]?.anchors || [];
+    setBlueprint((prev) => {
+      if (!prev) return prev;
+      const shots = prev.shots.map((s) => ({
+        ...s,
+        set_id: nextSet,
+        light: nextLight,
+        actors: (s.actors || []).map((a, ai) => ({
+          ...a,
+          anchor: anchors.includes(a.anchor) ? a.anchor : anchors[ai % Math.max(1, anchors.length)] || a.anchor,
+        })),
+      }));
+      return { ...prev, set_id: nextSet, shots };
+    });
+    setBlueprintDirty(true);
+    notify(`Applied ${nextSet} · ${nextLight} to all ${blueprint.shots.length} shots.`, "ok");
   };
 
   const updateShot = (shotIdx: number, patch: Partial<BlueprintShot>) => {
@@ -1826,13 +1858,45 @@ export const StudioWorkspace: React.FC<Props> = ({
               title="Layer 03 · 3D Director & Blueprint"
               sub="Preview and tweak every shot's 3D set, camera preset, lighting, and actors BEFORE spending GPU render time."
               right={
-                <Btn
-                  variant="primary"
-                  onClick={handleDirectBlueprint}
-                  disabled={busyAction !== "" || isRunning || scenes.length === 0}
-                >
-                  {busyAction === "direct" ? <Spinner /> : "Direct 3D Blueprint"}
-                </Btn>
+                <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+                  <div>
+                    <label className="tiny">3D Set</label>
+                    <select
+                      value={defaultSet}
+                      onChange={(e) => setDefaultSet(e.target.value)}
+                      style={{ minWidth: 145 }}
+                    >
+                      <option value="">Auto</option>
+                      {Object.keys(catalog.sets).map((sid) => (
+                        <option key={sid} value={sid}>
+                          {sid}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="tiny">Lighting</label>
+                    <select
+                      value={defaultLight}
+                      onChange={(e) => setDefaultLight(e.target.value)}
+                      style={{ minWidth: 92 }}
+                    >
+                      <option value="">Auto</option>
+                      {catalog.lighting_presets.map((lp) => (
+                        <option key={lp} value={lp}>
+                          {lp}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <Btn
+                    variant="primary"
+                    onClick={handleDirectBlueprint}
+                    disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                  >
+                    {busyAction === "direct" ? <Spinner /> : "Direct 3D Blueprint"}
+                  </Btn>
+                </div>
               }
             >
               {!blueprint ? (
@@ -1858,6 +1922,52 @@ export const StudioWorkspace: React.FC<Props> = ({
                         <strong>{c.id}</strong> · {c.role}
                       </span>
                     ))}
+                  </div>
+
+                  <div
+                    className="row-between"
+                    style={{
+                      flexWrap: "wrap",
+                      gap: 10,
+                      padding: "10px 12px",
+                      marginBottom: 12,
+                      borderRadius: 10,
+                      background: "var(--muted)",
+                      border: "1px solid var(--line)",
+                    }}
+                  >
+                    <span className="tiny" style={{ fontWeight: 600 }}>
+                      Apply to All Shots
+                    </span>
+                    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <select
+                        value={bulkSet}
+                        onChange={(e) => setBulkSet(e.target.value)}
+                        style={{ width: "auto", minWidth: 155 }}
+                        aria-label="Bulk 3D Set"
+                      >
+                        {Object.keys(catalog.sets).map((sid) => (
+                          <option key={sid} value={sid}>
+                            {sid}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={bulkLight}
+                        onChange={(e) => setBulkLight(e.target.value)}
+                        style={{ width: "auto", minWidth: 96 }}
+                        aria-label="Bulk Lighting"
+                      >
+                        {catalog.lighting_presets.map((lp) => (
+                          <option key={lp} value={lp}>
+                            {lp}
+                          </option>
+                        ))}
+                      </select>
+                      <Btn variant="ghost" sm onClick={applyBulkSetAndLight}>
+                        Apply to All
+                      </Btn>
+                    </div>
                   </div>
 
                   {blueprint.shots.map((shot, sIdx) => {
@@ -1994,6 +2104,16 @@ export const StudioWorkspace: React.FC<Props> = ({
                             + Actor
                           </Btn>
                         </div>
+
+                        {(shot.actors || []).length > 0 && (
+                          <div className="shot-actor-head">
+                            <span>Character</span>
+                            <span>Anchor Spot</span>
+                            <span>Expression</span>
+                            <span>Action</span>
+                            <span />
+                          </div>
+                        )}
 
                         {(shot.actors || []).map((act, aIdx) => (
                           <div key={aIdx} className="shot-actor-row">

@@ -1329,18 +1329,39 @@ pre.diag {
   margin-bottom: 10px;
 }
 
+.shot-actor-head {
+  display: grid;
+  grid-template-columns: 1.1fr 1.35fr 1fr 1fr 28px;
+  gap: 8px;
+  padding: 0 8px;
+  margin-top: 8px;
+  min-width: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
 .shot-actor-row {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr) 130px 120px auto;
+  grid-template-columns: 1.1fr 1.35fr 1fr 1fr auto;
   gap: 8px;
   align-items: center;
   padding: 6px 8px;
   border-radius: var(--r-sm);
   background: var(--muted);
-  margin-top: 6px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.shot-actor-row > * {
+  min-width: 0;
 }
 
 .shot-actor-row select {
+  width: 100%;
+  min-width: 0;
   padding: 6px 8px;
   font-size: 12px;
 }
@@ -1383,6 +1404,9 @@ pre.diag {
   }
   .voice-scene-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .shot-actor-head {
+    display: none;
   }
   .shot-actor-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));

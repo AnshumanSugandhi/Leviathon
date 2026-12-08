@@ -108,6 +108,8 @@ class RunJobRequest(BaseModel):
 
 class Layer3DirectRequest(BaseModel):
     quality: str = "hd"
+    default_set: str = ""
+    default_light: str = ""
 
 
 class Layer3RenderRequest(BaseModel):
@@ -786,6 +788,8 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
             fps=30,
             skill_ids=skill_ids,
             voiceovers=voiceovers,
+            default_set=req.default_set,
+            default_light=req.default_light,
         )
     except Exception as e:
         job["layers"]["visuals"]["status"] = "error"
