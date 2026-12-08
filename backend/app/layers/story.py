@@ -56,15 +56,38 @@ def _clean_voiceover(text: str) -> str:
     return out
 
 
+_AI_SLOP_PHRASES = (
+    "game changer",
+    "game-changer",
+    "let's dive in",
+    "dive into",
+    "in today's fast-paced world",
+    "stop scrolling",
+    "buckle up",
+    "embark on",
+    "delve",
+    "unleash",
+    "unlock the",
+    "tapestry",
+    "testament",
+    "symphony",
+    "elevate your",
+    "in conclusion",
+    "stay tuned",
+)
+
+
 def strip_ai_slop(text: str) -> str:
     if not text:
         return text
-    out = text.replace("\u2014", ", ").replace("\u2013", ", ")
+    out = text.replace("\u2014", ", ").replace("\u2013", ", ").replace(" -- ", ", ")
     out = out.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
     _, out = _extract_speaker_prefix(out)
-    for cliche in ("game changer", "delve", "let's dive in", "in today's fast-paced world", "stop scrolling"):
+    for cliche in _AI_SLOP_PHRASES:
         out = re.sub(r"\b" + re.escape(cliche) + r"\b", "", out, flags=re.I)
-    out = re.sub(r"\s+", " ", out).strip()
+    out = re.sub(r"\s+([,.!?])", r"\1", out)
+    out = re.sub(r",\s*,+", ", ", out)
+    out = re.sub(r"\s+", " ", out).strip(" ,")
     if len(out) >= 2 and out[0] == out[-1] and out[0] in ('"', "'"):
         out = out[1:-1].strip()
     return out

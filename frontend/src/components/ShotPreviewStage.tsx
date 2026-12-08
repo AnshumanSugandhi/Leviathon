@@ -427,6 +427,7 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
         camera_preset,
         light,
         style,
+        visual_style: style,
         caption_text: dialogue,
         font: captionFont,
         scale: 0.6,

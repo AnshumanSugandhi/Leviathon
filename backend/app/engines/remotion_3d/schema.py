@@ -77,6 +77,7 @@ DEFAULT_DIRECTOR_SCORE: dict[str, str] = {
 }
 
 DIRECTOR_SCORE_KEYS = ("light", "texture", "depth", "motion", "effects", "sound")
+VISUAL_STYLES = ("roundfolk_3d", "deadlock_2d", "chat_story", "versus_split", "evidence_board", "creator_motion")
 
 
 def normalize_director_score(raw_score: Any) -> dict[str, str]:
@@ -94,6 +95,7 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
         "title": {"type": "STRING"},
         "set_id": {"type": "STRING"},
         "style": {"type": "STRING"},
+        "visual_style": {"type": "STRING"},
         "fps": {"type": "INTEGER"},
         "director_score": {
             "type": "OBJECT",
@@ -131,6 +133,7 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
                     "start_sec": {"type": "NUMBER"},
                     "end_sec": {"type": "NUMBER"},
                     "set_id": {"type": "STRING"},
+                    "visual_style": {"type": "STRING"},
                     "light": {"type": "STRING"},
                     "camera_preset": {"type": "STRING"},
                     "camera_roll_deg": {"type": "NUMBER"},
@@ -183,6 +186,7 @@ class EpisodeBlueprint:
     title: str
     set_id: str
     style: str = "roundfolk_3d"
+    visual_style: str = "roundfolk_3d"
     fps: int = 30
     total_frames: int = 1800
     aspect: str = "9:16"
@@ -195,6 +199,7 @@ class EpisodeBlueprint:
             "title": self.title,
             "set_id": self.set_id,
             "style": self.style,
+            "visual_style": self.visual_style,
             "fps": self.fps,
             "total_frames": self.total_frames,
             "aspect": self.aspect,
@@ -750,12 +755,16 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         reused_src = bool(win is not None and i >= len(raw_shots))
         raw_badge = None if reused_src else _normalize_hud_badge(s.get("hud_badge"))
 
+        shot_vs = str(s.get("visual_style") or raw.get("visual_style") or raw.get("style") or "roundfolk_3d").strip()
+        if shot_vs not in VISUAL_STYLES:
+            shot_vs = "roundfolk_3d"
         sfx = [c for c in (s.get("sfx") or []) if str(c).strip() in valid_sfx][:3]
         cleaned_shots.append({
             "id": str(s.get("id") or f"shot_{i+1:02d}")[:24],
             "a": start_f,
             "b": end_f,  # patched below for strict contiguity
             "set_id": set_id,
+            "visual_style": shot_vs,
             "light": light,
             "camera_preset": cam,
             "camera_roll_deg": max(-5.0, min(5.0, float(s.get("camera_roll_deg") or 0.0))),
@@ -855,11 +864,15 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                     prev_solo = ""
 
     style = str(raw.get("style") or "roundfolk_3d").strip() or "roundfolk_3d"
+    visual_style = str(raw.get("visual_style") or style or "roundfolk_3d").strip()
+    if visual_style not in VISUAL_STYLES:
+        visual_style = "roundfolk_3d"
     director_score = normalize_director_score(raw.get("director_score"))
     bp = EpisodeBlueprint(
         title=str(raw.get("title") or "Cartoon 3D Short")[:100],
         set_id=default_set,
         style=style,
+        visual_style=visual_style,
         fps=fps,
         total_frames=total_frames,
         aspect=aspect,

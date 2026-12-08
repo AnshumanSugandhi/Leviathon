@@ -21,6 +21,14 @@ export interface ShotActor {
   facing: string;
 }
 
+export type VisualStyle =
+  | "roundfolk_3d"
+  | "deadlock_2d"
+  | "chat_story"
+  | "versus_split"
+  | "evidence_board"
+  | "creator_motion";
+
 export interface HudBadge {
   label: string;
   value_text?: string;
@@ -36,6 +44,7 @@ export interface ShotSpec {
   a: number;
   b: number;
   set_id: string;
+  visual_style?: VisualStyle | string;
   light: "day" | "golden";
   camera_preset: string;
   camera_roll_deg: number;
@@ -64,6 +73,7 @@ export interface EpisodeBlueprint {
   title: string;
   set_id: string;
   style?: string;
+  visual_style?: VisualStyle | string;
   fps: number;
   total_frames: number;
   aspect: "9:16" | "16:9" | "1:1";

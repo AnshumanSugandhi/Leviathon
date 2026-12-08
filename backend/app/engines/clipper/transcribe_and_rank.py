@@ -15,6 +15,7 @@ import numpy as np
 from ...core.config import get_channel_api_key
 from ...core.llm import call_json_llm
 from ...core.media import run_ffmpeg
+from ...layers.story import strip_ai_slop
 
 GROQ_CHUNK_SEC = 600.0  # 10 min @ 32kbps MP3 ~= 2.4 MB (safely < 24 MB limit)
 GROQ_MAX_BYTES = 23 * 1024 * 1024
@@ -356,9 +357,8 @@ Transcript:
                 continue
             sa, sb = _snap_to_words(sa, sb, words, total_dur, float(min_sec), float(max_sec))
             clip_txt = " ".join(w["w"] for w in words if sa <= w["s"] <= sb)
-            hook = str(item.get("hook_banner") or item.get("hook") or item.get("title") or "Watch what happens next")
-            hook = hook.replace(" — ", ", ").replace("—", ", ").strip()[:44]
-            clip_title = str(item.get("title") or hook)[:70]
+            hook = strip_ai_slop(str(item.get("hook_banner") or item.get("hook") or item.get("title") or "Watch what happens next"))[:44]
+            clip_title = strip_ai_slop(str(item.get("title") or hook))[:70]
             layout = str(item.get("suggested_layout") or default_layout)
             if layout not in ALLOWED_LAYOUTS:
                 layout = default_layout
@@ -374,12 +374,12 @@ Transcript:
                     "start_sec": sa,
                     "end_sec": sb,
                     "virality_score": score,
-                    "reason": str(item.get("reason") or "High-retention hook and payoff.").strip()[:180],
+                    "reason": strip_ai_slop(str(item.get("reason") or "High-retention hook and payoff."))[:180],
                     "suggested_layout": layout,
                     "highlight_words": [str(x) for x in (item.get("highlight_words") or [])][:6],
                     "hashtags": tags,
-                    "youtube_caption": str(item.get("youtube_caption") or clip_title).strip()[:300],
-                    "instagram_caption": str(item.get("instagram_caption") or f"{hook} — thoughts?").strip()[:300],
+                    "youtube_caption": strip_ai_slop(str(item.get("youtube_caption") or clip_title))[:300],
+                    "instagram_caption": strip_ai_slop(str(item.get("instagram_caption") or f"{hook}, thoughts?"))[:300],
                 }
             )
 

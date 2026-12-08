@@ -687,7 +687,10 @@ export const api = {
     return req<{
       ok: boolean;
       skill: SkillItem;
-      preset: { set_id: string; light: string; camera_presets: string[]; captionConfig: Partial<CaptionConfig> };
+      preset: { set_id: string; light: string; visual_style?: string; camera_presets: string[]; captionConfig: Partial<CaptionConfig> };
+      palette?: string[];
+      director_score?: DirectorScore;
+      metrics?: Record<string, unknown>;
     }>("/api/skills/from-reference", { method: "POST", body: fd });
   },
   deleteSkill: (id: string) => req<{ ok: boolean }>(`/api/skills/${id}`, { method: "DELETE" }),
@@ -886,6 +889,7 @@ export const api = {
     camera_preset?: string;
     light?: string;
     style?: string;
+    visual_style?: string;
     caption_text?: string;
     font?: string;
     scale?: number;

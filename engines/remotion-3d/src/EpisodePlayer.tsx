@@ -22,6 +22,7 @@ import {
   NOINK,
 } from "./actors";
 import { LIGHTS, LOOK } from "./lights";
+import { resolveGradeParams } from "./grade";
 import { TONE, CHAR } from "./shade";
 import { RoundfolkActor } from "./roundfolk";
 import type {
@@ -33,12 +34,24 @@ import type {
   HudBadge,
   CaptionConfig,
   FxConfig,
+  DirectorScore,
 } from "./types";
 import { DEFAULT_CAPTION_CONFIG, DEFAULT_FX_CONFIG } from "./types";
 
 function smootherstep(t: number): number {
   const x = Math.max(0, Math.min(1, t));
   return x * x * x * (x * (x * 6 - 15) + 10);
+}
+
+/** Ease-out with a subtle 7% anticipation pull before settling smoothly. */
+function anticipateEase(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  if (x < 0.08) {
+    const p = x / 0.08;
+    return -0.025 * Math.sin(p * Math.PI);
+  }
+  const u = (x - 0.08) / 0.92;
+  return 1 - Math.pow(1 - u, 3);
 }
 
 function hashSeed(str: string): number {
@@ -91,7 +104,7 @@ function computeCameraRig(
   t: number,
   kickX: number,
 ): { pos: Vec3; lookAt: Vec3; fov: number } {
-  const s = smootherstep(t);
+  const s = Math.max(-0.04, Math.min(1.04, anticipateEase(t) * 0.65 + smootherstep(t) * 0.35));
   const [fx, fy, fz] = focus;
   const headY = fy + 1.65;
 
@@ -478,23 +491,47 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
   );
 };
 
-/** Deterministic post FX. Every value is a pure function of the frame number. */
+/** Deterministic post FX + Director's Score modulation + Deadlock 2D rim/grade polish. */
 const FxLayer: React.FC<{
   fx: FxConfig;
   frame: number;
   localFrame: number;
   flashAtStart: boolean;
-}> = ({ fx, frame, localFrame, flashAtStart }) => {
+  visualStyle: string;
+  directorScore?: DirectorScore;
+}> = ({ fx, frame, localFrame, flashAtStart, visualStyle, directorScore }) => {
   const grainOffset = (frame * 37) % 220;
   const grainOffsetY = (frame * 61) % 220;
-  const flash = fx.flashOnCuts && localFrame < 2 ? 0.22 : flashAtStart && localFrame < 2 ? 0.92 : 0;
+  const scoreHints = `${directorScore?.texture || ""} ${directorScore?.effects || ""} ${directorScore?.depth || ""}`.toLowerCase();
+  const isDeadlock = visualStyle === "deadlock_2d";
+  const wantGrain = fx.filmGrain || isDeadlock || scoreHints.includes("grain") || scoreHints.includes("paper");
+  const wantVig = fx.vignette || isDeadlock || scoreHints.includes("vignette") || scoreHints.includes("haze");
+  const flash =
+    (fx.flashOnCuts || isDeadlock) && localFrame < 2
+      ? isDeadlock
+        ? 0.34
+        : 0.22
+      : flashAtStart && localFrame < 2
+      ? 0.92
+      : 0;
 
   return (
     <>
-      {fx.filmGrain && (
+      {isDeadlock && (
         <AbsoluteFill
           style={{
-            opacity: 0.07,
+            pointerEvents: "none",
+            boxShadow: "inset 0 0 90px rgba(220, 38, 38, 0.35)",
+            background:
+              "linear-gradient(180deg, rgba(15, 23, 42, 0.24) 0%, rgba(0, 0, 0, 0) 35%, rgba(127, 29, 29, 0.22) 100%)",
+          }}
+        />
+      )}
+      {wantGrain && (
+        <AbsoluteFill
+          style={{
+            pointerEvents: "none",
+            opacity: isDeadlock ? 0.08 : 0.045,
             mixBlendMode: "overlay",
             backgroundImage:
               "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='220' height='220' filter='url(%23n)' opacity='0.6'/></svg>\")",
@@ -502,17 +539,210 @@ const FxLayer: React.FC<{
           }}
         />
       )}
-      {fx.vignette && (
+      {wantVig && (
         <AbsoluteFill
           style={{
-            background:
-              "radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(0,0,0,0.28) 72%, rgba(0,0,0,0.58) 100%)",
+            pointerEvents: "none",
+            background: isDeadlock
+              ? "radial-gradient(ellipse at center, rgba(0,0,0,0) 34%, rgba(5,5,12,0.42) 70%, rgba(0,0,0,0.78) 100%)"
+              : "radial-gradient(ellipse at center, rgba(0,0,0,0) 44%, rgba(0,0,0,0.22) 74%, rgba(0,0,0,0.48) 100%)",
           }}
         />
       )}
-      {flash > 0 && <AbsoluteFill style={{ backgroundColor: "#ffffff", opacity: flash }} />}
+      {flash > 0 && (
+        <AbsoluteFill
+          style={{
+            pointerEvents: "none",
+            backgroundColor: isDeadlock ? "#FCA5A5" : "#ffffff",
+            opacity: flash,
+          }}
+        />
+      )}
     </>
   );
+};
+
+/** Nafay Coded 9:16 Style Overlays anchored outside caption & bottom HUD safe zones. */
+const StyleOverlayLayer: React.FC<{
+  visualStyle: string;
+  shot: ShotSpec;
+  title: string;
+  words: WordTiming[];
+  shotStartSec: number;
+  shotEndSec: number;
+  localFrame: number;
+  fps: number;
+}> = ({ visualStyle, shot, title, words, shotStartSec, shotEndSec, localFrame, fps }) => {
+  const pop = spring({
+    frame: localFrame,
+    fps: fps || 30,
+    config: { damping: 14, stiffness: 200, mass: 0.65 },
+  });
+  const slideY = (1 - pop) * 18;
+  const opacity = Math.min(1, localFrame / 5);
+
+  if (visualStyle === "chat_story") {
+    const shotWords = (words || [])
+      .filter((w) => w.s >= shotStartSec && w.s <= shotEndSec)
+      .map((w) => stripQuotes(w.w))
+      .slice(0, 14)
+      .join(" ");
+    const msg = shotWords || shot.beat_note || title;
+    const sender = shot.actors?.[0]?.cast_id || "Unknown";
+    return (
+      <div
+        style={{
+          position: "absolute",
+          top: "12%",
+          left: 44,
+          right: 44,
+          display: "flex",
+          flexDirection: "column",
+          gap: 10,
+          pointerEvents: "none",
+          zIndex: 22,
+          opacity,
+          transform: `translateY(${slideY}px)`,
+        }}
+      >
+        <div
+          style={{
+            alignSelf: "flex-start",
+            maxWidth: "82%",
+            background: "rgba(30, 41, 59, 0.92)",
+            border: "1.5px solid rgba(148, 163, 184, 0.35)",
+            borderRadius: "20px 20px 20px 6px",
+            padding: "14px 20px",
+            boxShadow: "0 14px 30px rgba(0,0,0,0.45)",
+          }}
+        >
+          <div style={{ fontSize: 18, fontWeight: 800, color: "#38BDF8", marginBottom: 4, textTransform: "uppercase" }}>
+            {sender}
+          </div>
+          <div style={{ fontSize: 28, fontWeight: 700, color: "#F8FAFC", lineHeight: 1.25 }}>
+            {msg}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (visualStyle === "versus_split") {
+    return (
+      <AbsoluteFill style={{ pointerEvents: "none", zIndex: 21 }}>
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            background:
+              "linear-gradient(90deg, rgba(14, 165, 233, 0.16) 0%, rgba(14, 165, 233, 0.04) 48%, rgba(239, 68, 68, 0.04) 52%, rgba(239, 68, 68, 0.18) 100%)",
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: "50%",
+            width: 3,
+            background: "rgba(255,255,255,0.45)",
+            boxShadow: "0 0 18px rgba(255,255,255,0.65)",
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            top: "14%",
+            left: "50%",
+            transform: `translate(-50%, 0) scale(${0.65 + 0.35 * pop})`,
+            width: 96,
+            height: 96,
+            borderRadius: "50%",
+            background: "#111827",
+            border: "4px solid #FACC15",
+            display: "grid",
+            placeItems: "center",
+            fontSize: 38,
+            fontWeight: 900,
+            color: "#FACC15",
+            boxShadow: "0 12px 32px rgba(0,0,0,0.65)",
+          }}
+        >
+          VS
+        </div>
+      </AbsoluteFill>
+    );
+  }
+
+  if (visualStyle === "evidence_board") {
+    return (
+      <AbsoluteFill style={{ pointerEvents: "none", zIndex: 21, opacity }}>
+        <svg viewBox="0 0 1080 540" style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "28%" }}>
+          <line x1="120" y1="120" x2="540" y2="260" stroke="#EF4444" strokeWidth="4" strokeDasharray="10 6" opacity="0.82" />
+          <line x1="940" y1="140" x2="540" y2="260" stroke="#EF4444" strokeWidth="4" strokeDasharray="10 6" opacity="0.82" />
+          <circle cx="120" cy="120" r="10" fill="#DC2626" stroke="#FEE2E2" strokeWidth="3" />
+          <circle cx="940" cy="140" r="10" fill="#DC2626" stroke="#FEE2E2" strokeWidth="3" />
+          <circle cx="540" cy="260" r="10" fill="#DC2626" stroke="#FEE2E2" strokeWidth="3" />
+        </svg>
+        <div
+          style={{
+            position: "absolute",
+            top: "8%",
+            left: "50%",
+            transform: `translate(-50%, ${slideY}px)`,
+            background: "rgba(24, 24, 27, 0.9)",
+            border: "2px solid #EF4444",
+            borderRadius: 10,
+            padding: "8px 20px",
+            color: "#FCA5A5",
+            fontSize: 22,
+            fontWeight: 900,
+            letterSpacing: "2px",
+            textTransform: "uppercase",
+          }}
+        >
+          CASE FILE // {shot.id.toUpperCase()}
+        </div>
+      </AbsoluteFill>
+    );
+  }
+
+  if (visualStyle === "creator_motion") {
+    return (
+      <div
+        style={{
+          position: "absolute",
+          top: "10%",
+          left: 40,
+          right: 40,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          pointerEvents: "none",
+          zIndex: 21,
+          opacity,
+          transform: `translateY(${slideY}px)`,
+        }}
+      >
+        <div
+          style={{
+            background: "rgba(15, 23, 42, 0.88)",
+            border: "2px solid #FF8B33",
+            borderRadius: 999,
+            padding: "8px 18px",
+            color: "#FFFFFF",
+            fontSize: 21,
+            fontWeight: 800,
+            boxShadow: "0 8px 20px rgba(0,0,0,0.45)",
+          }}
+        >
+          {shot.beat_note ? shot.beat_note.slice(0, 42) : title.slice(0, 42)}
+        </div>
+      </div>
+    );
+  }
+
+  return null;
 };
 
 
@@ -754,6 +984,15 @@ const WorldStage: React.FC<WorldStageProps> = ({
         shadow-camera-near={1}
         shadow-camera-far={70}
       />
+      <directionalLight
+        position={[
+          focus[0] - (sunPos[0] - focus[0]) * 0.75,
+          focus[1] + (sunPos[1] - focus[1]) * 0.55 + 4,
+          focus[2] - (sunPos[2] - focus[2]) * 0.75,
+        ]}
+        intensity={light === "golden" ? 1.1 : 0.7}
+        color={light === "golden" ? "#a5b4fc" : "#bae6fd"}
+      />
       <primitive object={setGroup} />
       {actorPlacements.map(({ actor, member, position }, idx) => {
         const actorSpeaking =
@@ -865,11 +1104,25 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
         }
       : { x: 0, y: 0 };
 
+  const activeVisualStyle = String(
+    activeShot.visual_style || blueprint.visual_style || blueprint.style || "roundfolk_3d",
+  );
+  const gradeTone = resolveGradeParams(
+    activeShot.light === "golden" ? "golden" : "day",
+    activeVisualStyle,
+    blueprint.director_score,
+  );
+  const deadlockFilter =
+    activeVisualStyle === "deadlock_2d"
+      ? `contrast(${gradeTone.vig[0] > 0.3 ? 1.18 : 1.12}) saturate(${gradeTone.sat[1]}) brightness(0.92)`
+      : undefined;
+
   return (
     <AbsoluteFill style={{ background: "#0B0D14", overflow: "hidden" }}>
       <AbsoluteFill
         style={{
           transform: `translate(${shake.x}px, ${shake.y}px) scale(${punch})`,
+          filter: deadlockFilter,
         }}
       >
         <ThreeCanvas
@@ -893,7 +1146,24 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
           />
         </ThreeCanvas>
       </AbsoluteFill>
-      <FxLayer fx={fx} frame={frame} localFrame={localFrame} flashAtStart={activeShot.flash_at_start} />
+      <FxLayer
+        fx={fx}
+        frame={frame}
+        localFrame={localFrame}
+        flashAtStart={activeShot.flash_at_start}
+        visualStyle={activeVisualStyle}
+        directorScore={blueprint.director_score}
+      />
+      <StyleOverlayLayer
+        visualStyle={activeVisualStyle}
+        shot={activeShot}
+        title={blueprint.title}
+        words={words}
+        shotStartSec={shotStartSec}
+        shotEndSec={shotEndSec}
+        localFrame={localFrame}
+        fps={fpsSafe}
+      />
       <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} />
       {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} />}
     </AbsoluteFill>

@@ -150,6 +150,7 @@ class RenderStillRequest(BaseModel):
     camera_preset: str = "tracking_side"
     light: str = "day"
     style: str = "roundfolk_3d"
+    visual_style: str | None = None
     caption_text: str = ""
     font: str = "Poppins ExtraBold"
     scale: float = 0.6
@@ -1471,9 +1472,15 @@ def api_render_still(req: RenderStillRequest):
             frame_idx = (a + b) // 2
 
         blueprint = dict(blueprint)
+        chosen_vs = str(req.visual_style or req.style or blueprint.get("visual_style") or blueprint.get("style") or "roundfolk_3d")
+        blueprint["visual_style"] = chosen_vs
         blueprint["set_id"] = _map_still_set(str(blueprint.get("set_id") or "office_interior"))
         blueprint["shots"] = [
-            {**s, "set_id": _map_still_set(str(s.get("set_id") or blueprint["set_id"]))}
+            {
+                **s,
+                "set_id": _map_still_set(str(s.get("set_id") or blueprint["set_id"])),
+                "visual_style": str(req.visual_style or s.get("visual_style") or chosen_vs),
+            }
             for s in shots
         ]
 
@@ -1512,10 +1519,12 @@ def api_render_still(req: RenderStillRequest):
         cam = req.camera_preset if req.camera_preset in ASSET_CATALOG["camera_presets"] else "tracking_side"
         light = req.light if req.light in ASSET_CATALOG["lighting_presets"] else "day"
 
+        chosen_vs = str(req.visual_style or req.style or "roundfolk_3d")
         blueprint = {
             "title": "Shot Still Preview",
             "set_id": mapped_set,
             "style": req.style or "roundfolk_3d",
+            "visual_style": chosen_vs,
             "fps": 30,
             "total_frames": 90,
             "aspect": "9:16",
@@ -1527,6 +1536,7 @@ def api_render_still(req: RenderStillRequest):
                     "a": 0,
                     "b": 90,
                     "set_id": mapped_set,
+                    "visual_style": chosen_vs,
                     "light": light,
                     "camera_preset": cam,
                     "camera_roll_deg": 0.0,

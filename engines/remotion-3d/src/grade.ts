@@ -166,11 +166,30 @@ export const GRADE_GOLDEN2: GradeParams = {
   tintS: [0.02, 0.002], tintM: [0, 0], tintH: [-0.012, 0.006],
   vig: [0.2, 0.4],
 };
+export const GRADE_DEADLOCK: GradeParams = {
+  ky: [0, 0.06, 0.22, 0.55, 0.85, 0.96, 1],
+  sat: [0.78, 0.96, 1.18],
+  tintS: [0.025, 0.028], tintM: [0.01, 0.004], tintH: [-0.01, 0.015],
+  vig: [0.34, 0.32],
+};
 export const GRADES: Record<"day" | "golden", GradeParams> = { day: GRADE_DAY2, golden: GRADE_GOLDEN2 };
-/** One strength (0..1, the effect's `amount`) per preset, set against the NEW world (bridge_world, 2026-10-31): full-strength
- *  presets overshot (day median Y' .59-.67 vs target .571, golden .58 vs .52); day 0.65 / golden 0.45 land at
- *  .54-.62 / ~.52. Re-fit the presets (grade.md 5.C) after the merge and raise these again. */
 export const GRADE_STRENGTH: Record<"day" | "golden", number> = { day: 1, golden: 1 };
+
+/** Compute a shot grade modulated by Director's Score cues and active visual style. */
+export function resolveGradeParams(
+  light: "day" | "golden",
+  visualStyle?: string,
+  score?: { light?: string; effects?: string; depth?: string } | null,
+): GradeParams {
+  const base = visualStyle === "deadlock_2d" ? GRADE_DEADLOCK : GRADES[light];
+  const fxText = `${score?.light || ""} ${score?.effects || ""} ${score?.depth || ""}`.toLowerCase();
+  const boostVig = fxText.includes("vignette") || fxText.includes("shadow") ? 0.06 : 0;
+  return {
+    ...base,
+    vig: [Math.min(0.48, base.vig[0] + boostVig), base.vig[1]],
+  };
+}
+
 /** Apply the preset of a light to the effect (only touches uniforms when the light changes). */
 export function gradeFor(fx: GradeEffect, light: "day" | "golden") {
   const tag = fx as unknown as { _light?: string };
