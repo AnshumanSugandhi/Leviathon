@@ -219,6 +219,7 @@ def _write_props(
     job_dir: Path,
     master_wav: str = "",
     reset_style: bool = False,
+    caption_config: dict[str, Any] | None = None,
 ) -> Path:
     """Write remotion_props.json + mix.wav from a validated blueprint and word timeline."""
     job_dir = Path(job_dir)
@@ -236,6 +237,10 @@ def _write_props(
                 fx = old["fxConfig"]
         except Exception:
             pass
+    # Layer 03 caption studio choices are authoritative: burn them from the first render instead
+    # of waiting for a post-render Frame Editor restyle.
+    if isinstance(caption_config, dict) and caption_config:
+        caption = {**caption, **{k: v for k, v in caption_config.items() if v is not None}}
     props_file.write_text(
         json.dumps(
             {
@@ -340,13 +345,17 @@ def save_episode_blueprint(
     words: list[dict[str, Any]],
     job_dir: Path,
     master_wav: str = "",
+    caption_config: dict[str, Any] | None = None,
 ) -> Path:
     """Persist a re-synced blueprint to episode.json + remotion_props.json (keeps caption/FX styles)."""
     job_dir = Path(job_dir)
     (job_dir / "episode.json").write_text(
         json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8"
     )
-    return _write_props(blueprint, words, job_dir, master_wav=master_wav, reset_style=False)
+    return _write_props(
+        blueprint, words, job_dir, master_wav=master_wav, reset_style=False,
+        caption_config=caption_config,
+    )
 
 
 def render_blueprint(
@@ -360,6 +369,7 @@ def render_blueprint(
     on_stage: Callable[[str], None] | None = None,
     voiceovers: list[dict[str, Any]] | None = None,
     aligner: str = "custom-vo",
+    caption_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Render an already-directed (optionally hand-edited) episode.json without re-running the LLM."""
     job_dir = Path(job_dir).resolve()
@@ -375,7 +385,10 @@ def render_blueprint(
             (job_dir / "episode.json").write_text(
                 json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8"
             )
-    _write_props(blueprint, words, job_dir, master_wav=master_wav, reset_style=False)
+    _write_props(
+        blueprint, words, job_dir, master_wav=master_wav, reset_style=False,
+        caption_config=caption_config,
+    )
     return render_from_props(
         job_dir=job_dir,
         quality=quality,
@@ -498,6 +511,7 @@ def render_episode(
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
     aligner: str = "custom-vo",
+    caption_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     job_dir = Path(job_dir).resolve()
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -541,7 +555,7 @@ def render_episode(
     if on_progress:
         on_progress(0.28)
 
-    _write_props(blueprint, words, job_dir, master_wav=master_wav, reset_style=True)
+    _write_props(blueprint, words, job_dir, master_wav=master_wav, reset_style=True, caption_config=caption_config)
     def _scaled(f: float) -> None:
         # Re-map render progress (0..1) into the Layer 3 slice of the job progress bar.
         if on_progress:

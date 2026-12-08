@@ -115,6 +115,7 @@ def run_pipeline(job: dict[str, Any]) -> None:
             master_wav=vo["master_wav"],
             on_progress=lambda f: _update(progress=LAYER3_START + LAYER3_SPAN * f),
             on_stage=lambda s: _update(stage=f"Layer 3 - {s}"),
+            caption_config=o.get("caption_config") or None,
         )
         job["layers"]["visuals"].update(
             status="done",

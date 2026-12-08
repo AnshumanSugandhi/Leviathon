@@ -78,7 +78,7 @@ EDGE_CAST_VOICES_HI = {
     "viraj": "hi-IN-MadhurNeural",
     "narrator": "hi-IN-MadhurNeural",
     "boss": "en-IN-PrabhatNeural",
-    "coworker": "hi-IN-SwaraNeural",
+    "coworker": "en-IN-PrabhatNeural",
     "female": "hi-IN-SwaraNeural",
 }
 
@@ -87,7 +87,7 @@ EDGE_CAST_VOICES_EN = {
     "viraj": "en-US-AndrewNeural",
     "narrator": "en-US-AndrewNeural",
     "boss": "en-IN-PrabhatNeural",
-    "coworker": "en-IN-NeerjaNeural",
+    "coworker": "en-US-GuyNeural",
     "female": "en-IN-NeerjaNeural",
 }
 

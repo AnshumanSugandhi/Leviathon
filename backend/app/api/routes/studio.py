@@ -103,6 +103,7 @@ class RunJobRequest(BaseModel):
     speaker_map: dict[str, str] | None = None
     script: dict[str, Any] | None = None
     notes: str | None = None
+    caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
 
 
 class Layer3DirectRequest(BaseModel):
@@ -113,6 +114,7 @@ class Layer3RenderRequest(BaseModel):
     episode: dict[str, Any] | None = None  # optionally hand-edited blueprint
     quality: str = "hd"
     render_mode: str = "auto"  # auto | local | colab | kaggle
+    caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
 
 
 class Layer4Request(BaseModel):
@@ -140,6 +142,7 @@ class CreateJobRequest(BaseModel):
     tts_engine: str = "auto"  # auto | edge | xtts_v2 | indic_parler | elevenlabs
     script: dict[str, Any] | None = None
     notes: str = ""
+    caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
     run: bool = True  # when false, create a draft job record without running the pipeline
 
 
@@ -469,6 +472,9 @@ def api_run_job(job_id: str, req: RunJobRequest):
         job["speaker_map"] = req.speaker_map
     if req.tts_engine is not None:
         o["tts_engine"] = req.tts_engine
+    if req.caption_config is not None:
+        o["caption_config"] = req.caption_config
+        job["options"]["caption_config"] = req.caption_config
     if req.script is not None and isinstance(req.script, dict) and req.script.get("scenes"):
         sb = dict(req.script)
         sb["scenes"] = _normalize_scenes(sb["scenes"])
@@ -839,6 +845,10 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
 
     render_mode = req.render_mode if req.render_mode != "auto" else "auto"
     aspect = str(job["options"].get("aspect") or "9:16")
+    if req.caption_config is not None:
+        # Persist the Layer 03 caption choice so a later "Run All" / re-render keeps it.
+        job["options"]["caption_config"] = req.caption_config
+    caption_config = job["options"].get("caption_config") or None
 
     words_file = jdir / "words.json"
     words: list[dict[str, Any]] = []
@@ -905,6 +915,7 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
             on_stage=lambda s: _update(stage=f"Layer 3 - {s}"),
             voiceovers=voiceovers,
             aligner=str(job["layers"]["voice"].get("engine") or "custom-vo"),
+            caption_config=caption_config,
         )
         job["layers"]["visuals"].update(
             status="done",

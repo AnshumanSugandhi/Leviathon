@@ -4,6 +4,8 @@ import {
   type AssetCatalog,
   type BlueprintActor,
   type BlueprintShot,
+  type CaptionConfig,
+  type CaptionStyle,
   type EpisodeBlueprint,
   type HookOption,
   type PublishPack,
@@ -33,6 +35,125 @@ const CAST_ROLES: Array<{ id: string; label: string; hint: string }> = [
   { id: "boss", label: "Boss", hint: "Authority · navy outfit" },
   { id: "coworker", label: "Coworker", hint: "Side character · green outfit" },
 ];
+
+/** Mirrors engines/remotion-3d/src/types.ts DEFAULT_CAPTION_CONFIG. */
+const DEFAULT_CAPTION: CaptionConfig = {
+  enabled: true,
+  position: "bottom",
+  bottomPct: 15,
+  style: "pill",
+  fontSize: 52,
+  highlightColor: "#FACC15",
+};
+
+const CAPTION_STYLES: Array<{ id: CaptionStyle; name: string; hint: string }> = [
+  { id: "pill", name: "Dark Pill", hint: "Translucent rounded box · white bold" },
+  { id: "bold", name: "MrBeast Bold", hint: "Thick stroke · no box · punchy caps" },
+  { id: "karaoke", name: "Karaoke Box", hint: "Accent fills only the spoken word" },
+  { id: "minimal", name: "Clean Minimal", hint: "Crisp shadow · subtle lower-third" },
+];
+
+const CAPTION_COLORS: Array<{ hex: string; label: string }> = [
+  { hex: "#FACC15", label: "Yellow" },
+  { hex: "#FF8B33", label: "Brand Orange" },
+  { hex: "#22C55E", label: "Green" },
+  { hex: "#38BDF8", label: "Cyan" },
+  { hex: "#FFFFFF", label: "White" },
+];
+
+const CAPTION_SAMPLE = ["BUNTY", "NE", "KAHA"];
+
+/** Vertical placement shared by the mini preview and (identically) the burned-in CaptionBar. */
+function captionPlacement(cfg: CaptionConfig): React.CSSProperties {
+  if (cfg.position === "top") return { top: `${cfg.bottomPct}%` };
+  if (cfg.position === "middle") return { top: "50%", transform: "translateY(-50%)" };
+  return { bottom: `${cfg.bottomPct}%` };
+}
+
+/** Live sample of the burned-in caption styling (mirrors EpisodePlayer's CaptionBar CSS). */
+const CaptionSample: React.FC<{ cfg: CaptionConfig; px: number }> = ({ cfg, px }) => {
+  const size = Math.max(9, Math.round(px));
+  const activeIdx = CAPTION_SAMPLE.length - 1;
+  const isKaraoke = cfg.style === "karaoke";
+  const isMinimal = cfg.style === "minimal";
+  const isBold = cfg.style === "bold";
+  const isPill = cfg.style === "pill";
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        justifyContent: "center",
+        alignItems: "center",
+        columnGap: Math.max(3, size * 0.24),
+        rowGap: Math.max(2, size * 0.1),
+        maxWidth: "94%",
+        width: "fit-content",
+        margin: "0 auto",
+        ...(isPill
+          ? {
+              background: "rgba(11, 13, 20, 0.72)",
+              padding: `${Math.max(3, size * 0.16)}px ${Math.max(7, size * 0.38)}px`,
+              borderRadius: Math.max(7, size * 0.3),
+            }
+          : { padding: `${Math.max(2, size * 0.12)}px ${Math.max(4, size * 0.24)}px` }),
+      }}
+    >
+      {CAPTION_SAMPLE.map((word, idx) => {
+        const isCurrent = idx === activeIdx;
+        if (isKaraoke) {
+          return (
+            <span
+              key={word}
+              style={{
+                fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+                fontWeight: 800,
+                fontSize: size,
+                lineHeight: 1.15,
+                textTransform: "uppercase",
+                color: isCurrent ? "#0B0D14" : "#FFFFFF",
+                background: isCurrent ? cfg.highlightColor : "rgba(11, 13, 20, 0.62)",
+                padding: `${Math.max(1, size * 0.05)}px ${Math.max(4, size * 0.26)}px`,
+                borderRadius: Math.max(5, size * 0.18),
+                opacity: isCurrent ? 1 : 0.7,
+                WebkitTextStroke: isCurrent ? "0" : `${Math.max(1, size * 0.05)}px rgba(11,13,20,0.85)`,
+                boxShadow: isCurrent ? `0 0 ${Math.max(8, size * 0.5)}px ${cfg.highlightColor}55` : "none",
+              }}
+            >
+              {word}
+            </span>
+          );
+        }
+        return (
+          <span
+            key={word}
+            style={{
+              fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+              fontWeight: isMinimal ? 700 : 900,
+              fontSize: isCurrent ? size * 1.06 : size,
+              lineHeight: 1.15,
+              textTransform: isMinimal ? "none" : "uppercase",
+              letterSpacing: isBold ? Math.max(0.4, size * 0.03) : 0,
+              color: isCurrent ? cfg.highlightColor : isMinimal ? "rgba(255,255,255,0.94)" : "#FFFFFF",
+              WebkitTextStroke: isBold
+                ? `${Math.max(1, Math.round(size * 0.09))}px #0B0D14`
+                : isMinimal
+                  ? "0"
+                  : `${Math.max(1, Math.round(size * 0.06))}px #0B0D14`,
+              textShadow: isBold
+                ? "0 6px 16px rgba(0,0,0,0.95)"
+                : isMinimal
+                  ? "0 1px 6px rgba(0,0,0,0.75)"
+                  : "0 4px 12px rgba(0,0,0,0.85)",
+            }}
+          >
+            {word}
+          </span>
+        );
+      })}
+    </div>
+  );
+};
 
 const SKILL_GROUPS: Array<{ key: string; label: string }> = [
   { key: "animation", label: "Animation Engines" },
@@ -160,6 +281,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [quality, setQuality] = useState<"draft" | "hd">("draft");
   const [renderMode, setRenderMode] = useState<"auto" | "local" | "kaggle" | "colab">("auto");
   const [videoBust, setVideoBust] = useState(() => Date.now());
+  const [caption, setCaption] = useState<CaptionConfig>({ ...DEFAULT_CAPTION });
 
   // Layer 04 state
   const [thumbnailText, setThumbnailText] = useState("");
@@ -249,6 +371,9 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (!blueprintDirty && activeJob.blueprint?.shots?.length) {
       setBlueprint(activeJob.blueprint);
     }
+    if (activeJob.options?.caption_config) {
+      setCaption((c) => ({ ...c, ...(activeJob.options?.caption_config || {}) }));
+    }
     if (!thumbDirty) {
       const tt = activeJob.thumbnail_text || activeJob.script?.thumbnail_text || "";
       if (tt) setThumbnailText(tt);
@@ -286,6 +411,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setBlueprintDirty(false);
     setQuality((job.options?.quality as "draft" | "hd") || "draft");
     setRenderMode((job.options?.render_mode as typeof renderMode) || "auto");
+    setCaption({ ...DEFAULT_CAPTION, ...(job.options?.caption_config || {}) });
     setThumbnailText(job.thumbnail_text || job.script?.thumbnail_text || "");
     setThumbUrl(job.thumbnail_url || "");
     setThumbDirty(false);
@@ -420,6 +546,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       tts_engine: ttsEngine,
       script: scenes.length > 0 ? { title: scriptTitle || topic, thumbnail_text: thumbnailText, scenes } : undefined,
       notes,
+      caption_config: caption,
       run: false,
     });
     setStudioJobId(job.id);
@@ -787,6 +914,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         episode: blueprint || undefined,
         quality,
         render_mode: renderMode,
+        caption_config: caption,
       });
       if (res.blueprint) setBlueprint(res.blueprint);
       setBlueprintDirty(false);
@@ -928,6 +1056,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           tts_engine: ttsEngine,
           script: payloadScript,
           notes,
+          caption_config: caption,
         });
         onLaunched(job);
         notify(`Running all 5 layers for "${job.title}" (${quality.toUpperCase()}).`, "ok");
@@ -946,6 +1075,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           tts_engine: ttsEngine,
           script: payloadScript,
           notes,
+          caption_config: caption,
           run: true,
         });
         setStudioJobId(job.id);
@@ -1912,6 +2042,129 @@ export const StudioWorkspace: React.FC<Props> = ({
               title="Render 3D Video"
               sub="Choose Draft (0.5x fast review) or HD (1.0x final 1080×1920) on Kaggle/Colab GPU or local Remotion."
             >
+              {/* ------------------------------------------------ caption studio */}
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <strong style={{ fontSize: 12.5 }}>Caption Style</strong>
+                <span className="tiny">Burned into the render · no Frame Editor pass needed</span>
+              </div>
+
+              <div className="caption-grid" style={{ marginBottom: 14 }}>
+                {CAPTION_STYLES.map((st) => {
+                  const isActive = caption.style === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      className={`caption-card${isActive ? " active" : ""}`}
+                      onClick={() => setCaption((c) => ({ ...c, style: st.id }))}
+                      title={st.hint}
+                    >
+                      <div className="caption-card-frame">
+                        <CaptionSample cfg={{ ...caption, style: st.id }} px={13} />
+                      </div>
+                      <div className="caption-card-name">
+                        <span>{st.name}</span>
+                        {isActive && <Dot state="ok" />}
+                      </div>
+                      <span className="tiny" style={{ lineHeight: 1.4 }}>{st.hint}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="row" style={{ flexWrap: "wrap", gap: 16, alignItems: "flex-start", marginBottom: 16 }}>
+                <div style={{ flex: 1, minWidth: 190 }}>
+                  <label className="field">Position</label>
+                  <div className="toggle" style={{ marginBottom: 12 }}>
+                    {(["bottom", "middle", "top"] as const).map((p) => (
+                      <button
+                        key={p}
+                        className={caption.position === p ? "active" : ""}
+                        onClick={() => setCaption((c) => ({ ...c, position: p }))}
+                      >
+                        {p === "bottom" ? "Bottom" : p === "middle" ? "Middle" : "Top"}
+                      </button>
+                    ))}
+                  </div>
+
+                  <Field label={`Vertical offset · ${caption.bottomPct}%`}>
+                    <input
+                      type="range"
+                      min={8}
+                      max={35}
+                      step={1}
+                      value={caption.bottomPct}
+                      disabled={caption.position === "middle"}
+                      onChange={(e) => setCaption((c) => ({ ...c, bottomPct: Number(e.target.value) }))}
+                    />
+                  </Field>
+
+                  <Field label="Highlight color">
+                    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                      {CAPTION_COLORS.map((col) => (
+                        <button
+                          key={col.hex}
+                          type="button"
+                          className={`caption-swatch${caption.highlightColor.toUpperCase() === col.hex ? " active" : ""}`}
+                          style={{ background: col.hex }}
+                          onClick={() => setCaption((c) => ({ ...c, highlightColor: col.hex }))}
+                          title={`${col.label} ${col.hex}`}
+                          aria-label={`${col.label} highlight`}
+                        />
+                      ))}
+                    </div>
+                  </Field>
+
+                  <Field label={`Font size · ${caption.fontSize}px`}>
+                    <input
+                      type="range"
+                      min={42}
+                      max={64}
+                      step={1}
+                      value={caption.fontSize}
+                      onChange={(e) => setCaption((c) => ({ ...c, fontSize: Number(e.target.value) }))}
+                    />
+                  </Field>
+
+                  <div className="toggle" style={{ marginTop: 4 }}>
+                    <button
+                      className={caption.enabled ? "active" : ""}
+                      onClick={() => setCaption((c) => ({ ...c, enabled: !c.enabled }))}
+                    >
+                      {caption.enabled ? "Captions On" : "Captions Off"}
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ width: 174, flexShrink: 0 }}>
+                  <label className="field">9:16 safe-zone preview</label>
+                  <div className="caption-safe-frame" style={{ opacity: caption.enabled ? 1 : 0.55 }}>
+                    <div className="caption-safe-band" style={{ top: 0, height: "8%" }} />
+                    <div className="caption-safe-band" style={{ bottom: 0, height: "10%" }} />
+                    <div
+                      className="caption-safe-guide"
+                      style={{ top: caption.position === "bottom" ? `${100 - Math.max(8, Math.min(35, caption.bottomPct))}%` : "8%" }}
+                    />
+                    {caption.enabled && (
+                      <div
+                        style={{
+                          position: "absolute",
+                          left: 0,
+                          right: 0,
+                          ...captionPlacement(caption),
+                          display: "flex",
+                          justifyContent: "center",
+                          padding: "0 6%",
+                        }}
+                      >
+                        <CaptionSample cfg={caption} px={caption.fontSize * 0.26} />
+                      </div>
+                    )}
+                    <span className="caption-safe-tag">9:16 · {caption.position}</span>
+                  </div>
+                </div>
+              </div>
+
               <div className="row" style={{ flexWrap: "wrap", gap: 14, marginBottom: 14 }}>
                 <div>
                   <label className="field">Render quality</label>

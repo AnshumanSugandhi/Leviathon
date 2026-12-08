@@ -157,6 +157,7 @@ export interface StudioJob {
     tts_engine?: string;
     notes?: string;
     speaker_map?: Record<string, string>;
+    caption_config?: Partial<CaptionConfig>;
   };
   script?: ScriptData | null;
   blueprint?: EpisodeBlueprint | null;
@@ -259,6 +260,11 @@ export interface FxConfig {
   impactShake: boolean;
 }
 
+/** Layer 03 caption studio choice carried on job create / run / Layer 3 render calls. */
+export interface CaptionStudioPayload {
+  caption_config?: Partial<CaptionConfig>;
+}
+
 export interface Annotation {
   id: string;
   frame: number;
@@ -339,9 +345,9 @@ export const api = {
   deleteSkill: (id: string) => req<{ ok: boolean }>(`/api/skills/${id}`, { method: "DELETE" }),
   listJobs: () => req<{ jobs: StudioJob[] }>("/api/jobs"),
   getJob: (id: string) => req<StudioJob>(`/api/jobs/${id}`),
-  createJob: (payload: Record<string, unknown>) =>
+  createJob: (payload: Record<string, unknown> & CaptionStudioPayload) =>
     req<{ ok: boolean; job: StudioJob; draft?: boolean }>("/api/jobs", jsonInit(payload)),
-  runJob: (jobId: string, payload: Record<string, unknown>) =>
+  runJob: (jobId: string, payload: Record<string, unknown> & CaptionStudioPayload) =>
     req<{ ok: boolean; job: StudioJob }>(`/api/jobs/${jobId}/run`, jsonInit(payload)),
   hooks: (payload: Record<string, unknown>) =>
     req<{ hooks: HookOption[]; model: string; provider: string; tokens: number }>("/api/hooks", jsonInit(payload)),
@@ -425,7 +431,10 @@ export const api = {
       meta: Record<string, unknown>;
       catalog?: AssetCatalog;
     }>(`/api/jobs/${jobId}/layer3-direct`, jsonInit(payload)),
-  layer3Render: (jobId: string, payload: Record<string, unknown>) =>
+  layer3Render: (
+    jobId: string,
+    payload: { episode?: EpisodeBlueprint; quality?: string; render_mode?: string } & CaptionStudioPayload,
+  ) =>
     req<{
       ok: boolean;
       job_id: string;

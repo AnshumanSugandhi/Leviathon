@@ -294,7 +294,8 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
         ? { top: "50%", transform: "translateY(-50%)" }
         : { bottom: `${bottomPct}%` };
 
-  const baseFont = Math.min(42, Math.max(18, fontSize || 42));
+  // Layer 03 / Frame Editor expose 24-92px; keep the burned-in captions honest instead of capping at 42.
+  const baseFont = Math.min(92, Math.max(20, fontSize || 42));
   const isKaraoke = style === "karaoke";
   const isMinimal = style === "minimal";
   const isBold = style === "bold";
