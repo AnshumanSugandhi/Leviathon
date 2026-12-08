@@ -148,6 +148,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [voiceEngine, setVoiceEngine] = useState("");
   const [voiceDuration, setVoiceDuration] = useState(0);
   const [wordsCount, setWordsCount] = useState(0);
+  const [words, setWords] = useState<Array<{ w: string; s: number; e: number; speaker?: string }>>([]);
   const [audioBust, setAudioBust] = useState(() => Date.now());
   const [retakingIdx, setRetakingIdx] = useState<number | null>(null);
   const customVoInputRef = useRef<HTMLInputElement | null>(null);
@@ -315,6 +316,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setVoiceEngine("");
     setVoiceDuration(0);
     setWordsCount(0);
+    setWords([]);
     setBlueprint(null);
     setBlueprintDirty(false);
     setThumbnailText("");
@@ -330,6 +332,24 @@ export const StudioWorkspace: React.FC<Props> = ({
     setSeoDirty(false);
     notify("Started a fresh 5-layer episode draft.", "ok");
   };
+
+  const sceneWindows = useMemo(() => {
+    let cursor = 0;
+    return scenes.map((sc, idx) => {
+      const vo = voiceovers.find((v) => v.scene === idx + 1) || voiceovers[idx];
+      const dur = Number(vo?.duration || sc.duration || 4.0);
+      const start = cursor;
+      const end = cursor + dur;
+      cursor = end;
+      return {
+        sceneNum: idx + 1,
+        speaker: String(sc.speaker || vo?.speaker || "narrator"),
+        voiceover: String(sc.voiceover || "").trim(),
+        start,
+        end,
+      };
+    });
+  }, [scenes, voiceovers]);
 
   const speakers = useMemo(
     () => Array.from(new Set(voices.map((v) => v.speaker))).sort(),
@@ -585,6 +605,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       setMasterAudioUrl(res.audio_url || "");
       setVoiceEngine(res.engine || "");
       setVoiceDuration(res.duration || 0);
+      setWords(res.words || []);
       setWordsCount((res.words || []).length);
       setAudioBust(Date.now());
       onRefreshJobs?.();
@@ -615,6 +636,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       setMasterAudioUrl(res.audio_url || "");
       setVoiceEngine(res.engine || "");
       setVoiceDuration(res.duration || 0);
+      setWords(res.words || []);
       setWordsCount((res.words || []).length);
       setAudioBust(Date.now());
       onRefreshJobs?.();
@@ -643,6 +665,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       setMasterAudioUrl(res.audio_url || "");
       setVoiceEngine(res.engine || "custom-vo");
       setVoiceDuration(res.duration || 0);
+      setWords(res.words || []);
       setWordsCount((res.words || []).length);
       setAudioBust(Date.now());
       onRefreshJobs?.();
@@ -1692,14 +1715,46 @@ export const StudioWorkspace: React.FC<Props> = ({
                     const shotSet = shot.set_id || blueprint.set_id;
                     const anchors = catalog.sets[shotSet]?.anchors || catalog.sets[blueprint.set_id]?.anchors || [];
                     const fps = blueprint.fps || 30;
+                    const shotStart = shot.a / fps;
+                    const shotEnd = shot.b / fps;
+                    const overlappingScenes = sceneWindows.filter(
+                      (sw) => Math.min(shotEnd, sw.end) - Math.max(shotStart, sw.start) > 0.15 && sw.voiceover,
+                    );
+                    const matchedScenes =
+                      overlappingScenes.length > 0
+                        ? overlappingScenes
+                        : sceneWindows[sIdx]?.voiceover && blueprint.shots.length === sceneWindows.length
+                          ? [sceneWindows[sIdx]]
+                          : [];
+                    const shotWords = words.filter((w) => w.s >= shotStart - 0.02 && w.e <= shotEnd + 0.02);
+                    const scriptSpeaker =
+                      matchedScenes[0]?.speaker ||
+                      shotWords.find((w) => w.speaker)?.speaker ||
+                      shot.actors?.[0]?.cast_id ||
+                      "narrator";
+                    const scriptLine =
+                      matchedScenes.length > 0
+                        ? matchedScenes.map((sw) => sw.voiceover).join(" ")
+                        : shotWords.map((w) => w.w).join(" ").trim();
+                    const hudBadge = shot.hud_badge;
+                    const hudText = hudBadge
+                      ? typeof hudBadge.to === "number"
+                        ? `${hudBadge.prefix || ""}${hudBadge.from ?? 0}→${hudBadge.to}${hudBadge.suffix || ""}`
+                        : hudBadge.value_text || ""
+                      : "";
                     return (
                       <div key={shot.id || sIdx} className="shot-card">
                         <div className="row-between" style={{ marginBottom: 8 }}>
-                          <div className="row" style={{ gap: 8 }}>
+                          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                             <Pill tone="accent">{shot.id}</Pill>
                             <span className="tiny">
                               {(shot.a / fps).toFixed(1)}s – {(shot.b / fps).toFixed(1)}s (f{shot.a}–{shot.b})
                             </span>
+                            {hudBadge && (
+                              <Pill tone={hudBadge.tone === "bad" ? "err" : hudBadge.tone === "good" ? "ok" : "warn"}>
+                                HUD: {hudBadge.label}{hudText ? ` · ${hudText}` : ""}
+                              </Pill>
+                            )}
                           </div>
                           <div className="row" style={{ gap: 10 }}>
                             <label className="tiny row" style={{ gap: 4, cursor: "pointer" }}>
@@ -1722,6 +1777,28 @@ export const StudioWorkspace: React.FC<Props> = ({
                             </label>
                           </div>
                         </div>
+
+                        {scriptLine && (
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              gap: 8,
+                              padding: "7px 10px",
+                              marginBottom: 10,
+                              borderRadius: 8,
+                              background: "rgba(255, 255, 255, 0.04)",
+                              borderLeft: "3px solid var(--brand, #E05A36)",
+                            }}
+                          >
+                            <span style={{ flexShrink: 0 }}>
+                              <Pill tone="accent">{scriptSpeaker}</Pill>
+                            </span>
+                            <span style={{ fontSize: 12.5, lineHeight: 1.4, color: "var(--text, #f4f4f6)", fontStyle: "italic" }}>
+                              “{scriptLine}”
+                            </span>
+                          </div>
+                        )}
 
                         <div className="grid-3" style={{ marginBottom: 8 }}>
                           <div>

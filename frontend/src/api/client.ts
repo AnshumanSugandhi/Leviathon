@@ -71,6 +71,16 @@ export interface BlueprintActor {
   facing?: string;
 }
 
+export interface BlueprintHudBadge {
+  label: string;
+  value_text?: string;
+  from?: number;
+  to?: number;
+  prefix?: string;
+  suffix?: string;
+  tone?: "good" | "bad" | "gold" | "info";
+}
+
 export interface BlueprintShot {
   id: string;
   a: number;
@@ -88,6 +98,7 @@ export interface BlueprintShot {
   actors: BlueprintActor[];
   sfx?: string[];
   beat_note?: string;
+  hud_badge?: BlueprintHudBadge | null;
 }
 
 export interface BlueprintCastMember {
@@ -367,7 +378,7 @@ export const api = {
       job_id: string;
       engine: string;
       duration: number;
-      words: Array<{ w: string; s: number; e: number }>;
+      words: Array<{ w: string; s: number; e: number; speaker?: string }>;
       voiceovers: VoiceoverScene[];
       scene_audio_urls: string[];
       master_wav: string;
@@ -382,7 +393,7 @@ export const api = {
       retake_index: number;
       engine: string;
       duration: number;
-      words: Array<{ w: string; s: number; e: number }>;
+      words: Array<{ w: string; s: number; e: number; speaker?: string }>;
       voiceovers: VoiceoverScene[];
       scene_audio_urls: string[];
       master_wav: string;
@@ -396,7 +407,7 @@ export const api = {
       job_id: string;
       engine: string;
       duration: number;
-      words: Array<{ w: string; s: number; e: number }>;
+      words: Array<{ w: string; s: number; e: number; speaker?: string }>;
       voiceovers: VoiceoverScene[];
       master_wav: string;
       audio_url: string;
