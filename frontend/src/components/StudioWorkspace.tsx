@@ -9,6 +9,7 @@ import {
   type CaptionStyle,
   type ChannelId,
   type ChannelPresetsMap,
+  type DirectorScore,
   type EpisodeBlueprint,
   type HookOption,
   type PublishPack,
@@ -19,6 +20,9 @@ import {
 } from "../api/client";
 import { Bar, Btn, Card, Dot, Empty, Field, LayerRail, Pill, Spinner, fmtTime, statusClass } from "./ui";
 import { PublishModal } from "./PublishModal";
+import { AssetPreviewPicker, type ShotComposition } from "./AssetPreviewPicker";
+import { DEFAULT_SCORE, DirectorScoreCard } from "./DirectorScoreCard";
+import { ShotPreviewStage } from "./ShotPreviewStage";
 import {
   CAPTION_PRESETS,
   FONT_FAMILIES,
@@ -290,11 +294,22 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [audioBust, setAudioBust] = useState(() => Date.now());
   const [retakingIdx, setRetakingIdx] = useState<number | null>(null);
   const customVoInputRef = useRef<HTMLInputElement | null>(null);
+  const [directorScore, setDirectorScore] = useState<DirectorScore>({ ...DEFAULT_SCORE });
+  const [scoreDirty, setScoreDirty] = useState(false);
 
   // Layer 03 state
   const [catalog, setCatalog] = useState<AssetCatalog>(DEFAULT_CATALOG);
   const [blueprint, setBlueprint] = useState<EpisodeBlueprint | null>(null);
   const [blueprintDirty, setBlueprintDirty] = useState(false);
+  const [selectedShotIdx, setSelectedShotIdx] = useState(0);
+  const [previewComp, setPreviewComp] = useState<ShotComposition>({
+    set_id: "office_interior",
+    character_id: "bunty",
+    action: "walk",
+    style: "roundfolk_3d",
+    camera_preset: "tracking_side",
+  });
+  const [previewLight, setPreviewLight] = useState<"day" | "golden">("day");
   const [defaultSet, setDefaultSet] = useState<string>("");
   const [defaultLight, setDefaultLight] = useState<string>("");
   const [bulkSet, setBulkSet] = useState<string>("office_interior");
@@ -416,6 +431,10 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (!blueprintDirty && activeJob.blueprint?.shots?.length) {
       setBlueprint(activeJob.blueprint);
     }
+    const jobScore = activeJob.director_score || activeJob.blueprint?.director_score;
+    if (!scoreDirty && jobScore) {
+      setDirectorScore({ ...DEFAULT_SCORE, ...jobScore });
+    }
     if (activeJob.options?.caption_config) {
       setCaption((c) => ({ ...c, ...(activeJob.options?.caption_config || {}) }));
     }
@@ -454,6 +473,9 @@ export const StudioWorkspace: React.FC<Props> = ({
     setVoiceDuration(Number(job.layers?.voice?.duration || 0));
     setBlueprint(job.blueprint || null);
     setBlueprintDirty(false);
+    setSelectedShotIdx(0);
+    setDirectorScore({ ...DEFAULT_SCORE, ...(job.director_score || job.blueprint?.director_score || {}) });
+    setScoreDirty(false);
     setQuality((job.options?.quality as "draft" | "hd") || "draft");
     setRenderMode((job.options?.render_mode as typeof renderMode) || "auto");
     setCaption({ ...DEFAULT_CAPTION, ...(job.options?.caption_config || {}) });
@@ -493,6 +515,9 @@ export const StudioWorkspace: React.FC<Props> = ({
     setWords([]);
     setBlueprint(null);
     setBlueprintDirty(false);
+    setSelectedShotIdx(0);
+    setDirectorScore({ ...DEFAULT_SCORE });
+    setScoreDirty(false);
     setThumbnailText("");
     setThumbUrl("");
     setThumbDirty(false);
@@ -841,9 +866,15 @@ export const StudioWorkspace: React.FC<Props> = ({
         quality,
         default_set: defaultSet,
         default_light: defaultLight,
+        director_score: directorScore,
       });
       if (res.catalog) setCatalog(res.catalog);
       setBlueprint(res.blueprint);
+      if (res.blueprint?.director_score) {
+        setDirectorScore({ ...DEFAULT_SCORE, ...res.blueprint.director_score });
+        setScoreDirty(false);
+      }
+      setSelectedShotIdx(0);
       setBulkSet(res.blueprint?.set_id || defaultSet || "office_interior");
       setBulkLight(res.blueprint?.shots?.[0]?.light || defaultLight || "day");
       setBlueprintDirty(false);
@@ -854,6 +885,69 @@ export const StudioWorkspace: React.FC<Props> = ({
     } finally {
       setBusyAction("");
     }
+  };
+
+  const handleSaveDirectorScore = async () => {
+    setBusyAction("save_score");
+    try {
+      const jid = await ensureDraftJob();
+      await api.saveDirectorScore(jid, directorScore);
+      setScoreDirty(false);
+      if (blueprint) {
+        setBlueprint({ ...blueprint, director_score: directorScore });
+      }
+      onRefreshJobs?.();
+      notify("6-Cue Director's Score saved.", "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const activeShotForStage = blueprint?.shots?.[selectedShotIdx];
+  const stageComposition: ShotComposition = activeShotForStage
+    ? {
+        set_id: activeShotForStage.set_id || blueprint?.set_id || previewComp.set_id,
+        character_id: activeShotForStage.actors?.[0]?.cast_id || previewComp.character_id,
+        action: activeShotForStage.actors?.[0]?.action || previewComp.action,
+        style: blueprint?.style || previewComp.style,
+        camera_preset: activeShotForStage.camera_preset || previewComp.camera_preset,
+      }
+    : previewComp;
+
+  const stageLight: "day" | "golden" =
+    activeShotForStage?.light === "golden" || (!activeShotForStage && previewLight === "golden")
+      ? "golden"
+      : "day";
+
+  const handleCompositionChange = (patch: Partial<ShotComposition>) => {
+    setPreviewComp((prev) => ({ ...prev, ...patch }));
+    if (patch.set_id && !defaultSet) {
+      setDefaultSet(patch.set_id);
+    }
+    if (!blueprint || !blueprint.shots[selectedShotIdx]) return;
+    setBlueprint((prev) => {
+      if (!prev) return prev;
+      const nextStyle = patch.style ?? prev.style;
+      const shots = prev.shots.map((sh, i) => {
+        if (i !== selectedShotIdx) return sh;
+        const nextSet = patch.set_id ?? sh.set_id ?? prev.set_id;
+        const nextCam = patch.camera_preset ?? sh.camera_preset;
+        const actors = (sh.actors || []).map((a, ai) =>
+          ai === 0
+            ? {
+                ...a,
+                cast_id: patch.character_id ?? a.cast_id,
+                action: patch.action ?? a.action,
+              }
+            : a,
+        );
+        return { ...sh, set_id: nextSet, camera_preset: nextCam, actors };
+      });
+      return { ...prev, style: nextStyle, shots };
+    });
+    setBlueprintDirty(true);
   };
 
   const applyBulkSetAndLight = () => {
@@ -1832,11 +1926,77 @@ export const StudioWorkspace: React.FC<Props> = ({
               })
             )}
           </Card>
+
+          <DirectorScoreCard
+            score={directorScore}
+            dirty={scoreDirty}
+            saving={busyAction === "save_score"}
+            onChange={(next) => {
+              setDirectorScore(next);
+              setScoreDirty(true);
+            }}
+            onSave={handleSaveDirectorScore}
+          />
         </div>
       )}
 
       {/* ============================================================ LAYER 03 */}
       {step === 3 && (
+        <div>
+          <Card
+            title="Live Composed Shot Stage & Visual Asset Picker"
+            sub="Select any Set, Character, Action, Style, and Camera preset to preview live in 9:16 — then verify a 1-Frame Real Remotion Still before rendering."
+            style={{ marginBottom: 14 }}
+            right={
+              blueprint?.shots?.length ? (
+                <select
+                  aria-label="Previewed Shot"
+                  value={selectedShotIdx}
+                  onChange={(e) => setSelectedShotIdx(Number(e.target.value))}
+                  style={{ width: "auto", minWidth: 160 }}
+                >
+                  {blueprint.shots.map((sh, i) => (
+                    <option key={sh.id || i} value={i}>
+                      Shot {i + 1}: {sh.id}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <Pill tone="accent">Ad-Hoc Shot Composer</Pill>
+              )
+            }
+          >
+            <div className="grid-2" style={{ gap: 18 }}>
+              <AssetPreviewPicker value={stageComposition} onChange={handleCompositionChange} />
+              <ShotPreviewStage
+                set_id={stageComposition.set_id}
+                character_id={stageComposition.character_id}
+                action={stageComposition.action}
+                camera_preset={stageComposition.camera_preset}
+                light={stageLight}
+                style={stageComposition.style}
+                dialogue={
+                  scenes[selectedShotIdx]?.voiceover ||
+                  scenes[0]?.voiceover ||
+                  topic ||
+                  "Bunty ne office hila diya!"
+                }
+                captionFont={caption.fontFamily}
+                highlightColor={caption.highlightColor}
+                director_score={directorScore}
+                jobId={activeJob?.blueprint?.shots?.length ? studioJobId : undefined}
+                shotIndex={selectedShotIdx}
+                onToggleLight={(next) => {
+                  setPreviewLight(next);
+                  if (blueprint?.shots?.[selectedShotIdx]) {
+                    updateShot(selectedShotIdx, { light: next });
+                  }
+                }}
+                notify={notify}
+              />
+            </div>
+          </Card>
+
         <div className="grid-2">
           <div>
             <Card
@@ -1988,7 +2148,15 @@ export const StudioWorkspace: React.FC<Props> = ({
                         : hudBadge.value_text || ""
                       : "";
                     return (
-                      <div key={shot.id || sIdx} className="shot-card">
+                      <div
+                        key={shot.id || sIdx}
+                        className="shot-card"
+                        onClick={() => setSelectedShotIdx(sIdx)}
+                        style={{
+                          borderColor: sIdx === selectedShotIdx ? "var(--brand)" : undefined,
+                          cursor: "pointer",
+                        }}
+                      >
                         <div className="row-between" style={{ marginBottom: 8 }}>
                           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                             <Pill tone="accent">{shot.id}</Pill>
@@ -2422,6 +2590,7 @@ export const StudioWorkspace: React.FC<Props> = ({
               )}
             </Card>
           </div>
+        </div>
         </div>
       )}
 

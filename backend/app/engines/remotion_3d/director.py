@@ -7,7 +7,7 @@ from typing import Any
 
 from ...core.llm import call_json_llm
 from ...skills.registry import compose_layer_instructions
-from .schema import ASSET_CATALOG, build_scene_windows, validate_blueprint
+from .schema import ASSET_CATALOG, build_scene_windows, normalize_director_score, validate_blueprint
 
 
 def direct_episode(
@@ -22,6 +22,7 @@ def direct_episode(
     voiceovers: list[dict[str, Any]] | None = None,
     default_set: str = "",
     default_light: str = "",
+    director_score: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     scenes = script.get("scenes") or []
     title = str(script.get("title") or "Untitled Short").strip()
@@ -89,7 +90,8 @@ MANDATORY DIRECTION RULES:
 2. Put a white flash (`flash_at_start: true`) on shot 2 right after the opening hook.
 3. Vary camera presets (`establishing_wide` -> `medium_two_shot` -> `closeup_eyes` -> `tracking_side` -> `low_hero`) and use `impact_kick: true` on dramatic reveals.
 4. Set `trigger_word_index` to the exact word index where each shot lands.
-5. Return ONLY ONE valid JSON object with keys: title, set_id, style ("roundfolk_3d"), cast, shots.
+5. Include a `director_score` object with the 6 Animation Director cues (`light`, `texture`, `depth`, `motion`, `effects`, `sound`), each written as one crisp direction line tailored to this episode's look & audio.
+6. Return ONLY ONE valid JSON object with keys: title, set_id, style ("roundfolk_3d"), director_score, cast, shots.
 
 CAST RULES:
 6. Define 2 to 3 DISTINCT cast members (never a single actor for the whole episode). Every cast member needs a different `outfit_color` so they are readable at a glance:
@@ -123,6 +125,8 @@ MOTION HUD BADGES (hud_badge):
     )
     if isinstance(raw, dict):
         raw.setdefault("style", "roundfolk_3d")
+        if director_score:
+            raw["director_score"] = normalize_director_score(director_score)
         if chosen_set:
             raw["set_id"] = chosen_set
             valid_anchors = ASSET_CATALOG["sets"][chosen_set]["anchors"]

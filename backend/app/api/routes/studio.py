@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 import traceback
+import uuid
 from pathlib import Path
 from typing import Any, Literal
 
@@ -11,13 +13,13 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ...core.config import ACTIVE_CHANNEL_CTX, get_channel_presets, update_channel_config
+from ...core.config import ACTIVE_CHANNEL_CTX, get_channel_presets, settings, update_channel_config
 from ...core.jobs import job_store, normalize_channel_id
 from ...core.media import probe, run_ffmpeg
 from ...engines import worker_client
 from ...engines.remotion_3d import director
 from ...engines.remotion_3d import renderer as remotion_renderer
-from ...engines.remotion_3d.schema import ASSET_CATALOG, validate_blueprint
+from ...engines.remotion_3d.schema import ASSET_CATALOG, normalize_director_score, validate_blueprint
 from ...layers import publish, story, thumbnail as thumbnail_layer, voice
 from ...pipeline import LAYER3_START, LAYER3_SPAN, _job_dir, _stage_writer, create_and_queue_job, run_pipeline
 
@@ -124,6 +126,28 @@ class Layer3DirectRequest(BaseModel):
     quality: str = "hd"
     default_set: str = ""
     default_light: str = ""
+    director_score: dict[str, str] | None = None
+
+
+class SaveDirectorScoreRequest(BaseModel):
+    director_score: dict[str, str]
+
+
+class RenderStillRequest(BaseModel):
+    job_id: str | None = None
+    shot_index: int = 0
+    frame: int | None = None
+    set_id: str = "office_interior"
+    cast: list[dict[str, Any]] | str | None = None
+    character_id: str | None = None
+    action: str = "walk"
+    camera_preset: str = "tracking_side"
+    light: str = "day"
+    style: str = "roundfolk_3d"
+    caption_text: str = ""
+    font: str = "Poppins ExtraBold"
+    scale: float = 0.6
+    director_score: dict[str, str] | None = None
 
 
 class Layer3RenderRequest(BaseModel):
@@ -1019,6 +1043,7 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
             voiceovers=voiceovers,
             default_set=req.default_set,
             default_light=req.default_light,
+            director_score=req.director_score or job.get("director_score"),
         )
     except Exception as e:
         job["layers"]["visuals"]["status"] = "error"
@@ -1027,6 +1052,8 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
 
     job["layers"]["visuals"].update(status="done", model=blueprint.get("_meta", {}).get("model"))
     job["blueprint"] = blueprint
+    if blueprint.get("director_score"):
+        job["director_score"] = blueprint["director_score"]
     job_store.save(job)
 
     return {
@@ -1294,6 +1321,252 @@ def api_save_job_metrics(job_id: str, req: JobMetricsRequest):
     job["metrics"] = metrics
     job_store.save(job)
     return {"ok": True, "job_id": job_id, "metrics": metrics}
+
+
+@router.put("/jobs/{job_id}/director-score")
+def api_save_director_score(job_id: str, req: SaveDirectorScoreRequest):
+    """Persist edits to the 6-Cue Director's Score onto the job and episode.json."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    _guard_idle(job)
+    score = normalize_director_score(req.director_score)
+    job["director_score"] = score
+    jdir = Path(job["dir"])
+    ep_file = jdir / "episode.json"
+    if ep_file.is_file():
+        try:
+            ep = json.loads(ep_file.read_text(encoding="utf-8"))
+            if isinstance(ep, dict):
+                ep["director_score"] = score
+                ep_file.write_text(json.dumps(ep, indent=2, ensure_ascii=False), encoding="utf-8")
+                job["blueprint"] = ep
+        except Exception:
+            pass
+    elif isinstance(job.get("blueprint"), dict):
+        job["blueprint"]["director_score"] = score
+    job_store.save(job)
+    return {"ok": True, "job_id": job_id, "director_score": score}
+
+
+_STILL_ACTION_MAP: dict[str, tuple[str, str]] = {
+    "walk": ("walk", "determined"),
+    "talk": ("talk", "neutral"),
+    "type": ("sit", "curious"),
+    "point": ("point", "proud"),
+    "panic": ("shock", "panicked"),
+    "celebrate": ("jump", "happy"),
+    "idle": ("idle", "neutral"),
+    "think": ("idle", "confused"),
+}
+
+_STILL_CAST_PRESETS: dict[str, dict[str, Any]] = {
+    "bunty": {"id": "bunty", "role": "protagonist", "outfit_color": "#E05A36", "hat": "curly", "scale": 1.0},
+    "viraj": {"id": "viraj", "role": "storyteller", "outfit_color": "#D97706", "hat": "short", "scale": 1.0},
+    "boss": {"id": "boss", "role": "authority", "outfit_color": "#2B4C7E", "hat": "short", "scale": 1.06},
+    "coworker": {"id": "coworker", "role": "coworker", "outfit_color": "#2E8B57", "hat": "short", "scale": 0.98},
+}
+
+
+def _map_still_set(set_id: str) -> str:
+    if set_id in ASSET_CATALOG["sets"]:
+        return set_id
+    if set_id == "deserted_classroom":
+        return "lab_interior"
+    return "office_interior"
+
+
+@router.post("/render/still")
+def api_render_still(req: RenderStillRequest):
+    """1-Frame Still Preview Gate: render a single Remotion 3D frame PNG for visual approval before full MP4."""
+    t0 = time.time()
+    words: list[dict[str, Any]] = []
+    caption_config: dict[str, Any] | None = None
+    fx_config: dict[str, Any] | None = None
+
+    if req.job_id:
+        job = job_store.get(req.job_id)
+        if not job:
+            raise HTTPException(404, "Job not found.")
+        jdir = Path(job["dir"])
+        props_file = jdir / "remotion_props.json"
+        ep_file = jdir / "episode.json"
+
+        blueprint: dict[str, Any] | None = None
+        if props_file.is_file():
+            try:
+                props = json.loads(props_file.read_text(encoding="utf-8"))
+                blueprint = props.get("blueprint")
+                words = list(props.get("words") or [])
+                caption_config = props.get("captionConfig")
+                fx_config = props.get("fxConfig")
+            except Exception:
+                blueprint = None
+        if blueprint is None and ep_file.is_file():
+            try:
+                blueprint = json.loads(ep_file.read_text(encoding="utf-8"))
+            except Exception:
+                blueprint = None
+        if blueprint is None and isinstance(job.get("blueprint"), dict):
+            blueprint = dict(job["blueprint"])
+        if not blueprint or not blueprint.get("shots"):
+            raise HTTPException(409, "No directed blueprint for this job yet. Direct Layer 3 or use ad-hoc shot preview.")
+
+        if not words and (jdir / "words.json").is_file():
+            try:
+                words = json.loads((jdir / "words.json").read_text(encoding="utf-8"))
+            except Exception:
+                words = []
+        if caption_config is None:
+            caption_config = job.get("options", {}).get("caption_config")
+
+        shots = blueprint["shots"]
+        s_idx = max(0, min(len(shots) - 1, int(req.shot_index or 0)))
+        sh = shots[s_idx]
+        if req.frame is not None:
+            frame_idx = max(0, min(int(blueprint.get("total_frames") or 90) - 1, int(req.frame)))
+        else:
+            a = int(sh.get("a") or 0)
+            b = int(sh.get("b") or (a + 60))
+            frame_idx = (a + b) // 2
+
+        blueprint = dict(blueprint)
+        blueprint["set_id"] = _map_still_set(str(blueprint.get("set_id") or "office_interior"))
+        blueprint["shots"] = [
+            {**s, "set_id": _map_still_set(str(s.get("set_id") or blueprint["set_id"]))}
+            for s in shots
+        ]
+
+        fname = f"still_s{s_idx + 1:02d}_f{frame_idx}_{uuid.uuid4().hex[:6]}.png"
+        out_path = jdir / "stills" / fname
+        still_url = f"/api/jobs/{req.job_id}/stills/{fname}"
+    else:
+        mapped_set = _map_still_set(req.set_id)
+        anchors = ASSET_CATALOG["sets"][mapped_set]["anchors"]
+        eng_action, eng_expr = _STILL_ACTION_MAP.get(req.action.strip().lower(), (req.action.strip().lower(), "neutral"))
+        if eng_action not in ASSET_CATALOG["actions"]:
+            eng_action = "talk"
+
+        # Choose an open anchor when walking so Remotion keeps the walk cycle enabled.
+        chosen_anchor = anchors[0]
+        if eng_action == "walk":
+            for cand in ("cubicle_aisle", "sidewalk_left", "crosswalk_center", "street_start", "path_bend", "plaza_center"):
+                if cand in anchors:
+                    chosen_anchor = cand
+                    break
+
+        char_id = str(req.character_id or "").strip().lower()
+        cast_list: list[dict[str, Any]] = []
+        if isinstance(req.cast, list) and req.cast:
+            for c in req.cast:
+                if isinstance(c, dict) and c.get("id"):
+                    cast_list.append(c)
+        elif isinstance(req.cast, str) and req.cast.strip().lower() in _STILL_CAST_PRESETS:
+            char_id = req.cast.strip().lower()
+
+        if not cast_list:
+            preset_char = _STILL_CAST_PRESETS.get(char_id or "bunty", _STILL_CAST_PRESETS["bunty"])
+            cast_list = [preset_char]
+
+        lead_id = str(cast_list[0]["id"])
+        cam = req.camera_preset if req.camera_preset in ASSET_CATALOG["camera_presets"] else "tracking_side"
+        light = req.light if req.light in ASSET_CATALOG["lighting_presets"] else "day"
+
+        blueprint = {
+            "title": "Shot Still Preview",
+            "set_id": mapped_set,
+            "style": req.style or "roundfolk_3d",
+            "fps": 30,
+            "total_frames": 90,
+            "aspect": "9:16",
+            "director_score": normalize_director_score(req.director_score),
+            "cast": cast_list,
+            "shots": [
+                {
+                    "id": "shot_01",
+                    "a": 0,
+                    "b": 90,
+                    "set_id": mapped_set,
+                    "light": light,
+                    "camera_preset": cam,
+                    "camera_roll_deg": 0.0,
+                    "dof_blur_px": 0.0,
+                    "xfade": False,
+                    "flash_at_start": False,
+                    "impact_kick": False,
+                    "foreground_prop": "",
+                    "crowd_mode": "none",
+                    "actors": [
+                        {
+                            "cast_id": lead_id,
+                            "anchor": chosen_anchor,
+                            "expression": eng_expr,
+                            "action": eng_action,
+                            "facing": "camera",
+                        }
+                    ],
+                    "sfx": [],
+                    "beat_note": f"{lead_id} {req.action} in {req.set_id}",
+                    "hud_badge": None,
+                }
+            ],
+        }
+        frame_idx = max(0, min(89, int(req.frame if req.frame is not None else 36)))
+        cap_words = [w for w in str(req.caption_text or "").strip().split() if w]
+        if cap_words:
+            step = 2.8 / len(cap_words)
+            words = [
+                {"w": w, "s": round(i * step, 3), "e": round((i + 1) * step, 3), "speaker": lead_id}
+                for i, w in enumerate(cap_words)
+            ]
+        caption_config = {"enabled": bool(cap_words), "fontFamily": req.font or "Poppins ExtraBold"}
+        fname = f"adhoc_{uuid.uuid4().hex[:10]}.png"
+        out_path = settings.stills_dir / fname
+        still_url = f"/api/render/stills/{fname}"
+
+    try:
+        remotion_renderer.render_still_frame(
+            blueprint=blueprint,
+            frame_index=frame_idx,
+            output_path=out_path,
+            words=words,
+            caption_config=caption_config,
+            fx_config=fx_config,
+            scale=req.scale,
+        )
+    except Exception as e:
+        raise HTTPException(500, str(e)) from e
+
+    return {
+        "ok": True,
+        "still_url": still_url,
+        "frame": frame_idx,
+        "elapsed_s": round(time.time() - t0, 2),
+    }
+
+
+@router.get("/render/stills/{filename}")
+def api_get_adhoc_still(filename: str):
+    if Path(filename).name != filename or ".." in filename:
+        raise HTTPException(400, "Invalid still filename.")
+    p = (settings.stills_dir / filename).resolve()
+    if p.parent != settings.stills_dir.resolve() or not p.is_file():
+        raise HTTPException(404, "Still not found.")
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/jobs/{job_id}/stills/{filename}")
+def api_get_job_still(job_id: str, filename: str):
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    if Path(filename).name != filename or ".." in filename:
+        raise HTTPException(400, "Invalid still filename.")
+    stills_dir = (Path(job["dir"]) / "stills").resolve()
+    p = (stills_dir / filename).resolve()
+    if p.parent != stills_dir or not p.is_file():
+        raise HTTPException(404, "Still not found.")
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/jobs/{job_id}/assets/{filename}")

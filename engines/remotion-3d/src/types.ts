@@ -51,6 +51,15 @@ export interface ShotSpec {
   hud_badge?: HudBadge | null;
 }
 
+export interface DirectorScore {
+  light: string;
+  texture: string;
+  depth: string;
+  motion: string;
+  effects: string;
+  sound: string;
+}
+
 export interface EpisodeBlueprint {
   title: string;
   set_id: string;
@@ -60,6 +69,7 @@ export interface EpisodeBlueprint {
   aspect: "9:16" | "16:9" | "1:1";
   cast: CastMember[];
   shots: ShotSpec[];
+  director_score?: DirectorScore;
 }
 
 export type CaptionPosition = "bottom" | "middle" | "top";

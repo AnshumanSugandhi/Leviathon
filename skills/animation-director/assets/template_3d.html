@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Directed 3D template: a toy rocket hops on its little planet at dusk</title>
+<!--
+  A complete small DIRECTED animation in three.js. One file, no build step.
+  Copy it, keep the frame contract and the six cue functions, and rewrite what each cue builds.
+
+  THE FRAME CONTRACT (the same as template_2d.html)
+    window.SCENE = { width, height, fps, frames }
+    window.renderFrame(n)  draws frame n from n alone: no clock, no unseeded random, no state kept between frames
+    window.HITS            [{ frame, name }], the frames where actions land, for the sound pass
+  Opened normally the page plays itself in a loop with a scrub bar. With ?frame=N it shows only that frame.
+
+  three.js is loaded from ./lib/three.module.js when that file exists (copy three.module.js AND three.core.js there to work
+  with no network), otherwise from a CDN.
+
+  THE SIX CUES (search for the function names)
+    cueLight    a warm low key light with soft shadows, a cool sky fill, a rim light from behind, a sky that agrees
+    cueTexture  colour, roughness and bump maps painted on canvases from seeded noise: no flat materials
+    cueDepth    fog in the sky colour, far hills, the subject, dark rocks near the lens
+    cueMotion   the eased camera push-in and the rocket's hop: anticipation, stretch, squash, settle, follow-through
+    cueEffects  drifting motes, the landing dust, glows, then vignette and grain on a 2D canvas over the picture
+    cueSound    the hit list
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0c16; overflow: hidden; }
+  #frame { position: relative; width: 1080px; height: 1920px; transform-origin: 0 0; }
+  #frame canvas { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; display: block; }
+  #msg { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 40px; text-align: center;
+         color: #f1e6d8; font: 20px/1.5 system-ui, sans-serif; }
+  #bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
+         padding: 7px 12px; border-radius: 999px; background: rgba(10, 13, 24, .72); color: #e9e4d8;
+         font: 12px/1 ui-monospace, Consolas, monospace; }
+  #bar button { all: unset; cursor: pointer; padding: 4px 8px; border-radius: 999px; background: rgba(255, 255, 255, .12); }
+  #bar input { width: min(46vw, 420px); accent-color: #ffb36b; }
+</style>
+</head>
+<body>
+<div id="frame"><canvas id="gl"></canvas><canvas id="lens"></canvas></div>
+<div id="msg"></div>
+<script type="module">
+/* ================================================================== the frame contract */
+const SCENE = window.SCENE = { width: 1080, height: 1920, fps: 30, frames: 150 };
+const W = SCENE.width, H = SCENE.height, F = SCENE.frames;
+
+/* ---------- helpers: seeded random, easing, keys, settle */
+function seeded(seed) { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const ease = {
+  linear: t => t,
+  inOut: t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2,
+  inOutSine: t => -(Math.cos(Math.PI * t) - 1) / 2,
+  out: t => 1 - Math.pow(1 - t, 3),
+  in: t => t * t * t,
+  outBack: t => 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2),
+};
+// key(n, [[frame, value, ease], ...]): the ease named on a key shapes the move INTO that key
+function key(n, ks) {
+  if (n <= ks[0][0]) return ks[0][1];
+  for (let i = 1; i < ks.length; i++) if (n <= ks[i][0]) {
+    const [f0, v0] = ks[i - 1], [f1, v1, e = 'inOut'] = ks[i];
+    return v0 + (v1 - v0) * ease[e]((n - f0) / (f1 - f0));
+  }
+  return ks[ks.length - 1][1];
+}
+// a damped swing that starts at 1: multiply an offset by it for overshoot-and-settle and for follow-through
+const settle = (frames, freq = 2.6, damp = 4.5) => frames < 0 ? 0 : Math.exp(-damp * frames / SCENE.fps) * Math.cos(2 * Math.PI * freq * frames / SCENE.fps);
+
+/* ---------- three.js: local copy first, then the CDN */
+let THREE;
+try { THREE = await import('./lib/three.module.js?optional'); }
+catch { try { THREE = await import('https://unpkg.com/three@0.170.0/build/three.module.js'); } catch (e) {
+  const m = document.getElementById('msg'); m.style.display = 'flex';
+  m.textContent = 'three.js could not be loaded. Put three.module.js and three.core.js in a "lib" folder next to this page, or open it with a network connection.';
+  throw e; } }
+
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(34, W / H, 0.1, 200);      // a narrow lens: depth compresses nicely
+
+/* the palette: one dominant (dusk violet), its warm light, its cool shadow, one accent (the rocket's red) */
+const PAL = { skyTop: '#1b1740', skyMid: '#6a3f78', skyLow: '#f29a6b', sun: '#ffd9a0', key: '#ffb47a', fill: '#5a6fd0', rim: '#ff7fa8',
+              ground: '#7a5a8c', rock: '#2a2140', body: '#f3ead9', accent: '#e8503a', glass: '#9fe8ff' };
+
+/* ================================================================== CUE 2: TEXTURE
+   Nothing is a flat colour. Each material gets maps painted from seeded noise: a colour map with large and fine
+   variation, and a grey map used both as bump and as roughness, so the shine changes from place to place. */
+function cueTexture() {
+  function paint(size, seed, base, vary, blotch, speck) {
+    const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'); const r = seeded(seed);
+    g.fillStyle = base; g.fillRect(0, 0, size, size);
+    for (let i = 0; i < blotch; i++) {                                   // large soft variation
+      const x = r() * size, y = r() * size, rad = size * (.08 + r() * .22);
+      const gr = g.createRadialGradient(x, y, 0, x, y, rad); const a = (r() - .5) * vary;
+      gr.addColorStop(0, a > 0 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${-a})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, size, size);
+    }
+    const d = g.getImageData(0, 0, size, size);                          // fine grain
+    for (let i = 0; i < d.data.length; i += 4) { const k = (r() - .5) * speck; d.data[i] += k; d.data[i + 1] += k; d.data[i + 2] += k; }
+    g.putImageData(d, 0, 0);
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+  }
+  const colour = (seed, base, rep = 1) => { const t = paint(512, seed, base, .22, 60, 26); t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(rep, rep); return t; };
+  const grey = (seed, rep = 1) => { const t = paint(512, seed, '#8a8a8a', .5, 90, 70); t.repeat.set(rep, rep); return t; };
+  const mat = (seed, base, o = {}) => new THREE.MeshStandardMaterial({
+    map: colour(seed, base, o.rep), bumpMap: grey(seed + 1, o.rep), bumpScale: o.bump ?? 1.2, roughnessMap: grey(seed + 2, o.rep),
+    roughness: o.rough ?? .85, metalness: o.metal ?? 0 });
+  return {
+    ground: mat(11, PAL.ground, { rep: 3, bump: 3, rough: 1 }),
+    rock: mat(21, PAL.rock, { rep: 2, bump: 4, rough: 1 }),
+    hill: mat(31, '#4b3a6e', { rep: 2, bump: 2, rough: 1 }),
+    body: mat(41, PAL.body, { bump: .6, rough: .55 }),                   // painted tin: a little shine, uneven
+    accent: mat(51, PAL.accent, { bump: .6, rough: .5 }),
+    metal: mat(61, '#8b8fa3', { bump: .4, rough: .4, metal: .6 }),
+    glass: new THREE.MeshStandardMaterial({ color: '#16303a', emissive: new THREE.Color(PAL.glass), emissiveIntensity: .25, roughness: .2 }),
+  };
+}
+const MAT = cueTexture();
+
+/* ================================================================== CUE 1: LIGHT
+   One idea: a low warm sun on the left, behind the camera's shoulder. Cool sky light fills the shadows. A pink rim
+   from behind draws the subject's edge. The sky gradient is brightest low on the sun's side, so it agrees. */
+function cueLight() {
+  const keyL = new THREE.DirectionalLight(PAL.key, 3.4); keyL.position.set(-6, 5.5, 6);
+  keyL.castShadow = true; keyL.shadow.mapSize.set(2048, 2048); keyL.shadow.radius = 6; keyL.shadow.bias = -0.0004;
+  Object.assign(keyL.shadow.camera, { left: -6, right: 6, top: 8, bottom: -3, near: 1, far: 30 });
+  const fill = new THREE.HemisphereLight(PAL.fill, '#3a2140', .75);       // sky colour from above, ground bounce from below
+  const rim = new THREE.DirectionalLight(PAL.rim, 2.2); rim.position.set(5, 4, -7);
+  scene.add(keyL, fill, rim);
+  const c = document.createElement('canvas'); c.width = 16; c.height = 512; const g = c.getContext('2d');   // the sky
+  const gr = g.createLinearGradient(0, 0, 0, 512);
+  gr.addColorStop(0, PAL.skyTop); gr.addColorStop(.52, PAL.skyMid); gr.addColorStop(.78, PAL.skyLow); gr.addColorStop(1, PAL.sun);
+  g.fillStyle = gr; g.fillRect(0, 0, 16, 512);
+  const sky = new THREE.CanvasTexture(c); sky.colorSpace = THREE.SRGBColorSpace; scene.background = sky;
+  return { keyL, fill, rim };
+}
+const LIGHT = cueLight();
+
+/* ================================================================== CUE 3: DEPTH
+   Three layers and the air between them: far hills that the fog turns pale, the rocket on its planet, and dark rocks
+   close to the lens that frame it. (three.js has no real depth of field without a post pass; fog, overlap, scale and
+   a dark soft foreground do the work.) */
+const rocket = new THREE.Group(), squashNode = new THREE.Group(), antenna = new THREE.Group(), flame = new THREE.Group();
+function cueDepth() {
+  scene.fog = new THREE.Fog('#c98f95', 9, 46);
+  const r = seeded(5);
+  const shadowed = m => { m.castShadow = true; m.receiveShadow = true; return m; };
+  // the planet: the top of a big sphere, so the horizon curves
+  const planet = shadowed(new THREE.Mesh(new THREE.SphereGeometry(14, 96, 64), MAT.ground)); planet.position.y = -14; scene.add(planet);
+  for (let i = 0; i < 26; i++) {                                         // pebbles and small craters' rims
+    const a = r() * Math.PI * 2, d = 1.2 + r() * 5, s = .06 + r() * .16;
+    const p = shadowed(new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), MAT.rock));
+    const x = Math.cos(a) * d, z = Math.sin(a) * d; p.position.set(x, Math.sqrt(196 - x * x - z * z) - 14 + s * .3, z); p.rotation.set(r() * 3, r() * 3, r() * 3); scene.add(p);
+  }
+  for (let i = 0; i < 9; i++) {                                          // far hills: the fog makes each one paler with distance
+    const h = shadowed(new THREE.Mesh(new THREE.ConeGeometry(4 + r() * 4, 3 + r() * 5, 28), MAT.hill));
+    h.position.set(-22 + i * 5.5 + r() * 2, -3 + r(), -16 - r() * 20); h.rotation.y = r() * 3; scene.add(h);
+  }
+  const sun = new THREE.Mesh(new THREE.CircleGeometry(2.3, 48), new THREE.MeshBasicMaterial({ color: '#ffcf9a', fog: false, toneMapped: false }));
+  sun.position.set(-7, 1.5, -60); scene.add(sun);
+  for (const [x, y, z, s] of [[-2.1, .2, 4.4, 1.3], [2.5, -.1, 4.9, 1.6], [-3.2, -.4, 3.6, 1.1]]) {   // foreground rocks, near the lens
+    const f = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 1), MAT.rock); f.position.set(x, y - 1.2, z); f.rotation.set(x, y * 3, z); f.castShadow = true; scene.add(f);
+  }
+  // the subject. rocket (position, tilt) > squashNode (squash and stretch, pivot at the feet) > parts
+  const body = shadowed(new THREE.Mesh(new THREE.CapsuleGeometry(.42, .7, 12, 32), MAT.body)); body.position.y = 1.0;
+  const nose = shadowed(new THREE.Mesh(new THREE.ConeGeometry(.4, .62, 32), MAT.accent)); nose.position.y = 1.98;
+  const band = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(.435, .435, .12, 32), MAT.accent)); band.position.y = .72;
+  const ring = shadowed(new THREE.Mesh(new THREE.TorusGeometry(.2, .045, 12, 32), MAT.metal)); ring.position.set(0, 1.22, .425);
+  const glass = new THREE.Mesh(new THREE.CircleGeometry(.19, 32), MAT.glass); glass.position.set(0, 1.22, .44);
+  squashNode.add(body, nose, band, ring, glass);
+  for (let i = 0; i < 3; i++) {                                          // three fins that are also its legs
+    const fin = shadowed(new THREE.Mesh(new THREE.BoxGeometry(.09, .62, .42), MAT.accent)); const a = i * Math.PI * 2 / 3 + .5;
+    fin.position.set(Math.cos(a) * .46, .34, Math.sin(a) * .46); fin.rotation.y = -a; fin.rotation.z = -.28; squashNode.add(fin);
+  }
+  const rod = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, .5, 8), MAT.metal)); rod.position.y = .25;
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(.07, 16, 12), new THREE.MeshStandardMaterial({ color: '#fff3d0', emissive: '#ffb060', emissiveIntensity: 1.6 })); bulb.position.y = .52;
+  antenna.add(rod, bulb); antenna.position.y = 2.26; squashNode.add(antenna);       // the loose part: it follows late
+  const fl = new THREE.Mesh(new THREE.ConeGeometry(.2, .7, 16), new THREE.MeshBasicMaterial({ color: '#ffc46b', transparent: true, opacity: .9 })); fl.rotation.x = Math.PI; fl.position.y = -.1;
+  flame.add(fl); flame.position.y = .42; squashNode.add(flame);
+  rocket.add(squashNode); scene.add(rocket);
+}
+cueDepth();
+
+/* ================================================================== CUE 4: MOTION
+   Pose to pose. The beats, in frames:
+     0..40   alive at rest: it breathes, the antenna sways
+     40..52  ANTICIPATION: it crouches (squash) and leans back a little
+     52      launch.  52..84 in the air on an arc, STRETCHED on the way up, a slight tilt
+     84      landing: SQUASH for three frames, then a damped spring back (overshoot and settle)
+     84..    FOLLOW-THROUGH: the antenna keeps swinging after the body has stopped
+     100     the window lights up (a secondary action, after the main one has landed)
+   The camera pushes in once, eased over the whole shot, and never comes back. It bumps on the landing. */
+const BEAT = { crouch: 40, launch: 52, land: 84, glow: 100 };
+function cueMotion(n) {
+  const air = clamp((n - BEAT.launch) / (BEAT.land - BEAT.launch));
+  const up = n >= BEAT.launch && n < BEAT.land;
+  const y = up ? 0.8 * Math.sin(Math.PI * air) : 0;                                   // the arc
+  const x = key(n, [[BEAT.launch, -.55], [BEAT.land, .25, 'linear']]);                 // carried sideways while in the air
+  const crouch = key(n, [[BEAT.crouch, 0], [BEAT.launch - 2, 1, 'inOut'], [BEAT.launch, 0, 'in']]);
+  const stretch = up ? .2 * Math.sin(Math.PI * Math.min(1, air * 1.6)) * (air < .7 ? 1 : (1 - air) / .3) : 0;
+  const since = n - BEAT.land;
+  const squash = since >= 0 ? (since < 3 ? .3 * (since + 1) / 3 : .3 * settle(since - 3, 3.2, 6)) : 0;
+  const breathe = .012 * Math.sin(n / SCENE.fps * 2 * Math.PI * .5);
+  const sy = 1 - .2 * crouch + stretch - squash + breathe;
+  const tilt = -.1 * crouch + (up ? .16 * Math.sin(Math.PI * air) : 0) + (since >= 0 ? .05 * settle(since, 2.2, 4) : 0);
+  // follow-through: the antenna gets the body's motion late and swings on when the body stops
+  const ant = .1 * Math.sin(n / SCENE.fps * 2 * Math.PI * .4) + .45 * crouch + (up ? -.5 * Math.cos(Math.PI * air) : 0)
+            + (since >= 0 ? -.7 * settle(since - 2, 2.4, 3.2) : 0);
+  const push = ease.inOutSine(n / (F - 1));                                            // the camera: one move, eased, one direction
+  const bump = since >= 0 ? .06 * settle(since, 5, 9) : 0;
+  return { x, y, sy, sxz: 1 / Math.sqrt(sy), tilt, ant, air, up, since,
+           cam: { x: .9 - .5 * push, y: 1.75 + .25 * push - bump, z: 9.6 - 2.3 * push, lookY: 1.2 + .15 * push },
+           glow: key(n, [[BEAT.glow, 0], [BEAT.glow + 8, 1, 'outBack']]) };
+}
+
+/* ================================================================== CUE 5: EFFECTS
+   The air: slow motes that catch the key light. The reaction: dust thrown out by the landing. The lens: glows on the
+   bright things, then a vignette and fine grain painted on the 2D canvas over the picture. All quiet. */
+const FX = (() => {
+  const r = seeded(77), N = 140, base = [];
+  const pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) base.push([(r() - .5) * 12, r() * 6, 5 - r() * 14, r() * 6.28, .2 + r() * .5]);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const dot = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+    const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+  const motes = new THREE.Points(g, new THREE.PointsMaterial({ map: dot, color: '#ffd9b0', size: .07, transparent: true, opacity: .75, depthWrite: false, blending: THREE.AdditiveBlending }));
+  scene.add(motes);
+  const sprite = (color, s) => { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); m.scale.setScalar(s); scene.add(m); return m; };
+  const sunGlow = sprite(PAL.sun, 34); sunGlow.position.set(-7, 1.5, -59); sunGlow.material.opacity = .55;
+  const winGlow = sprite(PAL.glass, 1.0), bulbGlow = sprite('#ffb060', .7);
+  const dust = []; const dr = seeded(9);
+  for (let i = 0; i < 14; i++) { const d = sprite('#e9c9b8', 1); d.material.blending = THREE.NormalBlending; dust.push([d, dr() * 6.28, .6 + dr() * .8, .3 + dr() * .5]); }
+  // the lens layer
+  const lens = document.getElementById('lens'); lens.width = W; lens.height = H; const lx = lens.getContext('2d');
+  const grain = document.createElement('canvas'); grain.width = grain.height = 256; { const x = grain.getContext('2d'), d = x.createImageData(256, 256), q = seeded(3);
+    for (let i = 0; i < d.data.length; i += 4) { const v = 128 + (q() - .5) * 90; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; } x.putImageData(d, 0, 0); }
+  return { base, pos, motes, winGlow, bulbGlow, dust, lx, grain };
+})();
+function cueEffects(n, m) {
+  const t = n / SCENE.fps;
+  FX.base.forEach(([x, y, z, ph, sp], i) => {                            // motes: a slow drift, a function of the frame number
+    FX.pos[i * 3] = x + .35 * Math.sin(t * sp + ph); FX.pos[i * 3 + 1] = (y + t * .12 * sp) % 6; FX.pos[i * 3 + 2] = z + .3 * Math.cos(t * sp * .7 + ph);
+  });
+  FX.motes.geometry.attributes.position.needsUpdate = true;
+  const wp = new THREE.Vector3(); antenna.children[1].getWorldPosition(wp); FX.bulbGlow.position.copy(wp);
+  FX.winGlow.position.set(rocket.position.x, rocket.position.y + 1.22 * m.sy, .62); FX.winGlow.material.opacity = .1 + .28 * m.glow;
+  MAT.glass.emissiveIntensity = .25 + 1.0 * m.glow;
+  FX.dust.forEach(([d, a, far, size]) => {                               // the landing dust: out fast, then slow, fading
+    const k = clamp(m.since / 26); const out = ease.out(k);
+    d.visible = m.since >= 0 && k < 1;
+    d.position.set(.25 + Math.cos(a) * far * out * 1.3, .12 + .35 * out * size, Math.sin(a) * far * out * .9 + .2);
+    d.scale.setScalar(size * (.3 + out)); d.material.opacity = .5 * (1 - k) * (1 - k);
+  });
+  flame.visible = m.up && m.air < .45; flame.scale.set(1, 1 - m.air * 2 + .15 * Math.sin(n * 2.1), 1);
+  const g = FX.lx; g.clearRect(0, 0, W, H);                               // the lens: vignette, then grain
+  const v = g.createRadialGradient(W / 2, H * .46, H * .22, W / 2, H * .5, H * .68);
+  v.addColorStop(0, 'rgba(10,6,24,0)'); v.addColorStop(1, 'rgba(10,6,24,.62)'); g.fillStyle = v; g.fillRect(0, 0, W, H);
+  const q = seeded(1000 + n); g.globalAlpha = .07; g.globalCompositeOperation = 'overlay';
+  const ox = Math.floor(q() * 256), oy = Math.floor(q() * 256);
+  for (let y = -oy; y < H; y += 256) for (let x = -ox; x < W; x += 256) g.drawImage(FX.grain, x, y);
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+}
+
+/* ================================================================== CUE 6: SOUND
+   No audio is made here. This names the frames where the actions LAND, so the sound pass puts a hit on each one.
+   Keep it in step with BEAT. */
+function cueSound() {
+  return [
+    { frame: BEAT.launch, name: 'rocket jumps (whoosh)' },
+    { frame: BEAT.land, name: 'rocket lands (impact)' },
+    { frame: BEAT.glow, name: 'window lights up (shimmer)' },
+  ];
+}
+window.HITS = cueSound();
+
+/* ================================================================== one frame, from the frame number alone */
+window.renderFrame = function renderFrame(n) {
+  n = clamp(Math.round(Number(n) || 0), 0, F - 1);
+  const m = cueMotion(n);
+  rocket.position.set(m.x, m.y, 0); rocket.rotation.z = m.tilt;
+  squashNode.scale.set(m.sxz, m.sy, m.sxz);                              // squash and stretch keep the volume
+  antenna.rotation.z = m.ant;
+  camera.position.set(m.cam.x, m.cam.y, m.cam.z); camera.lookAt(0, m.cam.lookY, 0);
+  cueEffects(n, m);
+  renderer.render(scene, camera);
+  return Promise.resolve();
+};
+
+/* ================================================================== the player: real time in a loop, with a scrub bar */
+const frameEl = document.getElementById('frame');
+const asked = new URLSearchParams(location.search).get('frame');
+if (asked !== null) {              // ?frame=N: that frame only, at full size (this is how the renderer opens the page)
+  renderFrame(asked);
+} else {
+  const fit = () => { const s = Math.min(innerWidth / W, innerHeight / H); frameEl.style.transform = `translate(${(innerWidth - W * s) / 2}px, ${(innerHeight - H * s) / 2}px) scale(${s})`; };
+  fit(); addEventListener('resize', fit);
+  const bar = document.createElement('div'); bar.id = 'bar';
+  bar.innerHTML = `<button>Pause</button><input type="range" min="0" max="${F - 1}" value="0"><span></span>`;
+  document.body.appendChild(bar);
+  const [btn, range, label] = bar.children;
+  let playing = true, cur = 0, t0 = performance.now();
+  const show = () => { renderFrame(cur); range.value = cur; label.textContent = `${String(cur).padStart(3, '0')} / ${F - 1}`; };
+  const toggle = () => { playing = !playing; btn.textContent = playing ? 'Pause' : 'Play'; t0 = performance.now() - cur / SCENE.fps * 1000; };
+  btn.onclick = toggle;
+  range.oninput = () => { if (playing) toggle(); cur = +range.value; show(); };
+  addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); toggle(); } });
+  (function tick(now) {            // the wall clock chooses WHICH frame to show; it never reaches inside renderFrame
+    if (playing) { const f = Math.floor((now - t0) / 1000 * SCENE.fps) % F; if (f !== cur) { cur = Math.max(0, f); show(); } }
+    requestAnimationFrame(tick);
+  })(performance.now());
+  show();
+}
+</script>
+</body>
+</html>

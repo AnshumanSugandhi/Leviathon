@@ -1749,4 +1749,70 @@ pre.diag {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
 }
 
+/* ------------------------------------------- v3.0 phase 2 shot & asset stage */
+.asset-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 8px;
+}
+
+.asset-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+
+.asset-card:hover {
+  border-color: var(--line-3);
+  transform: translateY(-1px);
+}
+
+.asset-card.active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.shot-stage-frame {
+  position: relative;
+  width: 100%;
+  max-width: 280px;
+  aspect-ratio: 9 / 16;
+  margin: 0 auto;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  background: #0b0d14;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+
+.shot-stage-caption {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 16%;
+  display: flex;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.shot-stage-hud {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+}
+
 

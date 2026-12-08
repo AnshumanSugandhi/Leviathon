@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Directed 2D template: a paper boat reaches the lighthouse at sunrise</title>
+<!--
+  A complete small DIRECTED animation in Canvas 2D. One file, no libraries, no network.
+  Copy it, keep the frame contract and the six cue functions, and rewrite what each cue draws.
+
+  THE FRAME CONTRACT
+    window.SCENE = { width, height, fps, frames }
+    window.renderFrame(n)  draws frame n from n alone: no clock, no unseeded random, no state kept between frames
+    window.HITS            [{ frame, name }], the frames where actions land, for the sound pass
+  Opened normally the page plays itself in a loop with a scrub bar. With ?frame=N it shows only that frame.
+
+  THE SIX CUES (search for the function names)
+    cueLight    where the light comes from, its warm and cool colours, the sky that agrees with it
+    cueTexture  seeded grain, soft noise and hatching, so nothing is a flat fill
+    cueDepth    the layers back to front, each with its parallax, haze and blur
+    cueMotion   the camera and the subject for frame n (easing, anticipation, overshoot, follow-through)
+    cueEffects  rays, glow, splash, dust, vignette and grain
+    cueSound    the hit list
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #0a0d18; overflow: hidden; }
+  canvas#stage { display: block; }
+  body.play { display: flex; align-items: center; justify-content: center; }
+  body.play canvas#stage { height: 100vh; width: auto; max-width: 100vw; object-fit: contain; }
+  #bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
+         padding: 7px 12px; border-radius: 999px; background: rgba(10, 13, 24, .72); color: #e9e4d8;
+         font: 12px/1 ui-monospace, Consolas, monospace; backdrop-filter: blur(6px); }
+  #bar button { all: unset; cursor: pointer; padding: 4px 8px; border-radius: 999px; background: rgba(255, 255, 255, .12); }
+  #bar input { width: min(46vw, 420px); accent-color: #ffb36b; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+'use strict';
+
+/* ================================================================== the frame contract */
+const SCENE = window.SCENE = { width: 1080, height: 1920, fps: 30, frames: 150 };
+const W = SCENE.width, H = SCENE.height, F = SCENE.frames;
+const canvas = document.getElementById('stage');
+canvas.width = W; canvas.height = H;
+const ctx = canvas.getContext('2d');
+
+/* ================================================================== small tools */
+// Seeded random: the same numbers on every run. Never Math.random() in a scene.
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+// A fixed 0..1 number for a pair of integers: per-particle and per-frame variation without any state.
+function hash(a, b = 0) {
+  let h = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) | 0;
+  h = Math.imul(h ^ h >>> 13, 1274126177);
+  return ((h ^ h >>> 16) >>> 0) / 4294967296;
+}
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const rgb = h => { const v = parseInt(h.slice(1), 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; };
+function mix(a, b, t, alpha = 1) {                       // blend two hex colours, optional alpha
+  const A = rgb(a), B = rgb(b), k = clamp(t);
+  return `rgba(${Math.round(A[0] + (B[0] - A[0]) * k)},${Math.round(A[1] + (B[1] - A[1]) * k)},${Math.round(A[2] + (B[2] - A[2]) * k)},${alpha})`;
+}
+const rgba = (h, a) => mix(h, h, 0, a);
+
+// The easing library. Slow in and slow out is the default; linear is for things that are thrown or carried.
+const ease = {
+  linear: t => t,
+  inQuad: t => t * t, outQuad: t => 1 - (1 - t) * (1 - t), inOutQuad: t => t < .5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t),
+  inCubic: t => t * t * t, outCubic: t => 1 - Math.pow(1 - t, 3), inOutCubic: t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2,
+  inSine: t => 1 - Math.cos(t * Math.PI / 2), outSine: t => Math.sin(t * Math.PI / 2), inOutSine: t => -(Math.cos(Math.PI * t) - 1) / 2,
+  inBack: t => 2.70158 * t * t * t - 1.70158 * t * t,                              // pulls back first: anticipation
+  outBack: t => 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2),   // goes past, then returns: overshoot
+  outElastic: t => t === 0 || t === 1 ? t : Math.pow(2, -10 * t) * Math.sin((t * 10 - .75) * (2 * Math.PI / 3)) + 1,
+};
+// key(n, [[frame, value, ease], ...]) -> the value at frame n. The ease named on a key shapes the move INTO that key.
+function key(n, keys) {
+  if (n <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) {
+    if (n <= keys[i][0]) {
+      const [f0, v0] = keys[i - 1], [f1, v1, e] = keys[i];
+      return v0 + (v1 - v0) * (ease[e] || ease.inOutCubic)((n - f0) / (f1 - f0));
+    }
+  }
+  return keys[keys.length - 1][1];
+}
+
+/* ================================================================== the stage: sizes shared by every cue */
+const BLEED = 160;                 // every layer is painted this much wider than the frame, so the camera never finds an edge
+const HORIZON = 1010;
+// The sea is eight bands, far to near. Each has its own height, speed and parallax: that alone gives depth.
+const BANDS = [
+  { y: 1026, amp: 3,  k: .034, sp: 0.9,  p: 0.42 },
+  { y: 1052, amp: 5,  k: .028, sp: 1.0,  p: 0.50 },
+  { y: 1090, amp: 7,  k: .023, sp: 1.15, p: 0.60 },
+  { y: 1140, amp: 10, k: .019, sp: 1.3,  p: 0.72 },
+  { y: 1200, amp: 13, k: .016, sp: 1.45, p: 0.86 },
+  { y: 1280, amp: 17, k: .013, sp: 1.6,  p: 1.00 },   // the boat rides this one
+  { y: 1420, amp: 22, k: .011, sp: 1.8,  p: 1.20 },
+  { y: 1640, amp: 28, k: .009, sp: 2.0,  p: 1.42 },
+];
+const BOAT_BAND = 5;
+// Parallax per layer: 0 = glued to the sky, 1 = the subject's plane, above 1 = closer than the subject.
+const DEPTH = { sky: .04, clouds: .07, hills: .14, gulls: .2, headland: .3, isle: .8, boat: 1, rock: 1.5, reeds: 1.62 };
+// The beats of the story, in frames. Every cue reads these, so retiming is one edit.
+const BEAT = { gather: 66, launch: 80, land: 102, lamp: 118 };
+const HOP = 125;                   // how high the boat is thrown, px
+const BOAT = 1.18;                 // size of the boat: the subject must read on a phone
+const TOWER = { x: 850, base: 1118, top: 560, lampY: 508 };
+
+// The swell that gathers under the boat and throws it. A function of x and frame only.
+function swell(x, n) {
+  const size = key(n, [[44, 0], [BEAT.launch - 2, 62, 'inOutSine'], [BEAT.launch + 14, 22, 'inOutSine'], [BEAT.launch + 44, 0, 'inOutSine']]);
+  const at = key(n, [[44, 100], [BEAT.launch, 408, 'linear'], [F - 1, 990, 'linear']]);
+  const u = (x - at) / 150;
+  return size * (Math.exp(-u * u) - .35 * Math.exp(-(u - 1.7) * (u - 1.7)));   // a crest with a small trough ahead of it
+}
+// Height of the water of band i at x on frame n (canvas y, so smaller is higher).
+function seaY(i, x, n) {
+  const b = BANDS[i], t = n / SCENE.fps;
+  let y = b.y + b.amp * (.62 * Math.sin(x * b.k + t * b.sp + i * 1.7) + .38 * Math.sin(x * b.k * 2.3 - t * b.sp * 1.3 + i * .6));
+  if (i >= 4 && i <= 6) y -= swell(x, n) * [.45, 1, .5][i - 4];
+  return y;
+}
+
+/* ================================================================== CUE 1: LIGHT
+   One sun, low on the left. Everything that follows obeys it: lit sides face left and are warm,
+   shadow sides face right and are cool, cast shadows fall to the right, and the sky is brightest where the sun is. */
+function cueLight(n) {
+  const rise = ease.inOutSine(clamp(n / (F - 1)));          // the sun only climbs
+  const sun = { x: 236, y: 934 - 46 * rise, r: 66 };
+  const L = {
+    sun, rise,
+    dir: { x: .94, y: .34 },                                 // the way the light travels: left to right, slightly down
+    warm: '#ffd9a3', cool: '#5d6aa6',                        // the warm/cool split used on every object
+    // The sky: dark and cool at the top, warm at the horizon, a glow around the sun, cooler on the side away from it.
+    sky(c) {
+      const g = c.createLinearGradient(0, -BLEED, 0, HORIZON + 30);
+      g.addColorStop(0, mix('#131d45', '#1a2853', rise)); g.addColorStop(.34, mix('#2b3a72', '#34467f', rise));
+      g.addColorStop(.58, mix('#66639a', '#7670a3', rise)); g.addColorStop(.76, mix('#c58592', '#d2909a', rise));
+      g.addColorStop(.89, '#f4a878'); g.addColorStop(.97, '#ffcf8e'); g.addColorStop(1, '#ffe3b0');
+      c.fillStyle = g; c.fillRect(-BLEED, -BLEED, W + 2 * BLEED, H + 2 * BLEED);
+      for (let i = 0; i < 70; i++) {                         // the last stars, fading as the sun climbs
+        const tw = .55 + .45 * Math.sin(n * .21 + i * 2.4);
+        c.fillStyle = rgba('#fff6e0', (1 - .75 * rise) * tw * (.25 + .6 * hash(i, 3)));
+        c.beginPath(); c.arc(-80 + hash(i, 1) * (W + 160), -60 + hash(i, 2) * 560, .8 + 1.6 * hash(i, 4), 0, 7); c.fill();
+      }
+      const cool = c.createLinearGradient(430, 0, W + BLEED, 0);        // the side away from the sun stays cooler
+      cool.addColorStop(0, 'rgba(48,56,120,0)'); cool.addColorStop(1, 'rgba(48,56,120,.42)');
+      c.fillStyle = cool; c.fillRect(-BLEED, -BLEED, W + 2 * BLEED, HORIZON + BLEED + 60);
+      c.globalCompositeOperation = 'screen';
+      const glow = c.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, 700);
+      glow.addColorStop(0, rgba('#ffd9a0', .95)); glow.addColorStop(.25, rgba('#ffb877', .5)); glow.addColorStop(1, rgba('#ff9a6a', 0));
+      c.fillStyle = glow; c.fillRect(-BLEED, -BLEED, W + 2 * BLEED, H + 2 * BLEED);
+      c.globalCompositeOperation = 'source-over';
+      const disc = c.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, sun.r);
+      disc.addColorStop(0, '#fffdf2'); disc.addColorStop(.8, '#ffeec2'); disc.addColorStop(1, rgba('#ffe1a0', 0));
+      c.fillStyle = disc; c.beginPath(); c.arc(sun.x, sun.y, sun.r, 0, 7); c.fill();
+    },
+    // A fill for a shape between x0 (its sun side) and x1: lit colour to shadow colour.
+    side(c, x0, x1, lit, shade, turn = .55) {
+      const g = c.createLinearGradient(x0, 0, x1, 0);
+      g.addColorStop(0, lit); g.addColorStop(turn, mix(lit, shade, .45)); g.addColorStop(1, shade);
+      return g;
+    },
+    // A cast shadow lying on a flat surface, stretching away from the sun.
+    cast(c, x, y, len, thick, alpha) {
+      const g = c.createLinearGradient(x, 0, x + len, 0);
+      g.addColorStop(0, rgba('#141a4e', alpha)); g.addColorStop(1, rgba('#141a4e', 0));
+      c.fillStyle = g; c.beginPath(); c.ellipse(x + len * .5, y, len * .5, thick, 0, 0, 7); c.fill();
+    },
+  };
+  return L;
+}
+
+/* ================================================================== CUE 2: TEXTURE
+   Built once, from seeds. Grain for the whole frame, soft paper noise for surfaces, hatching for shadow sides. */
+function cueTexture() {
+  function noise(size, seed, lo, hi, cell) {                 // grey noise; cell > 1 gives soft blotches
+    const small = Math.ceil(size / cell), a = document.createElement('canvas'); a.width = a.height = small;
+    const g = a.getContext('2d'), img = g.createImageData(small, small), r = seeded(seed);
+    for (let i = 0; i < img.data.length; i += 4) { const v = lo + (hi - lo) * r(); img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+    g.putImageData(img, 0, 0);
+    if (cell === 1) return a;
+    const b = document.createElement('canvas'); b.width = b.height = size;
+    const h = b.getContext('2d'); h.imageSmoothingQuality = 'high'; h.drawImage(a, 0, 0, size, size);
+    return b;
+  }
+  const paper = noise(512, 7, 196, 255, 5);                  // soft blotches, multiplied over surfaces
+  const pg = paper.getContext('2d'); pg.globalAlpha = .5; pg.globalCompositeOperation = 'multiply'; pg.drawImage(noise(512, 8, 214, 255, 1), 0, 0);
+  const grain = noise(256, 9, 70, 186, 1);                   // fine film grain, overlaid on the finished frame
+  return {
+    paper, grain,
+    // Texture everything already painted on a layer (source-atop keeps it inside the painted shapes).
+    over(g, alpha) {
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.filter = 'none'; g.globalCompositeOperation = 'source-atop'; g.globalAlpha = alpha;
+      g.fillStyle = g.createPattern(paper, 'repeat'); g.fillRect(0, 0, g.canvas.width, g.canvas.height); g.restore();
+    },
+    // Lay paper noise inside the current path.
+    fill(g, alpha) {
+      g.save(); g.clip(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = alpha;
+      g.fillStyle = g.createPattern(paper, 'repeat'); g.fillRect(-4000, -4000, 8000, 8000); g.restore();
+    },
+    // Hand-drawn hatching inside the current path: slightly wobbly parallel strokes. Use it on shadow sides.
+    hatch(g, box, o = {}) {
+      const { angle = -.9, gap = 9, alpha = .2, color = '#1c2360', width = 1.6, seed = 1 } = o, r = seeded(seed);
+      const [x0, y0, x1, y1] = box, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, R = Math.hypot(x1 - x0, y1 - y0) / 2 + gap;
+      g.save(); g.clip(); g.translate(cx, cy); g.rotate(angle); g.strokeStyle = rgba(color, alpha); g.lineWidth = width; g.lineCap = 'round';
+      for (let y = -R; y <= R; y += gap) {
+        g.beginPath(); g.moveTo(-R, y + (r() - .5) * 2.4);
+        for (let x = -R + 24; x <= R; x += 24) g.lineTo(x, y + (r() - .5) * 2.4);
+        g.globalAlpha = .55 + .45 * r(); g.stroke();
+      }
+      g.restore();
+    },
+  };
+}
+const TEX = cueTexture();
+
+/* ================================================================== the painted layers (built once; cueDepth places them) */
+function makeLayer(blur, draw) {
+  const c = document.createElement('canvas'); c.width = W + 2 * BLEED; c.height = H + 2 * BLEED;
+  const g = c.getContext('2d'); g.translate(BLEED, BLEED);
+  if (blur) g.filter = `blur(${blur}px)`;                    // far and very near things are out of focus
+  draw(g); return c;
+}
+// Push a finished layer toward the colour of the air: far things are lighter and bluer.
+function haze(g, alpha, color = '#c3c6ea') {
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.filter = 'none'; g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = rgba(color, alpha); g.fillRect(0, 0, g.canvas.width, g.canvas.height); g.restore();
+}
+function poly(g, pts) { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); }
+function ridge(g, y0, h, seed, f, mask = () => 1) {          // a soft hill line from seeded sines
+  const r = seeded(seed), a = r() * 9, b = r() * 9, c = r() * 9;
+  g.beginPath(); g.moveTo(-BLEED, H + BLEED);
+  for (let x = -BLEED; x <= W + BLEED; x += 8) {
+    const v = .5 * Math.sin(x * f + a) + .3 * Math.sin(x * f * 2.3 + b) + .2 * Math.sin(x * f * 5.1 + c);
+    g.lineTo(x, y0 - h * (.5 + .5 * v) * mask(x));
+  }
+  g.lineTo(W + BLEED, H + BLEED); g.closePath();
+}
+
+const L0 = cueLight(0);            // the painted layers are lit once, by the same light
+const LAYER = {
+  clouds: makeLayer(3, g => {      // long morning clouds: warm underneath (the sun is low), cool on top
+    [[250, 300, 520, 30], [760, 196, 420, 24], [610, 470, 620, 34], [120, 610, 420, 26], [930, 690, 380, 22], [420, 760, 300, 16]].forEach(([cx, cy, len, th], k) => {
+      const r = seeded(40 + k), grad = g.createLinearGradient(cx - len / 2, cy + th, cx + len / 2, cy - th * 1.6);
+      grad.addColorStop(0, rgba('#ffc9a0', .95)); grad.addColorStop(.5, rgba('#d99aa6', .85)); grad.addColorStop(1, rgba('#77709f', .8));
+      g.fillStyle = grad;
+      for (let j = 0; j < 17; j++) {
+        const u = j / 16 - .5, w = len * (.1 + .12 * r()) * (1 - Math.abs(u) * .9);
+        g.beginPath(); g.ellipse(cx + u * len, cy + (r() - .5) * th * .8, w, th * (.55 + .7 * r()) * (1 - Math.abs(u) * .7), 0, 0, 7); g.fill();
+      }
+    });
+    TEX.over(g, .16);
+  }),
+  hills: makeLayer(4, g => {       // far: light, blue, soft
+    ridge(g, HORIZON + 6, 120, 21, .0042);
+    g.fillStyle = L0.side(g, 0, W, '#b7a0b9', '#8f93c4'); g.fill();
+    TEX.over(g, .18); haze(g, .34);
+  }),
+  headland: makeLayer(1.5, g => {  // middle distance: darker, still soft; it backs the white tower
+    ridge(g, HORIZON + 8, 210, 33, .0036, x => smooth(380, 820, x));
+    g.fillStyle = L0.side(g, 380, W + BLEED, '#8f7fa6', '#565c9a'); g.fill();
+    g.save(); g.clip(); TEX.hatch(g, [380, 760, W + BLEED, HORIZON + 10], { gap: 13, alpha: .12, seed: 5 }); g.restore();
+    TEX.over(g, .22); haze(g, .16);
+  }),
+  isle: makeLayer(0, g => drawIsle(g, L0)),
+  rock: makeLayer(9, g => {        // foreground, almost touching the lens: dark and blurred
+    poly(g, [[-BLEED, 1640], [60, 1668], [190, 1730], [330, 1832], [470, 1960], [520, H + BLEED], [-BLEED, H + BLEED]]);
+    const gr = g.createLinearGradient(0, 1640, 0, H + BLEED); gr.addColorStop(0, '#1a2145'); gr.addColorStop(1, '#090c1c');
+    g.fillStyle = gr; g.fill();
+    g.strokeStyle = rgba(L0.warm, .32); g.lineWidth = 10; g.beginPath(); g.moveTo(-BLEED, 1642); g.lineTo(60, 1670); g.lineTo(190, 1732); g.stroke();
+  }),
+  reeds: makeLayer(7, g => {       // foreground reeds; cueDepth sways them
+    const r = seeded(77);
+    const blade = (x, y, h, lean, w, col) => {
+      g.fillStyle = col; g.beginPath(); g.moveTo(x - w, y);
+      g.quadraticCurveTo(x - w * .4 + lean * .3, y - h * .6, x + lean, y - h);
+      g.quadraticCurveTo(x + w * .6 + lean * .4, y - h * .55, x + w, y); g.closePath(); g.fill();
+    };
+    for (let i = 0; i < 9; i++) blade(-70 + r() * 230, 1730 + r() * 70, 170 + r() * 140, 30 + r() * 70, 9 + r() * 8, r() < .3 ? '#232c57' : '#0e1330');
+    for (let i = 0; i < 11; i++) blade(880 + r() * 300, H + 60, 330 + r() * 230, -(30 + r() * 110), 11 + r() * 10, r() < .3 ? '#222b55' : '#0d122e');
+  }),
+};
+
+// The islet and the lighthouse. Light from the left: warm lit faces, cool shadow faces, a shadow thrown to the right.
+function drawIsle(g, L) {
+  const T = TOWER, tw = t => 62 - 22 * t, ty = t => T.base - (T.base - T.top) * t;
+  // rock
+  const rock = [[700, 1262], [722, 1190], [750, 1146], [792, 1124], [840, 1118], [905, 1116], [948, 1098], [1006, 1104], [1060, 1082], [1130, 1090], [1260, 1066], [1260, 1320], [700, 1320]];
+  poly(g, rock); g.fillStyle = L.side(g, 700, 1180, '#cf9d74', '#4a4175', .4); g.fill();
+  [[[722, 1190], [750, 1146], [792, 1124], [806, 1186], [764, 1250]], [[840, 1118], [905, 1116], [890, 1170], [820, 1182]]].forEach(f => { poly(g, f); g.fillStyle = rgba('#ffd9a8', .34); g.fill(); });
+  [[[948, 1098], [1006, 1104], [996, 1214], [936, 1226]], [[1060, 1082], [1130, 1090], [1150, 1236], [1066, 1210]], [[890, 1170], [936, 1226], [900, 1300], [820, 1182]]].forEach(f => { poly(g, f); g.fillStyle = rgba('#2a2560', .3); g.fill(); });
+  poly(g, rock); const seat = g.createLinearGradient(0, 1120, 0, 1290); seat.addColorStop(0, 'rgba(22,26,74,0)'); seat.addColorStop(1, 'rgba(22,26,74,.6)'); g.fillStyle = seat; g.fill();
+  poly(g, rock); TEX.hatch(g, [860, 1070, 1260, 1300], { gap: 10, alpha: .26, seed: 3 });
+  poly(g, rock); TEX.fill(g, .4);
+  [[972, 1088, 30], [1020, 1094, 24], [1096, 1078, 34], [1150, 1080, 26]].forEach(([x, y, r]) => {     // low bushes: scale and a softer edge
+    const b = g.createRadialGradient(x - r * .4, y - r * .5, 2, x, y, r); b.addColorStop(0, '#7f9a78'); b.addColorStop(1, '#2c3d5c');
+    g.fillStyle = b; g.beginPath(); g.ellipse(x, y, r, r * .62, 0, 0, 7); g.fill();
+  });
+  g.strokeStyle = rgba(L.warm, .75); g.lineWidth = 3; g.lineJoin = 'round'; g.beginPath(); g.moveTo(722, 1190); g.lineTo(750, 1146); g.lineTo(792, 1124); g.lineTo(840, 1118); g.stroke();
+  // the tower's cast shadow on the rock, falling away from the sun
+  poly(g, [[T.x - 20, T.base + 4], [T.x + 60, T.base - 6], [1250, 1102], [1250, 1150], [T.x + 30, T.base + 22]]); g.fillStyle = rgba('#191c58', .38); g.fill();
+
+  // tower: a tapered cylinder. Rings seen from below bow upward, which is what makes it round.
+  const slice = (t0, t1) => {
+    g.beginPath(); g.moveTo(T.x - tw(t0), ty(t0)); g.quadraticCurveTo(T.x, ty(t0) - 18, T.x + tw(t0), ty(t0));
+    g.lineTo(T.x + tw(t1), ty(t1)); g.quadraticCurveTo(T.x, ty(t1) - 18, T.x - tw(t1), ty(t1)); g.closePath();
+  };
+  const round = (lit, mid, shade, bounce) => {             // cylinder shading: highlight left of centre, core shadow right, a little bounce at the far edge
+    const s = g.createLinearGradient(T.x - 62, 0, T.x + 62, 0);
+    s.addColorStop(0, mix(lit, L.warm, .5)); s.addColorStop(.24, lit); s.addColorStop(.56, mid); s.addColorStop(.86, shade); s.addColorStop(1, bounce);
+    return s;
+  };
+  slice(0, 1); g.fillStyle = round('#fff8ea', '#ddd5dc', '#8a8fbd', '#a3a6cf'); g.fill();
+  [[.13, .31], [.49, .67], [.85, 1]].forEach(([a, b]) => { slice(a, b); g.fillStyle = round('#f2674a', '#c9463d', '#6d2c55', '#8a3a66'); g.fill(); });
+  slice(0, 1); g.save(); g.clip();
+  g.beginPath(); g.rect(T.x + 8, T.top - 30, 80, T.base - T.top + 60); TEX.hatch(g, [T.x + 8, T.top - 30, T.x + 88, T.base + 30], { gap: 8, alpha: .2, seed: 2 });
+  g.restore();
+  slice(0, 1); TEX.fill(g, .28);
+  // door and windows, each with a warm reveal on its sun side
+  const arch = (x, y, w, h) => { g.beginPath(); g.moveTo(x - w, y); g.lineTo(x - w, y - h + w); g.arc(x, y - h + w, w, Math.PI, 0); g.lineTo(x + w, y); g.closePath(); };
+  [[T.x - 6, T.base - 4, 15, 56], [T.x - 8, ty(.4), 8, 26], [T.x - 6, ty(.76), 7, 22]].forEach(([x, y, w, h]) => {
+    arch(x, y, w, h); g.fillStyle = '#2b2550'; g.fill();
+    g.strokeStyle = rgba(L.warm, .8); g.lineWidth = 2.5; g.beginPath(); g.moveTo(x - w, y); g.lineTo(x - w, y - h + w); g.stroke();
+  });
+  // gallery, railing, lantern room, roof
+  g.fillStyle = round('#6d6f9c', '#474a78', '#272a55', '#34376a');
+  g.beginPath(); g.moveTo(T.x - 60, 548); g.quadraticCurveTo(T.x, 536, T.x + 60, 548); g.lineTo(T.x + 54, 568); g.quadraticCurveTo(T.x, 556, T.x - 54, 568); g.closePath(); g.fill();
+  g.strokeStyle = '#2b2d5c'; g.lineWidth = 2.5;
+  for (let x = -56; x <= 56; x += 14) { g.beginPath(); g.moveTo(T.x + x, 546 - (1 - (x / 56) ** 2) * 6); g.lineTo(T.x + x, 520 - (1 - (x / 56) ** 2) * 6); g.stroke(); }
+  g.beginPath(); g.moveTo(T.x - 58, 520); g.quadraticCurveTo(T.x, 508, T.x + 58, 520); g.stroke();
+  const glass = g.createLinearGradient(T.x - 32, 0, T.x + 32, 0); glass.addColorStop(0, '#c9d6ea'); glass.addColorStop(.5, '#7f8fc0'); glass.addColorStop(1, '#3e4784');
+  g.fillStyle = glass; g.fillRect(T.x - 32, 468, 64, 76);
+  g.strokeStyle = '#2b2d5c'; g.lineWidth = 3; for (const x of [-32, -11, 11, 32]) { g.beginPath(); g.moveTo(T.x + x, 468); g.lineTo(T.x + x, 544); g.stroke(); }
+  g.beginPath(); g.moveTo(T.x - 42, 470); g.quadraticCurveTo(T.x - 30, 424, T.x, 414); g.quadraticCurveTo(T.x + 30, 424, T.x + 42, 470); g.closePath();
+  g.fillStyle = round('#f2674a', '#c9463d', '#6d2c55', '#8a3a66'); g.fill(); TEX.fill(g, .28);
+  g.fillStyle = '#3a2c56'; g.beginPath(); g.arc(T.x, 408, 7, 0, 7); g.fill(); g.fillRect(T.x - 1.5, 384, 3, 20);
+}
+
+// The paper boat. Origin at the middle of its waterline. Folds give it planes: left planes lit, right planes in shadow.
+function drawBoat(c, b, L, lamp) {
+  const tipL = [-140, -74], tipR = [140, -74], botL = [-80, 0], botR = [80, 0], rim = [0, -58], pkL = [-56, -64], pkR = [56, -64], apex = [0, -162];
+  const outline = [tipL, pkL, apex, pkR, tipR, botR, botL];
+  c.save(); c.translate(b.x, b.y); c.rotate(b.rot); c.scale(b.sx * BOAT, b.sy * BOAT);          // squash and stretch happen about the waterline
+  poly(c, [tipL, [0, -92], tipR, rim]); c.fillStyle = '#6a77ad'; c.fill();                              // inside of the hull: deep shadow
+  poly(c, [pkL, apex, rim]); c.fillStyle = L.side(c, -56, 0, '#fffbf1', '#f3e7d3'); c.fill();           // peak, sun side
+  poly(c, [apex, pkR, rim]); c.fillStyle = L.side(c, 0, 56, '#cdd4ec', '#9ca8d3'); c.fill();            // peak, shadow side
+  poly(c, [tipL, rim, [0, 0], botL]); c.fillStyle = L.side(c, -140, 0, '#fff4df', '#efe2d2'); c.fill(); // hull, sun side
+  poly(c, [rim, tipR, botR, [0, 0]]); c.fillStyle = L.side(c, 0, 140, '#d6dbef', '#a5b0d8'); c.fill();  // hull, shadow side
+  poly(c, [tipL, rim, tipR, botR, botL]);                                                               // the water bounces a little teal into the bottom
+  const up = c.createLinearGradient(0, -40, 0, 0); up.addColorStop(0, 'rgba(60,120,160,0)'); up.addColorStop(1, 'rgba(60,120,160,.34)'); c.fillStyle = up; c.fill();
+  poly(c, [apex, pkR, tipR, botR, [0, 0], rim]); TEX.hatch(c, [0, -162, 140, 0], { angle: -1.05, gap: 8, alpha: .15, seed: 4 });
+  if (lamp > 0) { poly(c, [apex, pkR, tipR, botR, [0, 0], rim]); c.fillStyle = rgba('#ffd27a', .2 * Math.min(1, lamp)); c.fill(); }   // the lamp answers: warm light on the side that faces it
+  poly(c, outline); TEX.fill(c, .3);
+  c.lineJoin = 'round'; c.lineCap = 'round';
+  c.strokeStyle = rgba('#4a5590', .5); c.lineWidth = 1.6; c.beginPath(); c.moveTo(0, -162); c.lineTo(0, 0); c.moveTo(-140, -74); c.lineTo(0, -58); c.lineTo(140, -74); c.stroke();   // folds
+  poly(c, outline); c.strokeStyle = rgba('#2f3a78', .55); c.lineWidth = 2.4; c.stroke();
+  c.strokeStyle = rgba('#fff3d2', .95); c.lineWidth = 3.2; c.beginPath(); c.moveTo(-138, -73); c.lineTo(-56, -64); c.lineTo(-1, -160); c.stroke();    // rim light from the sun
+  if (lamp > 0) { c.strokeStyle = rgba('#ffd27a', .85 * Math.min(1, lamp)); c.lineWidth = 3.6; c.beginPath(); c.moveTo(2, -160); c.lineTo(56, -64); c.lineTo(138, -73); c.lineTo(80, -1); c.stroke(); }
+  c.strokeStyle = '#6b4c40'; c.lineWidth = 4.5; c.beginPath(); c.moveTo(0, -160); c.lineTo(0, -226); c.stroke();                      // toothpick mast
+  c.strokeStyle = rgba('#ffd9a3', .8); c.lineWidth = 1.5; c.beginPath(); c.moveTo(-1.6, -162); c.lineTo(-1.6, -226); c.stroke();
+  c.restore();
+  // The pennant is the secondary part: each segment follows a slightly older moment of the boat (see cueMotion).
+  const cs = Math.cos(b.rot), sn = Math.sin(b.rot), my = -222 * b.sy * BOAT, ax = b.x - my * sn, ay = b.y + my * cs;
+  const top = [[ax, ay]], seg = 19 * BOAT;
+  b.flag.forEach(a => { const p = top[top.length - 1]; top.push([p[0] + Math.cos(a) * seg, p[1] + Math.sin(a) * seg]); });
+  const bottom = top.map((p, i) => { const a = b.flag[Math.min(i, b.flag.length - 1)], w = 34 * BOAT * (1 - i / (top.length - 1)); return [p[0] + Math.sin(a) * w, p[1] - Math.cos(a) * w]; });   // the cloth hangs below its top edge
+  poly(c, top.concat(bottom.reverse()));
+  const fg = c.createLinearGradient(ax, ay, ax - 90, ay + 30); fg.addColorStop(0, '#f4674b'); fg.addColorStop(1, '#bf3540');
+  c.fillStyle = fg; c.fill(); TEX.fill(c, .3);
+  poly(c, top.concat(bottom)); c.strokeStyle = rgba('#7b2238', .55); c.lineWidth = 1.6; c.stroke();
+}
+
+// One sea band: body, crest light, drifting strokes, and the sun's glitter.
+function drawBand(c, i, n, L, lip = 0) {
+  const b = BANDS[i], d = i / (BANDS.length - 1), next = i + 1 < BANDS.length ? BANDS[i + 1].y : H + BLEED;
+  c.beginPath(); c.moveTo(-BLEED, H + BLEED);
+  for (let x = -BLEED; x <= W + BLEED; x += 12) c.lineTo(x, seaY(i, x, n) + lip);
+  c.lineTo(W + BLEED, H + BLEED); c.closePath();
+  const g = c.createLinearGradient(0, b.y - b.amp, 0, b.y + 150 + 220 * d);        // far water takes the sky's colour, near water is deep
+  g.addColorStop(0, mix('#f3c09c', '#3d8aa6', Math.pow(d, .7))); g.addColorStop(1, mix('#9fb1c6', '#0c2a4b', Math.pow(d, .55)));
+  c.fillStyle = g; c.fill();
+  if (lip) return;
+  const hl = c.createLinearGradient(-BLEED, 0, W + BLEED, 0), sx = (L.sun.x + BLEED) / (W + 2 * BLEED);   // crests catch the sun, most under it
+  hl.addColorStop(0, rgba('#ffe9c4', .5)); hl.addColorStop(sx, rgba('#fff3d6', .95)); hl.addColorStop(Math.min(1, sx + .45), rgba('#ffe2c0', .16)); hl.addColorStop(1, rgba('#cfe3ff', .1));
+  c.strokeStyle = hl; c.lineWidth = 1.5 + 3 * d; c.beginPath();
+  for (let x = -BLEED; x <= W + BLEED; x += 12) c.lineTo(x, seaY(i, x, n) + 1);
+  c.stroke();
+  const span = W + 2 * BLEED;
+  for (let j = 0; j < 12; j++) {                                                   // drifting strokes: the water's own texture
+    const x = (hash(i * 40 + j, 1) * span + n * (.5 + 2.2 * d)) % span - BLEED, w = (14 + 64 * d) * (.5 + hash(i * 40 + j, 2));
+    c.fillStyle = rgba(d < .5 ? '#fff4e2' : '#bfe6f2', .1 + .16 * hash(i * 40 + j, 3));
+    c.beginPath(); c.ellipse(x, seaY(i, x, n) + 9 + hash(i * 40 + j, 4) * (next - b.y - 12), w, 1.2 + 2.2 * d, 0, 0, 7); c.fill();
+  }
+  c.globalCompositeOperation = 'lighter';
+  for (let j = 0; j < 11; j++) {                                                   // glitter: the sun's road across the water
+    const s = hash(i * 60 + j, 5), x = L.sun.x + (s - .5) * (110 + 560 * d), flick = Math.max(0, Math.sin(n * .42 + s * 40));
+    c.fillStyle = rgba('#ffe7b8', (.1 + .55 * flick) * (1 - .45 * d));
+    c.beginPath(); c.ellipse(x, seaY(i, x, n) + 6 + hash(i * 60 + j, 6) * (next - b.y - 10), (9 + 44 * d) * (.4 + hash(i * 60 + j, 7)), 1.6 + 2.6 * d, 0, 0, 7); c.fill();
+  }
+  c.globalCompositeOperation = 'source-over';
+}
+
+function drawGulls(c, n) {         // three far birds: tiny, slow, they make the sky a place
+  [[610, 420, .9], [700, 368, .7], [468, 520, .55]].forEach(([x, y, s], i) => {
+    const px = x + n * (.5 + .2 * i), py = y + Math.sin(n * .05 + i * 2) * 10, flap = Math.sin(n * .34 + i * 1.9) * 9 * s;
+    c.strokeStyle = rgba('#232a5c', .7); c.lineWidth = 3.4 * s; c.lineCap = 'round'; c.beginPath();
+    c.moveTo(px - 26 * s, py + flap); c.quadraticCurveTo(px - 11 * s, py - 12 * s - flap * .4, px, py);
+    c.quadraticCurveTo(px + 11 * s, py - 12 * s - flap * .4, px + 26 * s, py + flap); c.stroke();
+  });
+}
+
+/* ================================================================== CUE 4: MOTION  (it is called first, so it sits before DEPTH)
+   Everything that moves is a pure function of the frame number. The principles, by name:
+   slow in / slow out (key eases), anticipation (the boat sinks and squashes before the throw), squash and stretch,
+   arcs (a thrown thing follows a parabola), overshoot and settle (the landing), follow-through (the pennant arrives late). */
+function boatAt(n) {
+  const B = BEAT;
+  const x = key(n, [[0, 196], [B.gather, 372, 'outSine'], [B.launch, 402, 'inOutSine'], [B.land, 572, 'linear'], [F - 1, 598, 'outCubic']]);
+  const air = n > B.launch && n < B.land ? (n - B.launch) / (B.land - B.launch) : 0;
+  const hop = HOP * 4 * air * (1 - air);                                           // ARC: fast off the wave, slow at the top
+  const dip = key(n, [[B.gather, 0], [B.launch - 3, 20, 'inOutSine'], [B.launch, 0, 'inQuad']])       // ANTICIPATION: down before up
+            + key(n, [[B.land, 0], [B.land + 3, 22, 'outQuad'], [B.land + 9, -9, 'inOutSine'], [B.land + 16, 4, 'inOutSine'], [B.land + 25, 0, 'inOutSine']]);  // OVERSHOOT and settle
+  const water = seaY(BOAT_BAND, x, n) + 30;
+  const slope = (seaY(BOAT_BAND, x + 26, n) - seaY(BOAT_BAND, x - 26, n)) / 52;
+  const afloat = 1 - key(n, [[B.launch - 2, 0], [B.launch + 2, 1, 'linear'], [B.land - 1, 1, 'linear'], [B.land + 4, 0, 'linear']]);
+  const tilt = key(n, [[B.gather, 0], [B.launch - 2, -8, 'inOutSine'], [B.launch + 4, -24, 'outQuad'], [(B.launch + B.land) / 2, -2, 'inOutSine'],
+    [B.land - 1, 19, 'inQuad'], [B.land + 3, -7, 'outQuad'], [B.land + 10, 5, 'inOutSine'], [B.land + 18, -2.5, 'inOutSine'], [B.land + 28, 0, 'inOutSine']]);
+  const sy = key(n, [[B.gather, 1], [B.launch - 3, .76, 'inOutSine'], [B.launch + 3, 1.2, 'outCubic'], [(B.launch + B.land) / 2, 1.04, 'inOutSine'],   // SQUASH AND STRETCH
+    [B.land - 1, 1.16, 'inQuad'], [B.land + 3, .7, 'outQuad'], [B.land + 9, 1.1, 'inOutSine'], [B.land + 15, .96, 'inOutSine'], [B.land + 22, 1.02, 'inOutSine'], [B.land + 30, 1, 'inOutSine']]);
+  return { x, y: water + dip - hop, water, air, hop, sy, sx: 1 + (1 - sy) * .75,
+    rot: afloat * (Math.atan(slope) * .9 + Math.sin(n * .21) * .035) + tilt * Math.PI / 180 };
+}
+function cueMotion(n) {
+  // CAMERA: one eased push toward where the story ends. It never reverses and never stops dead.
+  const push = ease.inOutSine(clamp(n / (F - 1)));
+  const cam = { zoom: 1 + .17 * push, x: 540 + 62 * push, y: 960 + 150 * push };
+  const boat = boatAt(n);
+  // FOLLOW-THROUGH: the pennant points along the air flowing past the boat, but each segment reads an older frame,
+  // so the tip arrives after the root and keeps moving when the boat has stopped.
+  boat.flag = [0, 1, 2, 3, 4].map(i => {
+    const m = n - 2 - i * 2.4, a = boatAt(m), b = boatAt(m - 1);
+    return Math.atan2(-(a.y - b.y) * .9 + 1.2, -3.4 - (a.x - b.x)) + Math.sin(n * .55 - i * 1.1) * .05 * (i + 1);
+  });
+  // The lamp: pops on with an overshoot, then holds. Its beam keeps turning, so the shot is alive after the last hit.
+  const lamp = key(n, [[BEAT.lamp - 5, 0], [BEAT.lamp + 2, 1.35, 'outCubic'], [BEAT.lamp + 11, 1, 'inOutSine']]);
+  return { cam, boat, lamp, beam: Math.PI + (n - BEAT.lamp) * .028 };
+}
+
+/* ================================================================== CUE 3: DEPTH
+   Back to front. Each layer gets the camera scaled by its parallax, so near things slide and grow more than far things.
+   Far layers were painted lighter, bluer and blurred; the nearest layers are dark and blurred, as if against the lens. */
+function place(c, cam, p) {
+  const s = 1 + (cam.zoom - 1) * p, cx = W / 2 + (cam.x - W / 2) * p, cy = H / 2 + (cam.y - H / 2) * p;
+  c.setTransform(s, 0, 0, s, W / 2 - cx * s, H / 2 - cy * s);
+}
+function cueDepth(c, n, m, L) {
+  const at = p => place(c, m.cam, p), put = layer => c.drawImage(layer, -BLEED, -BLEED), b = m.boat, T = TOWER;
+  at(DEPTH.sky); L.sky(c);
+  at(DEPTH.clouds); put(LAYER.clouds);
+  at(DEPTH.hills); put(LAYER.hills);
+  at(DEPTH.gulls); drawGulls(c, n);
+  at(DEPTH.headland); put(LAYER.headland);
+  const mist = c.createLinearGradient(0, HORIZON - 120, 0, HORIZON + 50);          // air at the horizon: distance turns to light
+  mist.addColorStop(0, rgba('#ffd9b0', 0)); mist.addColorStop(.75, rgba('#ffd9b0', .42)); mist.addColorStop(1, rgba('#ffd9b0', 0));
+  c.fillStyle = mist; c.fillRect(-BLEED, HORIZON - 120, W + 2 * BLEED, 170);
+  for (let i = 0; i < BANDS.length; i++) {
+    at(BANDS[i].p); drawBand(c, i, n, L);
+    if (i === 3) {                                                                 // the islet stands in the middle of the sea
+      at(DEPTH.isle); put(LAYER.isle);
+      if (m.lamp > 0) { c.fillStyle = rgba('#ffe7a6', Math.min(1, m.lamp)); for (const x of [-30, -9, 13]) c.fillRect(T.x + x, 470, 17, 72); }
+    }
+    if (i === BOAT_BAND) {
+      at(DEPTH.boat);
+      const high = b.hop / HOP;                                                    // the shadow stays on the water and slides away as the boat rises
+      L.cast(c, b.x - 50 + b.hop * .8, b.water + 18, 360 - 80 * high, 18 - 5 * high, .5 - .16 * high);
+      c.fillStyle = rgba('#f4f1ff', .2 * (1 - high)); c.beginPath(); c.ellipse(b.x, b.water + 26, 130, 14, 0, 0, 7); c.fill();   // its pale reflection
+      drawBoat(c, b, L, m.lamp);
+      at(BANDS[i].p); drawBand(c, i, n, L, 12);                                    // the same water again, a little lower: the hull sits IN it
+    }
+  }
+  at(DEPTH.rock); put(LAYER.rock);
+  at(DEPTH.reeds); const sway = Math.sin(n * .075) * .013; c.transform(1, 0, sway, 1, -sway * (H + 60), 0); put(LAYER.reeds);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+/* ================================================================== CUE 5: EFFECTS
+   Atmosphere and reaction: sun rays, the lamp's glow and beam, wake and splash, drifting dust,
+   then the finish over everything: vignette, paper and grain. */
+const DOT = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,236,196,1)'); r.addColorStop(.4, 'rgba(255,220,170,.45)'); r.addColorStop(1, 'rgba(255,210,160,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64); return c; })();
+function cueEffects(c, n, m, L) {
+  const at = p => place(c, m.cam, p), b = m.boat, T = TOWER;
+  c.globalCompositeOperation = 'lighter';
+  at(DEPTH.sky);                                                                   // sun rays: slow wedges of light through the morning air
+  c.filter = 'blur(12px)';                                                         // soft edges: light in air has no outline
+  for (let i = 0; i < 6; i++) {
+    const a = -1.98 + i * .33 + n * .0011, half = .03 + .025 * hash(i, 11), len = 1500;                // upward only: the sun is on the horizon
+    const g = c.createRadialGradient(L.sun.x, L.sun.y, 60, L.sun.x, L.sun.y, len);
+    g.addColorStop(0, rgba('#ffdca6', .15)); g.addColorStop(1, rgba('#ffdca6', 0));
+    c.fillStyle = g; c.beginPath(); c.moveTo(L.sun.x, L.sun.y);
+    c.lineTo(L.sun.x + Math.cos(a - half) * len, L.sun.y + Math.sin(a - half) * len); c.lineTo(L.sun.x + Math.cos(a + half) * len, L.sun.y + Math.sin(a + half) * len); c.fill();
+  }
+  c.filter = 'none';
+  if (m.lamp > 0) {                                                                // lamp glow and its turning beam
+    at(DEPTH.isle);
+    const R = 250 * m.lamp, g = c.createRadialGradient(T.x, T.lampY, 0, T.x, T.lampY, R);
+    g.addColorStop(0, rgba('#fff2c4', .95)); g.addColorStop(.22, rgba('#ffd98a', .5)); g.addColorStop(1, rgba('#ffb45e', 0));
+    c.fillStyle = g; c.beginPath(); c.arc(T.x, T.lampY, R, 0, 7); c.fill();
+    c.filter = 'blur(9px)';
+    for (const side of [1, -1]) {
+      const reach = Math.cos(m.beam) * side * 900 * Math.min(1, m.lamp);          // a turning beam, seen from the side, grows and shrinks
+      const bg = c.createLinearGradient(T.x, 0, T.x + reach, 0); bg.addColorStop(0, rgba('#fff0c0', .4)); bg.addColorStop(1, rgba('#fff0c0', 0));
+      c.fillStyle = bg; c.beginPath(); c.moveTo(T.x, T.lampY - 8); c.lineTo(T.x + reach, T.lampY - 30 - Math.abs(reach) * .16); c.lineTo(T.x + reach, T.lampY + 30 + Math.abs(reach) * .22); c.lineTo(T.x, T.lampY + 8); c.fill();
+    }
+    c.filter = 'none';
+  }
+  c.globalCompositeOperation = 'source-over';
+  at(DEPTH.boat);
+  for (let k = 1; k <= 5; k++) {                                                   // wake: where the boat was a moment ago
+    const o = boatAt(n - k * 3), sp = Math.abs(b.x - boatAt(n - 1).x);
+    if (o.air || b.air) continue;
+    c.fillStyle = rgba('#ffffff', Math.min(.4, sp * .1) * (1 - k / 6));
+    c.beginPath(); c.ellipse(o.x - 140 - k * 6, o.water - 4, 28 - k * 3, 2.6, 0, 0, 7); c.fill();
+  }
+  const burst = (frame, x, y, count, power, spread, lean) => {                     // droplets on parabolas: position is a formula of age, not a simulation
+    const age = n - frame; if (age < 0 || age > 46) return;
+    for (let i = 0; i < count; i++) {
+      const a = -Math.PI / 2 + lean + (hash(i, frame) - .5) * spread, v = power * (.45 + .75 * hash(i, frame + 1)), life = 22 + 22 * hash(i, frame + 2);
+      if (age > life) continue;
+      const px = x + Math.cos(a) * v * age, py = y + Math.sin(a) * v * age + .5 * .62 * age * age, k = 1 - age / life;
+      c.fillStyle = rgba(hash(i, frame + 3) < .5 ? '#fff6e4' : '#cfeaf6', .9 * k);
+      c.beginPath(); c.ellipse(px, py, (2.5 + 5 * hash(i, frame + 4)) * (.5 + .5 * k), (2.5 + 5 * hash(i, frame + 4)) * (.5 + .5 * k) * 1.25, 0, 0, 7); c.fill();
+    }
+  };
+  const lift = boatAt(BEAT.launch), touch = boatAt(BEAT.land);
+  burst(BEAT.launch, lift.x - 30, lift.water - 30, 20, 9, 1.4, -.35);                // spray left behind at the throw
+  burst(BEAT.land, touch.x, touch.water - 6, 34, 13, 2.3, 0);                      // the landing splash
+  for (let k = 0; k < 3; k++) {                                                    // rings spreading from the landing
+    const age = n - BEAT.land - k * 5; if (age <= 0 || age > 44) continue;
+    c.strokeStyle = rgba('#fff6e6', .6 * (1 - age / 44)); c.lineWidth = 3 - k * .6;
+    c.beginPath(); c.ellipse(touch.x, touch.water + 6, 60 + age * 6.5, (60 + age * 6.5) * .13, 0, 0, 7); c.stroke();
+  }
+  c.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 46; i++) {                                                   // dust in the light: small and sharp far away, large and faint near the lens
+    const p = .3 + 1.4 * hash(i, 21), size = 5 + 26 * p * p * hash(i, 22), span = W + 300;
+    const x = (hash(i, 23) * span + n * (.5 + 1.1 * p)) % span - 150, y = 260 + hash(i, 24) * 1380 - n * .3 * p + Math.sin(n * .05 + i) * 12 * p;
+    at(p); c.globalAlpha = (.18 + .5 * hash(i, 25)) / (.6 + p * p) * (.6 + .4 * Math.sin(n * .11 + i * 1.7));
+    c.drawImage(DOT, x - size / 2, y - size / 2, size, size);
+  }
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; c.setTransform(1, 0, 0, 1, 0, 0);
+  // the finish, in frame space: vignette pulls the eye in, paper and grain unify every layer
+  const v = c.createRadialGradient(W / 2, H * .55, 520, W / 2, H * .55, 1240);
+  v.addColorStop(0, 'rgba(8,10,34,0)'); v.addColorStop(1, 'rgba(8,10,34,.55)'); c.fillStyle = v; c.fillRect(0, 0, W, H);
+  c.globalCompositeOperation = 'multiply'; c.globalAlpha = .22; c.fillStyle = c.createPattern(TEX.paper, 'repeat'); c.fillRect(0, 0, W, H);
+  c.globalCompositeOperation = 'overlay'; c.globalAlpha = .2;                       // grain moves every frame, from the frame number
+  const gx = Math.floor(hash(n, 31) * 256), gy = Math.floor(hash(n, 32) * 256);
+  c.translate(-gx, -gy); c.fillStyle = c.createPattern(TEX.grain, 'repeat'); c.fillRect(gx, gy, W, H);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+}
+
+/* ================================================================== CUE 6: SOUND
+   No audio is made here. This names the frames where the actions LAND, so the sound pass puts a hit on each one.
+   Keep it in step with BEAT: if a beat moves, its hit moves with it. */
+function cueSound() {
+  return [
+    { frame: BEAT.gather, name: 'swell gathers under the boat (low rise)' },
+    { frame: BEAT.launch, name: 'boat is thrown (whoosh)' },
+    { frame: BEAT.land, name: 'boat lands (splash)' },
+    { frame: BEAT.lamp, name: 'lighthouse lamp turns on (warm chime)' },
+  ];
+}
+window.HITS = cueSound();
+
+/* ================================================================== one frame, from the frame number alone */
+window.renderFrame = function renderFrame(n) {
+  n = clamp(Math.round(Number(n) || 0), 0, F - 1);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, W, H);
+  const m = cueMotion(n);          // where the camera and the subject are
+  const L = cueLight(n);           // where the light is and what colour it is
+  cueDepth(ctx, n, m, L);          // the layers, back to front
+  cueEffects(ctx, n, m, L);        // atmosphere, reactions, finish
+  return Promise.resolve();
+};
+
+/* ================================================================== the player: real time in a loop, with a scrub bar */
+const asked = new URLSearchParams(location.search).get('frame');
+if (asked !== null) {              // ?frame=N: that frame only, at full size, no bar (this is how the renderer opens the page)
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  renderFrame(asked);
+} else {
+  document.body.className = 'play';
+  const bar = document.createElement('div'); bar.id = 'bar';
+  bar.innerHTML = `<button>Pause</button><input type="range" min="0" max="${F - 1}" value="0"><span></span>`;
+  document.body.appendChild(bar);
+  const [btn, range, label] = bar.children;
+  let playing = true, cur = 0, t0 = performance.now();
+  const show = () => { renderFrame(cur); range.value = cur; label.textContent = `${String(cur).padStart(3, '0')} / ${F - 1}`; };
+  const toggle = () => { playing = !playing; btn.textContent = playing ? 'Pause' : 'Play'; t0 = performance.now() - cur / SCENE.fps * 1000; };
+  btn.onclick = toggle;
+  range.oninput = () => { if (playing) toggle(); cur = +range.value; show(); };
+  addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); toggle(); } });
+  (function tick(now) {            // the wall clock chooses WHICH frame to show; it never reaches inside renderFrame
+    if (playing) { const f = Math.floor((now - t0) / 1000 * SCENE.fps) % F; if (f !== cur) { cur = Math.max(0, f); show(); } }
+    requestAnimationFrame(tick);
+  })(performance.now());
+  show();
+}
+</script>
+</body>
+</html>

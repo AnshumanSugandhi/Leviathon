@@ -131,14 +131,82 @@ export interface BlueprintCastMember {
   scale?: number;
 }
 
+export interface DirectorScore {
+  light: string;
+  texture: string;
+  depth: string;
+  motion: string;
+  effects: string;
+  sound: string;
+}
+
+export interface CatalogSetItem {
+  id: string;
+  label: string;
+  desc: string;
+  anchors: string[];
+  default_light: string;
+  palette: string[];
+  source: string;
+  preview_url: string | null;
+}
+
+export interface CatalogCharacterItem {
+  id: string;
+  name: string;
+  role: string;
+  outfit_color: string;
+  accessory: string;
+  hat: string;
+  default_voice_id: string;
+  preview_url: string | null;
+}
+
+export interface CatalogActionItem {
+  id: string;
+  label: string;
+  desc: string;
+  engine_action: string;
+  engine_expr: string;
+  preview_url: string | null;
+}
+
+export interface CatalogStyleItem {
+  id: string;
+  label: string;
+  desc: string;
+  badge: string;
+  preview_url: string | null;
+}
+
+export interface CatalogCameraItem {
+  id: string;
+  label: string;
+  desc: string;
+  preview_url: string | null;
+}
+
+export interface VisualAssetCatalog {
+  sets: CatalogSetItem[];
+  characters: CatalogCharacterItem[];
+  actions: CatalogActionItem[];
+  styles: CatalogStyleItem[];
+  cameras: CatalogCameraItem[];
+  lighting_presets: string[];
+  expressions: string[];
+  default_director_score: DirectorScore;
+}
+
 export interface EpisodeBlueprint {
   title: string;
   set_id: string;
+  style?: string;
   fps: number;
   total_frames: number;
   aspect?: string;
   cast: BlueprintCastMember[];
   shots: BlueprintShot[];
+  director_score?: DirectorScore;
   _meta?: Record<string, unknown>;
 }
 
@@ -311,6 +379,7 @@ export interface StudioJob {
   };
   script?: ScriptData | null;
   blueprint?: EpisodeBlueprint | null;
+  director_score?: DirectorScore | null;
   voiceovers?: VoiceoverScene[];
   thumbnail_text?: string;
   has_video?: boolean;
@@ -665,6 +734,29 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pack }),
     }),
+  saveDirectorScore: (jobId: string, director_score: DirectorScore) =>
+    req<{ ok: boolean; job_id: string; director_score: DirectorScore }>(`/api/jobs/${jobId}/director-score`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ director_score }),
+    }),
+  assetCatalog: () => req<VisualAssetCatalog>("/api/assets/catalog"),
+  renderStill: (payload: {
+    job_id?: string;
+    shot_index?: number;
+    frame?: number;
+    set_id?: string;
+    character_id?: string;
+    action?: string;
+    camera_preset?: string;
+    light?: string;
+    style?: string;
+    caption_text?: string;
+    font?: string;
+    scale?: number;
+    director_score?: DirectorScore;
+  }) =>
+    req<{ ok: boolean; still_url: string; frame: number; elapsed_s: number }>("/api/render/still", jsonInit(payload)),
 
   // --- frame editor
   frames: (jobId: string, fps = 2, force = false) =>

@@ -1,0 +1,583 @@
+import React, { useEffect, useState } from "react";
+import { api, type DirectorScore } from "../api/client";
+import { captionFontStack } from "../captionPresets";
+import { Btn, Pill, Spinner } from "./ui";
+
+export interface ShotPreviewProps {
+  set_id: string;
+  character_id: string;
+  action: string;
+  camera_preset: string;
+  light: "day" | "golden";
+  style: string;
+  dialogue: string;
+  captionFont?: string;
+  highlightColor?: string;
+  director_score?: DirectorScore;
+  jobId?: string;
+  shotIndex?: number;
+  frame?: number;
+  showSafeZones?: boolean;
+  onToggleLight?: (next: "day" | "golden") => void;
+  notify?: (msg: string, kind?: "ok" | "err" | "info") => void;
+}
+
+const CHAR_PALETTE: Record<string, { color: string; hair: string; label: string }> = {
+  bunty: { color: "#E05A36", hair: "curly", label: "Bunty" },
+  viraj: { color: "#D97706", hair: "short", label: "Viraj" },
+  boss: { color: "#2B4C7E", hair: "bald", label: "Boss" },
+  coworker: { color: "#2E8B57", hair: "bun", label: "Coworker" },
+};
+
+export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
+  set_id,
+  character_id,
+  action,
+  camera_preset,
+  light,
+  style,
+  dialogue,
+  captionFont = "Poppins ExtraBold",
+  highlightColor = "#FACC15",
+  director_score,
+  jobId,
+  shotIndex = 0,
+  frame,
+  showSafeZones: initialSafeZones = true,
+  onToggleLight,
+  notify,
+}) => {
+  const [playing, setPlaying] = useState(true);
+  const [safeZones, setSafeZones] = useState(initialSafeZones);
+  const [viewMode, setViewMode] = useState<"live" | "still">("live");
+  const [renderingStill, setRenderingStill] = useState(false);
+  const [stillUrl, setStillUrl] = useState("");
+  const [stillFrame, setStillFrame] = useState<number | null>(null);
+  const [stillApproved, setStillApproved] = useState(false);
+  const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    setStillApproved(false);
+  }, [set_id, character_id, action, camera_preset, light, style]);
+
+  // Live 60fps Canvas2D composed shot renderer (with all 6 Director cues + camera + character + action + captions)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let raf = 0;
+    const start = performance.now();
+    let lastDraw = 0;
+
+    const renderFrame = (now: number) => {
+      if (playing || lastDraw === 0) {
+        const t = playing ? (now - start) / 1000 : 1.1;
+        lastDraw = now;
+        const W = canvas.width;
+        const H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+
+        ctx.save();
+        // Apply camera motion preset
+        let camScale = 1.0;
+        let camX = 0;
+        let camY = 0;
+        if (camera_preset === "dramatic_push") {
+          camScale = 1.0 + 0.14 * (0.5 - 0.5 * Math.cos(t * 1.4));
+        } else if (camera_preset === "closeup_eyes") {
+          camScale = 1.38;
+          camY = 48;
+        } else if (camera_preset === "tracking_side") {
+          camX = Math.sin(t * 1.2) * -18;
+        } else if (camera_preset === "low_hero") {
+          camScale = 1.12;
+          camY = -18;
+        } else if (camera_preset === "aerial_drop") {
+          const drop = Math.max(0, 1 - (t % 3.5) / 1.4);
+          camScale = 1.0 + drop * 0.15;
+          camY = drop * 32;
+        }
+        ctx.translate(W / 2 + camX, H / 2 + camY);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-W / 2, -H / 2);
+
+        // 1. Background sky / room tone (Cue: LIGHT)
+        const isGolden = light === "golden";
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+        if (set_id === "deserted_classroom") {
+          bgGrad.addColorStop(0, isGolden ? "#291D14" : "#1E222B");
+          bgGrad.addColorStop(1, isGolden ? "#452A14" : "#2D3342");
+        } else if (set_id === "indian_street_view" || set_id === "city_street") {
+          bgGrad.addColorStop(0, isGolden ? "#451A03" : "#1E3A5F");
+          bgGrad.addColorStop(0.65, isGolden ? "#B45309" : "#3B6998");
+          bgGrad.addColorStop(1, "#1F2937");
+        } else if (set_id === "town_river" || set_id === "park_hill") {
+          bgGrad.addColorStop(0, isGolden ? "#7C2D12" : "#0EA5E9");
+          bgGrad.addColorStop(0.62, isGolden ? "#F59E0B" : "#BAE6FD");
+          bgGrad.addColorStop(1, "#1E293B");
+        } else {
+          // office_interior / lab_interior / stage_plaza
+          bgGrad.addColorStop(0, isGolden ? "#2E2118" : "#162032");
+          bgGrad.addColorStop(1, isGolden ? "#432F21" : "#25344E");
+        }
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(-40, -40, W + 80, H + 80);
+
+        // 2. Set architectural props (Cue: DEPTH - background plane)
+        const floorY = H * 0.69;
+        ctx.fillStyle = set_id.includes("street") ? "#27272A" : set_id === "town_river" ? "#0369A1" : "#1E2534";
+        ctx.fillRect(-40, floorY, W + 80, H - floorY + 40);
+
+        if (set_id === "office_interior") {
+          // Glass Boss Cabin + monitors + whiteboard
+          ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
+          ctx.fillRect(24, 90, 128, floorY - 90);
+          ctx.strokeStyle = "rgba(226, 232, 240, 0.3)";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(24, 90, 128, floorY - 90);
+          // Whiteboard
+          ctx.fillStyle = "#F8FAFC";
+          ctx.fillRect(172, 130, 118, 76);
+          ctx.strokeStyle = "#475569";
+          ctx.strokeRect(172, 130, 118, 76);
+          ctx.strokeStyle = "#E05A36";
+          ctx.beginPath();
+          ctx.moveTo(186, 182);
+          ctx.lineTo(222, 162);
+          ctx.lineTo(246, 174);
+          ctx.lineTo(276, 146);
+          ctx.stroke();
+          // Office desk
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(200, floorY - 46, 110, 46);
+          ctx.fillStyle = "#38BDF8";
+          ctx.fillRect(224, floorY - 78, 42, 28);
+        } else if (set_id === "deserted_classroom") {
+          ctx.fillStyle = "#14532D";
+          ctx.fillRect(36, 115, W - 72, 92);
+          ctx.strokeStyle = "#78350F";
+          ctx.lineWidth = 5;
+          ctx.strokeRect(36, 115, W - 72, 92);
+          // Wooden desks
+          ctx.fillStyle = "#78350F";
+          ctx.fillRect(32, floorY - 42, 74, 42);
+          ctx.fillRect(226, floorY - 42, 74, 42);
+        } else if (set_id === "indian_street_view") {
+          // Chai stall awning + crosswalk stripes
+          ctx.fillStyle = "#9A3412";
+          ctx.fillRect(20, 140, 130, floorY - 140);
+          for (let i = 0; i < 6; i++) {
+            ctx.fillStyle = i % 2 === 0 ? "#FACC15" : "#DC2626";
+            ctx.fillRect(16 + i * 24, 132, 24, 20);
+          }
+          ctx.fillStyle = "rgba(255,255,255,0.65)";
+          for (let i = 0; i < 4; i++) {
+            ctx.fillRect(34 + i * 74, floorY + 24, 44, 12);
+          }
+        } else if (set_id === "town_river") {
+          ctx.fillStyle = "#94A3B8";
+          ctx.fillRect(0, floorY - 16, W, 24);
+          ctx.strokeStyle = "#CBD5E1";
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(W / 2, floorY + 8, 92, Math.PI, 0);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = "rgba(255,255,255,0.08)";
+          ctx.fillRect(36, 120, 96, floorY - 120);
+          ctx.fillRect(190, 140, 108, floorY - 140);
+        }
+
+        // 3. Directional key light beam (Cue: LIGHT)
+        const beamGrad = ctx.createLinearGradient(0, 0, W * 0.85, floorY);
+        beamGrad.addColorStop(0, isGolden ? "rgba(251, 191, 36, 0.28)" : "rgba(224, 242, 254, 0.18)");
+        beamGrad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(W * 0.55, 0);
+        ctx.lineTo(W, floorY + 40);
+        ctx.lineTo(W * 0.12, floorY + 40);
+        ctx.closePath();
+        ctx.fill();
+
+        // 4. Character + Action animation (Cue: MOTION)
+        const charSpec = CHAR_PALETTE[character_id] || CHAR_PALETTE.bunty;
+        const speed = action === "panic" ? 12 : action === "walk" ? 5.5 : 3.2;
+        const phase = t * speed;
+        const walkTravel = action === "walk" ? ((t * 54) % (W * 0.66)) - W * 0.33 : 0;
+        const cx =
+          W / 2 +
+          walkTravel +
+          (action === "panic" ? Math.sin(t * 28) * 5 : 0) +
+          (camera_preset === "medium_two_shot" ? -42 : 0);
+        const bounce =
+          action === "celebrate"
+            ? -Math.abs(Math.sin(phase)) * 28
+            : action === "walk"
+              ? -Math.abs(Math.sin(phase)) * 8
+              : Math.sin(phase) * 2;
+        const cy = floorY - 62 + bounce;
+
+        // Grounded contact shadow
+        ctx.fillStyle = "rgba(0,0,0,0.42)";
+        ctx.beginPath();
+        ctx.ellipse(cx, floorY + 8, action === "celebrate" ? 26 : 34, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Optional secondary character in two-shot / over-shoulder
+        if (camera_preset === "medium_two_shot" || camera_preset === "over_shoulder") {
+          const sx = cx + 102;
+          const sy = floorY - 64;
+          ctx.fillStyle = "rgba(0,0,0,0.35)";
+          ctx.beginPath();
+          ctx.ellipse(sx, floorY + 8, 30, 8, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#2B4C7E";
+          ctx.strokeStyle = "#0B0D14";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.roundRect(sx - 20, sy - 10, 40, 56, 12);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#FFFDF7";
+          ctx.beginPath();
+          ctx.ellipse(sx, sy - 34, 22, 25, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Legs (walk stride vs standing)
+        const stride = action === "walk" ? Math.sin(phase) * 16 : 0;
+        ctx.strokeStyle = "#111827";
+        ctx.lineWidth = 9;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx - 9, cy + 36);
+        ctx.lineTo(cx - 11 - stride, floorY + 4);
+        ctx.moveTo(cx + 9, cy + 36);
+        ctx.lineTo(cx + 11 + stride, floorY + 4);
+        ctx.stroke();
+
+        // Torso (Roundfolk 3D vs Deadlock 2D bold contrast)
+        ctx.fillStyle = charSpec.color;
+        ctx.strokeStyle = "#0B0D14";
+        ctx.lineWidth = style === "deadlock_2d" ? 4.5 : 3;
+        ctx.beginPath();
+        ctx.roundRect(cx - 24, cy - 12, 48, 56, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        // Arms
+        ctx.strokeStyle = charSpec.color;
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        if (action === "celebrate" || action === "panic") {
+          ctx.moveTo(cx - 24, cy);
+          ctx.lineTo(cx - 46, cy - 28 + Math.sin(phase) * 8);
+          ctx.moveTo(cx + 24, cy);
+          ctx.lineTo(cx + 46, cy - 28 - Math.sin(phase) * 8);
+        } else if (action === "point") {
+          ctx.moveTo(cx - 24, cy);
+          ctx.lineTo(cx - 34, cy + 20);
+          ctx.moveTo(cx + 24, cy);
+          ctx.lineTo(cx + 58, cy - 6);
+        } else if (action === "type") {
+          ctx.moveTo(cx - 22, cy + 4);
+          ctx.lineTo(cx - 6, cy + 16 + Math.sin(t * 22) * 3);
+          ctx.moveTo(cx + 22, cy + 4);
+          ctx.lineTo(cx + 6, cy + 16 - Math.sin(t * 22) * 3);
+        } else {
+          const armSwing = action === "walk" ? Math.sin(phase) * 18 : Math.sin(t * 5) * 4;
+          ctx.moveTo(cx - 24, cy);
+          ctx.lineTo(cx - 34 - armSwing, cy + 24);
+          ctx.moveTo(cx + 24, cy);
+          ctx.lineTo(cx + 34 + armSwing, cy + 24);
+        }
+        ctx.stroke();
+
+        // Head
+        ctx.fillStyle = "#FFFDF7";
+        ctx.strokeStyle = "#0B0D14";
+        ctx.lineWidth = style === "deadlock_2d" ? 4.5 : 3;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - 38, 25, 29, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Hair / accessory
+        if (charSpec.hair === "curly") {
+          ctx.fillStyle = "#1C1917";
+          for (const dx of [-14, -4, 6, 15]) {
+            ctx.beginPath();
+            ctx.arc(cx + dx, cy - 65, 8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (charSpec.hair === "bun") {
+          ctx.fillStyle = "#1C1917";
+          ctx.beginPath();
+          ctx.arc(cx, cy - 70, 10, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Eyes & Mouth
+        const blink = Math.sin(t * 2.2) > 0.96 ? 0.15 : 1;
+        ctx.fillStyle = "#0B0D14";
+        const eyeR = action === "panic" ? 5 : 3.5;
+        ctx.beginPath();
+        ctx.ellipse(cx - 8, cy - 42, eyeR, eyeR * 1.2 * blink, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx + 8, cy - 42, eyeR, eyeR * 1.2 * blink, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (character_id === "viraj") {
+          ctx.strokeStyle = "#0B0D14";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(cx - 16, cy - 49, 13, 12);
+          ctx.strokeRect(cx + 3, cy - 49, 13, 12);
+        }
+
+        if (action === "talk") {
+          ctx.beginPath();
+          ctx.ellipse(cx, cy - 26, 6, 3 + Math.abs(Math.sin(t * 10)) * 5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (action === "panic") {
+          ctx.beginPath();
+          ctx.ellipse(cx, cy - 25, 7, 9, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Sweat drop
+          ctx.fillStyle = "#38BDF8";
+          ctx.beginPath();
+          ctx.arc(cx + 26, cy - 52 + (t * 20) % 12, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (action === "celebrate") {
+          ctx.strokeStyle = "#0B0D14";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy - 28, 8, 0.15 * Math.PI, 0.85 * Math.PI);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = "#0B0D14";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(cx - 6, cy - 25);
+          ctx.lineTo(cx + 6, cy - 25);
+          ctx.stroke();
+        }
+
+        // 5. Ambient particles & effects (Cue: EFFECTS)
+        ctx.fillStyle = isGolden ? "rgba(253, 230, 138, 0.45)" : "rgba(255, 255, 255, 0.25)";
+        for (let i = 0; i < 14; i++) {
+          const px = ((i * 53 + t * 14) % W);
+          const py = ((i * 89 + Math.sin(t + i) * 18) % (H * 0.85));
+          ctx.beginPath();
+          ctx.arc(px, py, 1.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+
+        // Style overlays (chat_story / versus_split / evidence_board / stream_clips)
+        if (style === "versus_split") {
+          ctx.fillStyle = "#FACC15";
+          ctx.fillRect(W / 2 - 2, 0, 4, H * 0.72);
+        } else if (style === "chat_story") {
+          ctx.fillStyle = "rgba(37, 99, 235, 0.92)";
+          ctx.beginPath();
+          ctx.roundRect(22, 64, 210, 40, 14);
+          ctx.fill();
+          ctx.fillStyle = "#FFFFFF";
+          ctx.font = "600 12px sans-serif";
+          ctx.fillText("Wait... did Bunty just deploy to prod?!", 34, 88);
+        } else if (style === "stream_clips") {
+          ctx.strokeStyle = "#FF8B33";
+          ctx.lineWidth = 3;
+          ctx.strokeRect(16, 20, W - 32, 165);
+          ctx.fillStyle = "#FF8B33";
+          ctx.font = "700 10px sans-serif";
+          ctx.fillText("FACECAM TOP", 24, 38);
+        }
+
+        // Soft vignette (Cue: EFFECTS)
+        const vig = ctx.createRadialGradient(W / 2, H / 2, W * 0.28, W / 2, H / 2, H * 0.65);
+        vig.addColorStop(0, "rgba(0,0,0,0)");
+        vig.addColorStop(1, "rgba(0,0,0,0.44)");
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      raf = requestAnimationFrame(renderFrame);
+    };
+
+    raf = requestAnimationFrame(renderFrame);
+    return () => cancelAnimationFrame(raf);
+  }, [set_id, character_id, action, camera_preset, light, style, playing]);
+
+  const handleRenderStill = async () => {
+    setRenderingStill(true);
+    try {
+      const res = await api.renderStill({
+        job_id: jobId || undefined,
+        shot_index: shotIndex,
+        frame,
+        set_id,
+        character_id,
+        action,
+        camera_preset,
+        light,
+        style,
+        caption_text: dialogue,
+        font: captionFont,
+        scale: 0.6,
+        director_score,
+      });
+      setStillUrl(`${res.still_url}?t=${Date.now()}`);
+      setStillFrame(res.frame);
+      setViewMode("still");
+      notify?.(`Rendered 1-frame Remotion still (f${res.frame}) in ${res.elapsed_s}s.`, "ok");
+    } catch (e) {
+      notify?.(String(e), "err");
+    } finally {
+      setRenderingStill(false);
+    }
+  };
+
+  const words = (dialogue || "BUNTY NE OFFICE HILA DIYA!").trim().split(/\s+/).slice(0, 4);
+
+  return (
+    <div>
+      {/* Stage Controls */}
+      <div className="row-between" style={{ marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
+        <div className="toggle">
+          <button className={viewMode === "live" ? "active" : ""} onClick={() => setViewMode("live")}>
+            Live Stage
+          </button>
+          <button
+            className={viewMode === "still" ? "active" : ""}
+            onClick={() => setViewMode("still")}
+            disabled={!stillUrl}
+          >
+            Real Still {stillFrame !== null ? `(f${stillFrame})` : ""}
+          </button>
+        </div>
+
+        <div className="row" style={{ gap: 6 }}>
+          <Btn variant="ghost" sm onClick={() => setPlaying((p) => !p)}>
+            {playing ? "Pause" : "Play"}
+          </Btn>
+          {onToggleLight && (
+            <Btn
+              variant="ghost"
+              sm
+              onClick={() => onToggleLight(light === "day" ? "golden" : "day")}
+            >
+              {light === "day" ? "☀ Day" : "🌅 Golden"}
+            </Btn>
+          )}
+          <Btn variant="ghost" sm onClick={() => setSafeZones((s) => !s)}>
+            {safeZones ? "Safe Zones On" : "Safe Zones Off"}
+          </Btn>
+        </div>
+      </div>
+
+      {/* 9:16 Viewport */}
+      <div className="shot-stage-frame">
+        {viewMode === "still" && stillUrl ? (
+          <img
+            src={stillUrl}
+            alt="Rendered Remotion 3D Still"
+            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+          />
+        ) : (
+          <>
+            <canvas
+              ref={canvasRef}
+              width={324}
+              height={576}
+              style={{ width: "100%", height: "100%", display: "block" }}
+            />
+            {/* Synced Caption Overlay */}
+            <div className="shot-stage-caption">
+              <div
+                style={{
+                  display: "inline-flex",
+                  gap: 6,
+                  flexWrap: "wrap",
+                  justifyContent: "center",
+                  background: "rgba(11,13,20,0.74)",
+                  padding: "5px 10px",
+                  borderRadius: 9,
+                }}
+              >
+                {words.map((w, idx) => (
+                  <span
+                    key={`${w}-${idx}`}
+                    style={{
+                      fontFamily: captionFontStack(captionFont),
+                      fontWeight: 900,
+                      fontSize: 15,
+                      color: idx === words.length - 1 ? highlightColor : "#FFFFFF",
+                      textTransform: "uppercase",
+                      textShadow: "0 2px 6px rgba(0,0,0,0.9)",
+                    }}
+                  >
+                    {w}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Reels / Shorts 9:16 Safe Zones */}
+        {safeZones && (
+          <>
+            <div className="caption-safe-band" style={{ top: 0, height: "9%" }} />
+            <div className="caption-safe-band" style={{ bottom: 0, height: "14%" }} />
+            <div
+              style={{
+                position: "absolute",
+                right: 6,
+                bottom: "18%",
+                width: 26,
+                height: "36%",
+                border: "1px dashed rgba(255,255,255,0.22)",
+                borderRadius: 6,
+                pointerEvents: "none",
+              }}
+            />
+          </>
+        )}
+
+        <div className="shot-stage-hud">
+          <Pill tone="accent">{set_id}</Pill>
+          <Pill>{character_id} · {action}</Pill>
+        </div>
+      </div>
+
+      {/* 1-Frame Real Remotion Still Gate */}
+      <div className="row-between" style={{ marginTop: 10, gap: 8, flexWrap: "wrap" }}>
+        <Btn variant="primary" sm onClick={handleRenderStill} disabled={renderingStill}>
+          {renderingStill ? (
+            <>
+              <Spinner /> Rendering Real Frame…
+            </>
+          ) : (
+            "Render 1-Frame Real Still"
+          )}
+        </Btn>
+
+        {stillUrl && (
+          <Btn
+            variant={stillApproved ? "ok" : "ghost"}
+            sm
+            onClick={() => setStillApproved((a) => !a)}
+          >
+            {stillApproved ? "Still Approved ✓" : "Approve Still"}
+          </Btn>
+        )}
+      </div>
+    </div>
+  );
+};

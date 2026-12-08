@@ -8,6 +8,8 @@ import {
   type StudioJob,
 } from "../api/client";
 import { Bar, Btn, Card, Empty, Field, Spinner, fmtTime } from "./ui";
+import { AssetPreviewPicker, type ShotComposition } from "./AssetPreviewPicker";
+import { ShotPreviewStage } from "./ShotPreviewStage";
 import {
   CAPTION_PRESETS,
   FONT_FAMILIES,
@@ -41,7 +43,7 @@ interface Props {
   jobs: StudioJob[];
   activeJobId: string;
   onSelectJob: (id: string) => void;
-  notify: (msg: string, kind?: "ok" | "err") => void;
+  notify: (msg: string, kind?: "ok" | "err" | "info") => void;
 }
 
 export const FrameEditor: React.FC<Props> = ({ jobs, activeJobId, onSelectJob, notify }) => {
@@ -57,6 +59,15 @@ export const FrameEditor: React.FC<Props> = ({ jobs, activeJobId, onSelectJob, n
   const [fx, setFx] = useState<FxConfig>(DEFAULT_FX);
   const [aiNotes, setAiNotes] = useState("");
   const [working, setWorking] = useState<"" | "restyle" | "ai" | "hd" | "draft">("");
+  const [editorMode, setEditorMode] = useState<"inspector" | "stage">("inspector");
+  const [stageComp, setStageComp] = useState<ShotComposition>({
+    set_id: "office_interior",
+    character_id: "bunty",
+    action: "talk",
+    style: "roundfolk_3d",
+    camera_preset: "medium_two_shot",
+  });
+  const [stageLight, setStageLight] = useState<"day" | "golden">("day");
   const stageRef = useRef<HTMLDivElement | null>(null);
 
   const load = useCallback(
@@ -85,6 +96,28 @@ export const FrameEditor: React.FC<Props> = ({ jobs, activeJobId, onSelectJob, n
 
   const frames = data?.frames || [];
   const current = frames[idx];
+
+  const activeShotIdx = useMemo(() => {
+    const shots = job?.blueprint?.shots || data?.shots || [];
+    if (!current?.shot_id || !shots.length) return 0;
+    const found = shots.findIndex((s) => s.id === current.shot_id);
+    return found >= 0 ? found : 0;
+  }, [job?.blueprint?.shots, data?.shots, current?.shot_id]);
+
+  useEffect(() => {
+    const bpShot = job?.blueprint?.shots?.[activeShotIdx];
+    const frameShot = data?.shots?.[activeShotIdx];
+    const leadActor = bpShot?.actors?.[0] || frameShot?.actors?.[0];
+    setStageComp({
+      set_id: bpShot?.set_id || job?.blueprint?.set_id || "office_interior",
+      character_id: leadActor?.cast_id || "bunty",
+      action: (bpShot?.actors?.[0]?.action as string) || "talk",
+      style: job?.blueprint?.style || "roundfolk_3d",
+      camera_preset: bpShot?.camera_preset || frameShot?.camera_preset || "medium_two_shot",
+    });
+    if (bpShot?.light === "golden") setStageLight("golden");
+    else setStageLight("day");
+  }, [job?.id, job?.blueprint, data?.shots, activeShotIdx]);
 
   const pinsForFrame = pins.filter((p) => p.frame === current?.frame);
 
@@ -176,8 +209,22 @@ export const FrameEditor: React.FC<Props> = ({ jobs, activeJobId, onSelectJob, n
         title="Post-render Frame Inspector"
         sub="Scrub the render, restyle captions and effects, or pin a note on a frame and let the Director LLM patch just those shots."
         right={
-          <div className="row">
-            <select value={job.id} onChange={(e) => onSelectJob(e.target.value)} style={{ minWidth: 260 }}>
+          <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+            <div className="toggle">
+              <button
+                className={editorMode === "inspector" ? "active" : ""}
+                onClick={() => setEditorMode("inspector")}
+              >
+                Frame Inspector
+              </button>
+              <button
+                className={editorMode === "stage" ? "active" : ""}
+                onClick={() => setEditorMode("stage")}
+              >
+                Live Shot Stage
+              </button>
+            </div>
+            <select value={job.id} onChange={(e) => onSelectJob(e.target.value)} style={{ minWidth: 240 }}>
               {doneJobs.map((j) => (
                 <option key={j.id} value={j.id}>
                   {j.title}
@@ -193,6 +240,31 @@ export const FrameEditor: React.FC<Props> = ({ jobs, activeJobId, onSelectJob, n
         {busyJob && (
           <div style={{ marginBottom: 14 }}>
             <Bar value={job.progress || 0} label={job.stage} />
+          </div>
+        )}
+
+        {editorMode === "stage" && (
+          <div className="grid-2" style={{ gap: 18, marginBottom: 18 }}>
+            <AssetPreviewPicker
+              value={stageComp}
+              onChange={(patch) => setStageComp((prev) => ({ ...prev, ...patch }))}
+            />
+            <ShotPreviewStage
+              set_id={stageComp.set_id}
+              character_id={stageComp.character_id}
+              action={stageComp.action}
+              camera_preset={stageComp.camera_preset}
+              light={stageLight}
+              style={stageComp.style}
+              dialogue={job.script?.scenes?.[activeShotIdx]?.voiceover || job.title}
+              captionFont={caption.fontFamily}
+              highlightColor={caption.highlightColor}
+              director_score={job.director_score || job.blueprint?.director_score}
+              jobId={job.id}
+              shotIndex={activeShotIdx}
+              onToggleLight={setStageLight}
+              notify={notify}
+            />
           </div>
         )}
 

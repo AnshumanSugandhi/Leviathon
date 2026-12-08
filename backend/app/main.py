@@ -5,7 +5,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api.routes import colab, editor, publish, settings as settings_routes, skills, studio, watermark, worker
+from .api.routes import assets, colab, editor, publish, settings as settings_routes, skills, studio, watermark, worker
 from .core.config import active_worker_kind, get_worker_url, settings
 from .core.jobs import job_store
 from .engines.remotion_3d.renderer import QUALITY_SCALES
@@ -29,6 +29,7 @@ app.add_middleware(
 )
 
 app.include_router(studio.router)
+app.include_router(assets.router)
 app.include_router(editor.router)
 app.include_router(skills.router)
 app.include_router(watermark.router)

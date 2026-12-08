@@ -67,6 +67,27 @@ ASSET_CATALOG = {
     ],
 }
 
+DEFAULT_DIRECTOR_SCORE: dict[str, str] = {
+    "light": "Warm key from left, cool blue shadows, grounded contact shadow",
+    "texture": "Matte cel paper grain, crisp ink outlines",
+    "depth": "Foreground desk blur, sharp subject, soft background haze",
+    "motion": "Ease-out anticipation, subtle squash-and-stretch, eased camera",
+    "effects": "Soft rim glow, subtle vignette, fine air dust",
+    "sound": "Office room tone + footsteps & pop SFX locked to cuts",
+}
+
+DIRECTOR_SCORE_KEYS = ("light", "texture", "depth", "motion", "effects", "sound")
+
+
+def normalize_director_score(raw_score: Any) -> dict[str, str]:
+    out = dict(DEFAULT_DIRECTOR_SCORE)
+    if isinstance(raw_score, dict):
+        for k in DIRECTOR_SCORE_KEYS:
+            val = str(raw_score.get(k) or "").strip()
+            if val:
+                out[k] = val[:240]
+    return out
+
 EPISODE_BLUEPRINT_JSON_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -74,6 +95,18 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
         "set_id": {"type": "STRING"},
         "style": {"type": "STRING"},
         "fps": {"type": "INTEGER"},
+        "director_score": {
+            "type": "OBJECT",
+            "nullable": True,
+            "properties": {
+                "light": {"type": "STRING"},
+                "texture": {"type": "STRING"},
+                "depth": {"type": "STRING"},
+                "motion": {"type": "STRING"},
+                "effects": {"type": "STRING"},
+                "sound": {"type": "STRING"},
+            },
+        },
         "cast": {
             "type": "ARRAY",
             "items": {
@@ -155,6 +188,7 @@ class EpisodeBlueprint:
     aspect: str = "9:16"
     cast: list[dict] = field(default_factory=list)
     shots: list[dict] = field(default_factory=list)
+    director_score: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_DIRECTOR_SCORE))
 
     def to_dict(self) -> dict:
         return {
@@ -166,6 +200,7 @@ class EpisodeBlueprint:
             "aspect": self.aspect,
             "cast": self.cast,
             "shots": self.shots,
+            "director_score": self.director_score,
         }
 
 
@@ -820,6 +855,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                     prev_solo = ""
 
     style = str(raw.get("style") or "roundfolk_3d").strip() or "roundfolk_3d"
+    director_score = normalize_director_score(raw.get("director_score"))
     bp = EpisodeBlueprint(
         title=str(raw.get("title") or "Cartoon 3D Short")[:100],
         set_id=default_set,
@@ -829,5 +865,6 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         aspect=aspect,
         cast=cast,
         shots=cleaned_shots,
+        director_score=director_score,
     )
     return bp.to_dict()

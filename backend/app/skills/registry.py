@@ -129,6 +129,22 @@ def list_skills() -> list[dict[str, Any]]:
                 found[sk["id"]] = sk
             except Exception:
                 continue
+        # Safely register structured skill packs (e.g. skills/animation-director/SKILL.md)
+        # while ignoring nested references/, assets/, and scripts/ markdown templates.
+        for sub in sorted(folder.iterdir()):
+            skill_md = sub / "SKILL.md"
+            if not sub.is_dir() or not skill_md.is_file():
+                continue
+            try:
+                sk = parse_skill_markdown(skill_md.read_text(encoding="utf-8"), f"{sub.name}.md", source=src)
+                if sk.get("badge") == "Custom Skill":
+                    sk["badge"] = "Reference Pack"
+                if sk.get("category") == "production":
+                    sk["category"] = "animation"
+                    sk["category_label"] = category_label("animation")
+                found[sk["id"]] = sk
+            except Exception:
+                continue
     return list(found.values())
 
 

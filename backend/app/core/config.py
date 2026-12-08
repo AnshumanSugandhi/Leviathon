@@ -140,6 +140,18 @@ class Settings(BaseSettings):
         p.mkdir(parents=True, exist_ok=True)
         return p
 
+    @property
+    def previews_dir(self) -> Path:
+        p = self.data_dir / "previews"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def stills_dir(self) -> Path:
+        p = self.data_dir / "stills"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
 
 settings = Settings()
 

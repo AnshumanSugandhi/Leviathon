@@ -572,3 +572,71 @@ def render_episode(
         on_progress=_scaled,
         on_stage=on_stage,
     )
+
+
+def render_still_frame(
+    blueprint: dict[str, Any],
+    frame_index: int,
+    output_path: Path,
+    words: list[dict[str, Any]] | None = None,
+    caption_config: dict[str, Any] | None = None,
+    fx_config: dict[str, Any] | None = None,
+    scale: float = 0.6,
+) -> Path:
+    """Render a single frame PNG of any episode/shot blueprint via `npx remotion still`."""
+    proj_dir = settings.remotion_dir.resolve()
+    if not (proj_dir / "node_modules").is_dir():
+        raise RuntimeError(
+            f"Remotion dependencies missing in {proj_dir}. Run `npm install` there first."
+        )
+
+    output_path = Path(output_path).resolve()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    props_file = output_path.with_suffix(".props.json")
+    remotion_tmp = output_path.parent / "_remotion_still_tmp"
+    remotion_tmp.mkdir(parents=True, exist_ok=True)
+
+    cap = {**DEFAULT_CAPTION_CONFIG, **(caption_config or {})}
+    fx = {**DEFAULT_FX_CONFIG, **(fx_config or {})}
+    props_file.write_text(
+        json.dumps(
+            {
+                "blueprint": blueprint,
+                "words": words or [],
+                "captionConfig": cap,
+                "fxConfig": fx,
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    total_frames = max(1, int(blueprint.get("total_frames") or 90))
+    clamped_frame = max(0, min(total_frames - 1, int(frame_index)))
+    npx_bin = shutil.which("npx") or ("npx.cmd" if os.name == "nt" else "npx")
+    env = {**os.environ, "TEMP": str(remotion_tmp), "TMP": str(remotion_tmp), "TMPDIR": str(remotion_tmp)}
+    cmd = [
+        npx_bin,
+        "remotion",
+        "still",
+        "src/index.ts",
+        "Cartoon3DShort",
+        str(output_path),
+        "--frame",
+        str(clamped_frame),
+        "--props",
+        str(props_file),
+        "--scale",
+        str(max(0.25, min(1.0, float(scale or 0.6)))),
+        "--gl",
+        "angle",
+    ]
+    try:
+        r = subprocess.run(cmd, cwd=str(proj_dir), env=env, capture_output=True, text=True, timeout=180)
+        if r.returncode != 0 or not output_path.is_file():
+            raise RuntimeError(f"Remotion still failed: {(r.stderr or r.stdout)[:350]}")
+        return output_path
+    finally:
+        props_file.unlink(missing_ok=True)
+        shutil.rmtree(remotion_tmp, ignore_errors=True)
