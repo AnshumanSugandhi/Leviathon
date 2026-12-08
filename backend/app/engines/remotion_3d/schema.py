@@ -390,14 +390,20 @@ def build_scene_windows(
     for i, sc in enumerate(scenes):
         if not isinstance(sc, dict):
             continue
-        if i < len(vos) and float(vos[i].get("duration") or 0.0) > 0:
-            dur = float(vos[i]["duration"])
+        vo = vos[i] if i < len(vos) and isinstance(vos[i], dict) else {}
+        if vo.get("start_s") is not None and vo.get("end_s") is not None and float(vo["end_s"]) > float(vo["start_s"]):
+            start_s = round(max(cursor if i > 0 else 0.0, float(vo["start_s"])), 3)
+            end_s = round(max(start_s + 0.15, float(vo["end_s"])), 3)
+            cursor = end_s
         else:
-            dur = max(1.0, float(sc.get("duration") or 5.0))
-        start_s = round(cursor, 3)
-        end_s = round(cursor + dur, 3)
-        cursor += dur
-        raw_spk = str(sc.get("speaker") or (vos[i].get("role") if i < len(vos) else "") or "narrator").strip().lower()
+            if vo and float(vo.get("duration") or 0.0) > 0:
+                dur = float(vo["duration"])
+            else:
+                dur = max(1.0, float(sc.get("duration") or 5.0))
+            start_s = round(cursor, 3)
+            end_s = round(cursor + dur, 3)
+            cursor += dur
+        raw_spk = str(sc.get("speaker") or vo.get("speaker") or vo.get("role") or "narrator").strip().lower()
         windows.append({
             "scene": i + 1,
             "start_sec": start_s,
