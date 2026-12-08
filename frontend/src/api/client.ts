@@ -572,6 +572,83 @@ export interface SettingsSnapshot {
   env_file: string;
 }
 
+export interface ClipperLayoutSpec {
+  id: string;
+  label: string;
+  hint: string;
+  boxes: Array<{ flex: number; label: string }>;
+}
+
+export interface ClipperMoment {
+  id: string;
+  title: string;
+  hook_banner: string;
+  start_sec: number;
+  end_sec: number;
+  virality_score: number;
+  reason: string;
+  suggested_layout: string;
+  highlight_words?: string[];
+  hashtags?: string[];
+  youtube_caption?: string;
+  instagram_caption?: string;
+}
+
+export interface ClipperRenderedClip {
+  id: string;
+  title: string;
+  hook_banner: string;
+  layout: string;
+  start_sec: number;
+  end_sec: number;
+  status: "queued" | "rendering" | "done" | "error";
+  job_id: string;
+  video_url: string;
+  thumbnail_url: string;
+  error?: string | null;
+  job?: StudioJob;
+}
+
+export interface ClipperSessionSummary {
+  session_id: string;
+  status: "analyzing" | "ready" | "rendering" | "done" | "error" | "interrupted";
+  stage: string;
+  progress: number;
+  source_title: string;
+  source_url: string;
+  channel_id: ChannelId;
+  moments_count: number;
+  rendered_count: number;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface ClipperSession {
+  ok?: boolean;
+  session_id: string;
+  channel_id: ChannelId;
+  status: "analyzing" | "ready" | "rendering" | "done" | "error" | "interrupted";
+  stage: string;
+  progress: number;
+  source_info: {
+    title?: string;
+    uploader?: string;
+    source_url?: string;
+    source_type?: string;
+    width?: number;
+    height?: number;
+    duration?: number;
+    facecam_box?: number[];
+  };
+  moments: ClipperMoment[];
+  clips: ClipperRenderedClip[];
+  words_count?: number;
+  detected_lang?: string;
+  error?: string | null;
+  created_at?: number;
+  updated_at?: number;
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   if (!res.ok) {
@@ -642,6 +719,8 @@ export const api = {
     const qs = sp.toString();
     return req<{ jobs: StudioJob[] }>(`/api/jobs${qs ? `?${qs}` : ""}`);
   },
+  deleteJob: (jobId: string) =>
+    req<{ deleted: boolean; job_id: string }>(`/api/jobs/${jobId}`, { method: "DELETE" }),
   insights: (channel_id?: string) => {
     const qs = channel_id && channel_id !== "all" ? `?channel_id=${encodeURIComponent(channel_id)}` : "";
     return req<InsightsSnapshot>(`/api/insights${qs}`);
@@ -919,4 +998,49 @@ export const api = {
       metrics: JobMetrics;
       publish_history: PublishResultItem[];
     }>(`/api/publish/jobs/${jobId}`, jsonInit(payload)),
+
+  // --- feature #5: viral clipper
+  clipperLayouts: () => req<{ layouts: ClipperLayoutSpec[] }>("/api/clipper/layouts"),
+  clipperAnalyzeUrl: (payload: {
+    url: string;
+    max_clips: number;
+    min_sec: number;
+    max_sec: number;
+    channel_id: ChannelId;
+  }) => req<ClipperSession>("/api/clipper/analyze", jsonInit(payload)),
+  clipperAnalyzeUpload: (formData: FormData) =>
+    req<ClipperSession>("/api/clipper/analyze", { method: "POST", body: formData }),
+  clipperSession: (sessionId: string) => req<ClipperSession>(`/api/clipper/sessions/${sessionId}`),
+  clipperListSessions: () => req<{ sessions: ClipperSessionSummary[] }>("/api/clipper/sessions"),
+  clipperDeleteSession: (sessionId: string) =>
+    req<{ deleted: boolean; session_id: string }>(`/api/clipper/sessions/${sessionId}`, { method: "DELETE" }),
+  clipperRender: (
+    sessionId: string,
+    payload: {
+      channel_id: ChannelId;
+      caption_font: string;
+      caption_anim: "pop" | "box" | "fill" | "none";
+      words_per_line?: number;
+      highlight_color?: string;
+      caption_position?: CaptionPosition;
+      moments: Array<{
+        id: string;
+        title: string;
+        hook_banner: string;
+        start_sec: number;
+        end_sec: number;
+        layout: string;
+        caption_font?: string;
+        caption_anim?: string;
+        words_per_line?: number;
+        highlight_color?: string;
+        caption_position?: string;
+        highlight_words?: string[];
+        hashtags?: string[];
+        youtube_caption?: string;
+        instagram_caption?: string;
+        reason?: string;
+      }>;
+    },
+  ) => req<ClipperSession>(`/api/clipper/sessions/${sessionId}/render`, jsonInit(payload)),
 };

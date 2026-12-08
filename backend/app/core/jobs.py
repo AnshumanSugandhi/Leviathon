@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
+
+from fastapi import HTTPException
 
 from .config import ALLOWED_CHANNELS, DEFAULT_CHANNEL, settings
 
@@ -124,6 +127,28 @@ class JobStore:
     def get(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
             return self._jobs.get(job_id)
+
+    def delete(self, job_id: str) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job:
+                return False
+            if job.get("status") in ("running", "queued"):
+                raise HTTPException(409, "Cannot delete a job that is currently running or queued.")
+            cid = normalize_channel_id(job.get("channel_id"))
+            candidates: list[Path] = []
+            if job.get("dir"):
+                candidates.append(Path(str(job["dir"])))
+            candidates.extend([
+                settings.outputs_dir / cid / job_id,
+                settings.outputs_dir / job_id,
+                settings.jobs_dir / job_id,
+            ])
+            for path in candidates:
+                if path.exists() and path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+            self._jobs.pop(job_id, None)
+            return True
 
     def list_all(
         self,

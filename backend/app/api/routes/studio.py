@@ -514,6 +514,13 @@ def api_get_job(job_id: str):
     return _decorate(job)
 
 
+@router.delete("/jobs/{job_id}")
+def api_delete_job(job_id: str):
+    if not job_store.delete(job_id):
+        raise HTTPException(404, "Job not found.")
+    return {"deleted": True, "job_id": job_id}
+
+
 @router.post("/hooks")
 def api_hooks(req: HooksRequest):
     if not req.topic.strip():

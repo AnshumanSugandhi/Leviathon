@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, type StudioJob } from "../api/client";
 import { PublishModal } from "../components/PublishModal";
@@ -34,7 +34,7 @@ function buildCaptionText(job: StudioJob): string {
 export const LibraryPage: React.FC = () => {
   const navigate = useNavigate();
   const { activeChannel, channelLabel } = useChannel();
-  const { jobs: globalJobs, setActiveJobId, refreshJobs, notify } = useStudio();
+  const { jobs: globalJobs, activeJobId, setActiveJobId, refreshJobs, notify } = useStudio();
 
   const [channelTab, setChannelTab] = useState<string>(activeChannel);
   const [statusFilter, setStatusFilter] = useState<(typeof STATUS_FILTERS)[number]["key"]>("all");
@@ -43,6 +43,14 @@ export const LibraryPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
   const [publishTarget, setPublishTarget] = useState<StudioJob | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const deleteTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (deleteTimerRef.current) window.clearTimeout(deleteTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setChannelTab(activeChannel);
@@ -117,6 +125,38 @@ export const LibraryPage: React.FC = () => {
       notify(`Copied caption for "${job.title}" to clipboard.`, "ok");
     } catch {
       notify("Clipboard copy failed — check browser permissions.", "err");
+    }
+  };
+
+  const armDelete = (jobId: string) => {
+    if (deleteTimerRef.current) window.clearTimeout(deleteTimerRef.current);
+    setConfirmDeleteId(jobId);
+    deleteTimerRef.current = window.setTimeout(() => {
+      setConfirmDeleteId((cur) => (cur === jobId ? null : cur));
+    }, 4000);
+  };
+
+  const cancelDelete = () => {
+    if (deleteTimerRef.current) window.clearTimeout(deleteTimerRef.current);
+    setConfirmDeleteId(null);
+  };
+
+  const handleDeleteJob = async (job: StudioJob) => {
+    cancelDelete();
+    setBusy(`${job.id}:delete`);
+    try {
+      await api.deleteJob(job.id);
+      if (activeJobId === job.id) setActiveJobId("");
+      if (localStorage.getItem("leviathon.studioJobId") === job.id) {
+        localStorage.removeItem("leviathon.studioJobId");
+      }
+      await refreshJobs();
+      await fetchFiltered();
+      notify(`Deleted ${job.title}`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusy("");
     }
   };
 
@@ -261,6 +301,31 @@ export const LibraryPage: React.FC = () => {
               )}
               {!job.has_video && running && (
                 <span className="tiny">{Math.round((job.progress || 0) * 100)}%</span>
+              )}
+              {confirmDeleteId === job.id ? (
+                <>
+                  <Btn
+                    variant="danger"
+                    sm
+                    onClick={() => handleDeleteJob(job)}
+                    disabled={busy === `${job.id}:delete` || running}
+                  >
+                    {busy === `${job.id}:delete` ? <Spinner /> : "Confirm Delete?"}
+                  </Btn>
+                  <Btn variant="ghost" sm onClick={cancelDelete}>
+                    Cancel
+                  </Btn>
+                </>
+              ) : (
+                <Btn
+                  variant="ghost"
+                  sm
+                  onClick={() => armDelete(job.id)}
+                  disabled={running || busy === `${job.id}:delete`}
+                  style={{ color: "var(--bad)" }}
+                >
+                  Delete
+                </Btn>
               )}
             </div>
           </div>

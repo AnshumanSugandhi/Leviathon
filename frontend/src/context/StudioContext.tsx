@@ -91,12 +91,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [refreshJobs, refreshSkills]);
 
   useEffect(() => {
-    if (activeJobId) {
-      try {
+    try {
+      if (activeJobId) {
         localStorage.setItem("leviathon.job", activeJobId);
-      } catch {
-        /* ignore */
+      } else {
+        localStorage.removeItem("leviathon.job");
       }
+    } catch {
+      /* ignore */
     }
   }, [activeJobId]);
 

@@ -5,7 +5,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api.routes import assets, colab, editor, publish, settings as settings_routes, skills, studio, watermark, worker
+from .api.routes import assets, clipper, colab, editor, publish, settings as settings_routes, skills, studio, watermark, worker
 from .core.config import active_worker_kind, get_worker_url, settings
 from .core.jobs import job_store
 from .engines.remotion_3d.renderer import QUALITY_SCALES
@@ -37,6 +37,7 @@ app.include_router(worker.router)
 app.include_router(colab.router)  # legacy aliases
 app.include_router(settings_routes.router)
 app.include_router(publish.router)
+app.include_router(clipper.router)
 
 
 @app.get("/healthz")
