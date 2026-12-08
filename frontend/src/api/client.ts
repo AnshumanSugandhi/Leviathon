@@ -250,6 +250,13 @@ export interface CaptionConfig {
   style: CaptionStyle;
   fontSize: number;
   highlightColor: string;
+  /** PeakCut caption face (one of FONT_FAMILIES). */
+  fontFamily: string;
+  /** Max words per caption chunk, 1-4. */
+  wordsPerLine: number;
+  uppercase: boolean;
+  /** Text stroke width in px, 0-10. */
+  outlineWidth: number;
 }
 
 export interface FxConfig {

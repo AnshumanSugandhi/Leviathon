@@ -1,5 +1,13 @@
-import React, { useEffect, useMemo } from "react";
-import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  AbsoluteFill,
+  continueRender,
+  delayRender,
+  spring,
+  staticFile,
+  useCurrentFrame,
+  useVideoConfig,
+} from "remotion";
 import { ThreeCanvas } from "@remotion/three";
 import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
@@ -243,12 +251,84 @@ const ActorCard: React.FC<ActorCardProps> = ({
 const stripQuotes = (w: string) =>
   w.replace(/^["'\u2018\u2019\u201c\u201d]+|["'\u2018\u2019\u201c\u201d]+$/g, "");
 
+/** PeakCut's 11 signature caption faces: family name -> bundled TTF in public/fonts. */
+export const FONT_FILES: Record<string, string> = {
+  "Poppins ExtraBold": "Poppins-ExtraBold.ttf",
+  "Poppins Black": "Poppins-Black.ttf",
+  Anton: "Anton-Regular.ttf",
+  "Archivo Black": "ArchivoBlack-Regular.ttf",
+  "Bebas Neue": "BebasNeue-Regular.ttf",
+  Bangers: "Bangers-Regular.ttf",
+  "Luckiest Guy": "LuckiestGuy-Regular.ttf",
+  "Lilita One": "LilitaOne-Regular.ttf",
+  "Titan One": "TitanOne-Regular.ttf",
+  "Permanent Marker": "PermanentMarker-Regular.ttf",
+  Righteous: "Righteous-Regular.ttf",
+};
+
+export const FONT_FAMILIES = Object.keys(FONT_FILES);
+
+const FONT_STYLE_ID = "peakcut-caption-fonts";
+
+/** Inject @font-face rules for every PeakCut face once, pointing at Remotion's static bundle. */
+function ensureFontFaces(): void {
+  if (typeof document === "undefined" || document.getElementById(FONT_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = FONT_STYLE_ID;
+  style.textContent = Object.entries(FONT_FILES)
+    .map(
+      ([family, file]) =>
+        `@font-face{font-family:"${family}";src:url("${staticFile(
+          `fonts/${file}`,
+        )}") format("truetype");font-weight:100 900;font-style:normal;font-display:block;}`,
+    )
+    .join("\n");
+  document.head.appendChild(style);
+}
+
+/**
+ * Remotion waits for the selected caption face before shooting frame 0, so a render never
+ * bakes a fallback font into the first seconds of the video.
+ */
+function useCaptionFont(fontFamily: string): void {
+  ensureFontFaces();
+  const [handle] = useState(() => delayRender(`Loading caption font "${fontFamily}"`));
+  useEffect(() => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      continueRender(handle);
+    };
+    const loads = ["400", "700", "800", "900"].map((weight) =>
+      document.fonts.load(`${weight} 48px "${fontFamily}"`).catch(() => []),
+    );
+    Promise.all(loads)
+      .then(() => document.fonts.ready)
+      .catch(() => undefined)
+      .finally(finish);
+    // Never hang a render if the browser throttles font loading.
+    const guard = setTimeout(finish, 8000);
+    return () => clearTimeout(guard);
+  }, [handle, fontFamily]);
+}
+
 const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: CaptionConfig }> = ({
   words,
   nowSec,
   config,
 }) => {
-  const { position, bottomPct, style, fontSize, highlightColor } = config;
+  const {
+    position,
+    bottomPct,
+    style,
+    fontSize,
+    highlightColor,
+    fontFamily,
+    uppercase,
+    outlineWidth,
+    wordsPerLine,
+  } = config;
   if (!words || words.length === 0) return null;
 
   let activeIdx = -1;
@@ -260,7 +340,9 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
   }
   if (activeIdx < 0) return null;
 
-  // Group words into chunks of at most 3 words OR max 18 characters so captions never clip frame edges.
+  // Group words into chunks of at most `wordsPerLine` words (PeakCut 1-4) OR max 20 characters
+  // so a long word never clips past the frame edge.
+  const maxWords = Math.min(4, Math.max(1, Math.round(wordsPerLine ?? 3) || 3));
   const chunks: Array<{ start: number; items: Array<{ w: WordTiming; idx: number; text: string }> }> = [];
   let curStart = 0;
   let curItems: Array<{ w: WordTiming; idx: number; text: string }> = [];
@@ -268,7 +350,7 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
   for (let i = 0; i < words.length; i++) {
     const clean = stripQuotes(words[i].w);
     const nextChars = curItems.length === 0 ? clean.length : curChars + 1 + clean.length;
-    if (curItems.length > 0 && (curItems.length >= 3 || nextChars > 18)) {
+    if (curItems.length > 0 && (curItems.length >= maxWords || nextChars > 20)) {
       chunks.push({ start: curStart, items: curItems });
       curStart = i;
       curItems = [];
@@ -299,6 +381,11 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
   const isKaraoke = style === "karaoke";
   const isMinimal = style === "minimal";
   const isBold = style === "bold";
+  const family = `"${fontFamily || "Poppins ExtraBold"}", "Poppins ExtraBold", Inter, "Arial Black", system-ui, sans-serif`;
+  const transform = uppercase === false ? "none" : "uppercase";
+  const strokePx = Math.min(10, Math.max(0, outlineWidth ?? 4));
+  // Hype pop: the active word briefly overshoots so cuts land with a punch (bold = Bounce/Hype).
+  const pop = isBold ? 1 + 0.14 * Math.max(0, 1 - Math.abs(nowSec - words[activeIdx].s) * 6) : 0;
 
   return (
     <div
@@ -339,17 +426,19 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
               <span
                 key={`${chunkStart + idx}-${w.w}`}
                 style={{
-                  fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+                  fontFamily: family,
                   fontWeight: 800,
                   fontSize: baseFont,
                   lineHeight: 1.15,
-                  textTransform: "uppercase",
+                  textTransform: transform,
                   color: isCurrent ? "#0B0D14" : "#FFFFFF",
                   background: isCurrent ? highlightColor : "rgba(11, 13, 20, 0.62)",
                   padding: "2px 12px",
                   borderRadius: 10,
                   opacity: isCurrent ? 1 : spoken ? 0.62 : 0.88,
-                  WebkitTextStroke: isCurrent ? "0" : "2px rgba(11,13,20,0.85)",
+                  WebkitTextStroke: isCurrent || strokePx === 0
+                    ? "0"
+                    : `${Math.min(4, strokePx)}px rgba(11,13,20,0.85)`,
                   boxShadow: isCurrent ? `0 6px 22px ${highlightColor}55` : "none",
                 }}
               >
@@ -362,15 +451,17 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
             <span
               key={`${chunkStart + idx}-${w.w}`}
               style={{
-                fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+                display: "inline-block",
+                fontFamily: family,
                 fontWeight: isMinimal ? 700 : 900,
                 fontSize: isCurrent ? baseFont + 4 : baseFont,
                 lineHeight: 1.15,
-                textTransform: isMinimal ? "none" : "uppercase",
+                textTransform: isMinimal && uppercase === false ? "none" : transform,
                 letterSpacing: isBold ? "1px" : 0,
                 color: isCurrent ? highlightColor : isMinimal ? "rgba(255,255,255,0.94)" : "#FFFFFF",
                 padding: isCurrent && style === "pill" ? "0 4px" : 0,
-                WebkitTextStroke: isBold ? "6px #0B0D14" : isMinimal ? "0" : "3px #0B0D14",
+                transform: isCurrent && pop > 0 ? `scale(${1 + pop})` : undefined,
+                WebkitTextStroke: strokePx === 0 || isMinimal ? "0" : `${strokePx}px #0B0D14`,
                 textShadow: isBold
                   ? "0 10px 26px rgba(0,0,0,0.95)"
                   : isMinimal
@@ -715,6 +806,8 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
   const frame = useCurrentFrame();
   const { width, height, fps } = useVideoConfig();
   const cap: CaptionConfig = { ...DEFAULT_CAPTION_CONFIG, ...(captionConfig || {}) };
+  // Block frame 0 until the chosen PeakCut face is actually available in the render browser.
+  useCaptionFont(cap.fontFamily);
   const fx: FxConfig = { ...DEFAULT_FX_CONFIG, ...(fxConfig || {}) };
 
   // Guarantee contiguous coverage across every frame so shots never drop out at boundaries.

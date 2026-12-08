@@ -74,6 +74,13 @@ export interface CaptionConfig {
   style: CaptionStyle;
   fontSize: number;
   highlightColor: string;
+  /** PeakCut caption face; must match a family declared in EpisodePlayer's FONT_FILES. */
+  fontFamily: string;
+  /** Max words rendered per caption chunk (1-4). */
+  wordsPerLine: number;
+  uppercase: boolean;
+  /** Text stroke width in px around each caption word (0-10). */
+  outlineWidth: number;
 }
 
 /** Post effects driven purely by frame number, so renders stay deterministic. */
@@ -92,6 +99,10 @@ export const DEFAULT_CAPTION_CONFIG: CaptionConfig = {
   style: "pill",
   fontSize: 52,
   highlightColor: "#FACC15",
+  fontFamily: "Poppins ExtraBold",
+  wordsPerLine: 3,
+  uppercase: true,
+  outlineWidth: 4,
 };
 
 export const DEFAULT_FX_CONFIG: FxConfig = {

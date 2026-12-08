@@ -8,6 +8,13 @@ import {
   type StudioJob,
 } from "../api/client";
 import { Bar, Btn, Card, Empty, Field, Spinner, fmtTime } from "./ui";
+import {
+  CAPTION_PRESETS,
+  FONT_FAMILIES,
+  applyCaptionPreset,
+  captionFontStack,
+  presetIsActive,
+} from "../captionPresets";
 
 const DEFAULT_CAPTION: CaptionConfig = {
   enabled: true,
@@ -16,6 +23,10 @@ const DEFAULT_CAPTION: CaptionConfig = {
   style: "pill",
   fontSize: 52,
   highlightColor: "#FACC15",
+  fontFamily: "Poppins ExtraBold",
+  wordsPerLine: 3,
+  uppercase: true,
+  outlineWidth: 4,
 };
 
 const DEFAULT_FX: FxConfig = {
@@ -289,6 +300,34 @@ export const FrameEditor: React.FC<Props> = ({ jobs, activeJobId, onSelectJob, n
                   <option value="minimal">Minimal (small, no box)</option>
                 </select>
               </Field>
+
+              <div className="row" style={{ flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+                {CAPTION_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`chip${presetIsActive(caption, preset) ? " active" : ""}`}
+                    onClick={() => setCaption((c) => applyCaptionPreset(c, preset.id))}
+                    title={preset.hint}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <Field label="Font family · PeakCut">
+                <select
+                  value={caption.fontFamily}
+                  onChange={(e) => setCaption((c) => ({ ...c, fontFamily: e.target.value }))}
+                  style={{ fontFamily: captionFontStack(caption.fontFamily) }}
+                >
+                  {FONT_FAMILIES.map((family) => (
+                    <option key={family} value={family} style={{ fontFamily: captionFontStack(family) }}>
+                      {family}
+                    </option>
+                  ))}
+                </select>
+              </Field>
               <div className="grid-2" style={{ gap: 10 }}>
                 <Field label="Position">
                   <select
@@ -329,6 +368,41 @@ export const FrameEditor: React.FC<Props> = ({ jobs, activeJobId, onSelectJob, n
                   />
                 </Field>
               </div>
+
+              <div className="grid-2" style={{ gap: 10 }}>
+                <Field label="Words per line">
+                  <div className="toggle">
+                    {[1, 2, 3, 4].map((n) => (
+                      <button
+                        key={n}
+                        className={caption.wordsPerLine === n ? "active" : ""}
+                        onClick={() => setCaption((c) => ({ ...c, wordsPerLine: n }))}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </Field>
+                <Field label={`Outline · ${caption.outlineWidth}px`}>
+                  <input
+                    type="range"
+                    min={0}
+                    max={10}
+                    value={caption.outlineWidth}
+                    onChange={(e) => setCaption((c) => ({ ...c, outlineWidth: Number(e.target.value) }))}
+                  />
+                </Field>
+              </div>
+
+              <label className="row" style={{ gap: 7, fontSize: 12.5, marginTop: 6 }}>
+                <input
+                  type="checkbox"
+                  checked={caption.uppercase}
+                  onChange={(e) => setCaption((c) => ({ ...c, uppercase: e.target.checked }))}
+                  style={{ width: "auto" }}
+                />
+                UPPERCASE captions
+              </label>
             </Card>
 
             <Card title="Effects" style={{ marginBottom: 14 }}>

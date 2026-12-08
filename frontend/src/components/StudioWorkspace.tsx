@@ -17,6 +17,13 @@ import {
   type WorkerStatus,
 } from "../api/client";
 import { Bar, Btn, Card, Dot, Empty, Field, LayerRail, Pill, Spinner, fmtTime, statusClass } from "./ui";
+import {
+  CAPTION_PRESETS,
+  FONT_FAMILIES,
+  applyCaptionPreset,
+  captionFontStack,
+  presetIsActive,
+} from "../captionPresets";
 
 type StepNum = 1 | 2 | 3 | 4 | 5;
 
@@ -44,6 +51,10 @@ const DEFAULT_CAPTION: CaptionConfig = {
   style: "pill",
   fontSize: 52,
   highlightColor: "#FACC15",
+  fontFamily: "Poppins ExtraBold",
+  wordsPerLine: 3,
+  uppercase: true,
+  outlineWidth: 4,
 };
 
 const CAPTION_STYLES: Array<{ id: CaptionStyle; name: string; hint: string }> = [
@@ -73,11 +84,17 @@ function captionPlacement(cfg: CaptionConfig): React.CSSProperties {
 /** Live sample of the burned-in caption styling (mirrors EpisodePlayer's CaptionBar CSS). */
 const CaptionSample: React.FC<{ cfg: CaptionConfig; px: number }> = ({ cfg, px }) => {
   const size = Math.max(9, Math.round(px));
-  const activeIdx = CAPTION_SAMPLE.length - 1;
+  // Respect Words/Line so "One Word" presets preview a single huge word.
+  const perLine = Math.min(4, Math.max(1, Math.round(cfg.wordsPerLine || 3)));
+  const sample = CAPTION_SAMPLE.slice(Math.max(0, CAPTION_SAMPLE.length - perLine));
+  const activeIdx = sample.length - 1;
   const isKaraoke = cfg.style === "karaoke";
   const isMinimal = cfg.style === "minimal";
   const isBold = cfg.style === "bold";
   const isPill = cfg.style === "pill";
+  const family = captionFontStack(cfg.fontFamily);
+  const transform = cfg.uppercase === false ? "none" : "uppercase";
+  const stroke = Math.max(0, Math.min(10, cfg.outlineWidth ?? 4));
   return (
     <div
       style={{
@@ -99,24 +116,27 @@ const CaptionSample: React.FC<{ cfg: CaptionConfig; px: number }> = ({ cfg, px }
           : { padding: `${Math.max(2, size * 0.12)}px ${Math.max(4, size * 0.24)}px` }),
       }}
     >
-      {CAPTION_SAMPLE.map((word, idx) => {
+      {sample.map((word, idx) => {
         const isCurrent = idx === activeIdx;
         if (isKaraoke) {
           return (
             <span
               key={word}
               style={{
-                fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+                fontFamily: family,
                 fontWeight: 800,
                 fontSize: size,
                 lineHeight: 1.15,
-                textTransform: "uppercase",
+                textTransform: transform,
                 color: isCurrent ? "#0B0D14" : "#FFFFFF",
                 background: isCurrent ? cfg.highlightColor : "rgba(11, 13, 20, 0.62)",
                 padding: `${Math.max(1, size * 0.05)}px ${Math.max(4, size * 0.26)}px`,
                 borderRadius: Math.max(5, size * 0.18),
                 opacity: isCurrent ? 1 : 0.7,
-                WebkitTextStroke: isCurrent ? "0" : `${Math.max(1, size * 0.05)}px rgba(11,13,20,0.85)`,
+                WebkitTextStroke:
+                  isCurrent || stroke === 0
+                    ? "0"
+                    : `${Math.max(1, Math.min(4, stroke * 0.6))}px rgba(11,13,20,0.85)`,
                 boxShadow: isCurrent ? `0 0 ${Math.max(8, size * 0.5)}px ${cfg.highlightColor}55` : "none",
               }}
             >
@@ -128,18 +148,17 @@ const CaptionSample: React.FC<{ cfg: CaptionConfig; px: number }> = ({ cfg, px }
           <span
             key={word}
             style={{
-              fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
+              fontFamily: family,
               fontWeight: isMinimal ? 700 : 900,
               fontSize: isCurrent ? size * 1.06 : size,
               lineHeight: 1.15,
-              textTransform: isMinimal ? "none" : "uppercase",
+              textTransform: isMinimal && cfg.uppercase === false ? "none" : transform,
               letterSpacing: isBold ? Math.max(0.4, size * 0.03) : 0,
               color: isCurrent ? cfg.highlightColor : isMinimal ? "rgba(255,255,255,0.94)" : "#FFFFFF",
-              WebkitTextStroke: isBold
-                ? `${Math.max(1, Math.round(size * 0.09))}px #0B0D14`
-                : isMinimal
+              WebkitTextStroke:
+                stroke === 0 || isMinimal
                   ? "0"
-                  : `${Math.max(1, Math.round(size * 0.06))}px #0B0D14`,
+                  : `${Math.max(1, Math.round((stroke / 4) * Math.max(1, size * 0.08)))}px #0B0D14`,
               textShadow: isBold
                 ? "0 6px 16px rgba(0,0,0,0.95)"
                 : isMinimal
@@ -2048,6 +2067,34 @@ export const StudioWorkspace: React.FC<Props> = ({
                 <span className="tiny">Burned into the render · no Frame Editor pass needed</span>
               </div>
 
+              <div className="row" style={{ flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+                {CAPTION_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`chip${presetIsActive(caption, preset) ? " active" : ""}`}
+                    onClick={() => setCaption((c) => applyCaptionPreset(c, preset.id))}
+                    title={preset.hint}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <Field label="Font family · PeakCut">
+                <select
+                  value={caption.fontFamily}
+                  onChange={(e) => setCaption((c) => ({ ...c, fontFamily: e.target.value }))}
+                  style={{ fontFamily: captionFontStack(caption.fontFamily) }}
+                >
+                  {FONT_FAMILIES.map((family) => (
+                    <option key={family} value={family} style={{ fontFamily: captionFontStack(family) }}>
+                      {family}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
               <div className="caption-grid" style={{ marginBottom: 14 }}>
                 {CAPTION_STYLES.map((st) => {
                   const isActive = caption.style === st.id;
@@ -2060,7 +2107,10 @@ export const StudioWorkspace: React.FC<Props> = ({
                       title={st.hint}
                     >
                       <div className="caption-card-frame">
-                        <CaptionSample cfg={{ ...caption, style: st.id }} px={13} />
+                        <CaptionSample
+                          cfg={{ ...caption, style: st.id }}
+                          px={Math.round(13 * (caption.fontSize / 52)) + 2}
+                        />
                       </div>
                       <div className="caption-card-name">
                         <span>{st.name}</span>
@@ -2126,13 +2176,48 @@ export const StudioWorkspace: React.FC<Props> = ({
                     />
                   </Field>
 
-                  <div className="toggle" style={{ marginTop: 4 }}>
-                    <button
-                      className={caption.enabled ? "active" : ""}
-                      onClick={() => setCaption((c) => ({ ...c, enabled: !c.enabled }))}
-                    >
-                      {caption.enabled ? "Captions On" : "Captions Off"}
-                    </button>
+                  <Field label="Words per line">
+                    <div className="toggle">
+                      {[1, 2, 3, 4].map((n) => (
+                        <button
+                          key={n}
+                          className={caption.wordsPerLine === n ? "active" : ""}
+                          onClick={() => setCaption((c) => ({ ...c, wordsPerLine: n }))}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </Field>
+
+                  <Field label={`Outline · ${caption.outlineWidth}px`}>
+                    <input
+                      type="range"
+                      min={0}
+                      max={10}
+                      step={1}
+                      value={caption.outlineWidth}
+                      onChange={(e) => setCaption((c) => ({ ...c, outlineWidth: Number(e.target.value) }))}
+                    />
+                  </Field>
+
+                  <div className="row" style={{ gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+                    <div className="toggle">
+                      <button
+                        className={caption.uppercase ? "active" : ""}
+                        onClick={() => setCaption((c) => ({ ...c, uppercase: !c.uppercase }))}
+                      >
+                        UPPERCASE
+                      </button>
+                    </div>
+                    <div className="toggle">
+                      <button
+                        className={caption.enabled ? "active" : ""}
+                        onClick={() => setCaption((c) => ({ ...c, enabled: !c.enabled }))}
+                      >
+                        {caption.enabled ? "Captions On" : "Captions Off"}
+                      </button>
+                    </div>
                   </div>
                 </div>
 

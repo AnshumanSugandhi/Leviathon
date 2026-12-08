@@ -32,6 +32,10 @@ DEFAULT_CAPTION_CONFIG: dict[str, Any] = {
     "style": "pill",
     "fontSize": 52,
     "highlightColor": "#FACC15",
+    "fontFamily": "Poppins ExtraBold",
+    "wordsPerLine": 3,
+    "uppercase": True,
+    "outlineWidth": 4,
 }
 
 DEFAULT_FX_CONFIG: dict[str, Any] = {
