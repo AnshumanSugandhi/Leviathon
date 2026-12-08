@@ -840,6 +840,210 @@ const HudBadgeOverlay: React.FC<{
   );
 };
 
+interface ActorPlacement {
+  actor: ShotActor;
+  member: CastMember | undefined;
+  position: Vec3;
+}
+
+function computeShotSceneState(
+  shot: ShotSpec,
+  cast: CastMember[],
+  kickX: number,
+  t: number,
+): {
+  actorPlacements: ActorPlacement[];
+  focus: Vec3;
+  rig: { pos: Vec3; lookAt: Vec3; fov: number };
+} {
+  const setId = shot.set_id || "office_interior";
+  const rawActors =
+    shot.actors && shot.actors.length > 0
+      ? shot.actors
+      : [
+          {
+            cast_id: cast[0]?.id || "bunty",
+            anchor: Object.keys(SET_ANCHORS[setId] || SET_ANCHORS.office_interior)[0],
+            expression: "neutral",
+            action: "talk",
+            facing: "camera",
+          },
+        ];
+  const actorPlacements: ActorPlacement[] = rawActors.map((actor, idx) => ({
+    actor,
+    member: cast.find((c) => c.id === actor.cast_id) || cast[0],
+    position: resolveAnchor(setId, actor.anchor, idx, rawActors.length),
+  }));
+
+  const sum = actorPlacements.reduce(
+    (acc, p) => [acc[0] + p.position[0], acc[1] + p.position[1], acc[2] + p.position[2]] as Vec3,
+    [0, 0, 0] as Vec3,
+  );
+  const n = Math.max(1, actorPlacements.length);
+  const focus: Vec3 = [sum[0] / n, sum[1] / n, sum[2] / n];
+
+  const baseRig = computeCameraRig(shot.camera_preset, focus, t, kickX);
+  let rig = baseRig;
+  if (actorPlacements.length > 1) {
+    const maxDx = Math.max(
+      ...actorPlacements.map((p) => Math.abs(p.position[0] - focus[0]) + 0.55),
+    );
+    const tanHalfH = Math.tan((baseRig.fov * Math.PI) / 360) * (9 / 16);
+    const curDz = Math.max(1.0, baseRig.pos[2] - focus[2]);
+    const neededDz = Math.min(15.5, maxDx / Math.max(0.12, 0.78 * tanHalfH));
+    if (neededDz > curDz) {
+      rig = {
+        ...baseRig,
+        pos: [baseRig.pos[0], baseRig.pos[1], focus[2] + neededDz] as Vec3,
+      };
+    }
+  }
+  return { actorPlacements, focus, rig };
+}
+
+function formatCharacterLabel(member: CastMember | undefined, castId: string): string {
+  const raw = (member?.name || member?.id || castId || "CHARACTER").trim();
+  return raw.replace(/[_-]+/g, " ").toUpperCase();
+}
+
+/** 3D-tracked floating Character Name Tags projected through the active camera into 9:16 screen coords. */
+const CharacterLabelsLayer: React.FC<{
+  shot: ShotSpec;
+  cast: CastMember[];
+  t: number;
+  kickX: number;
+  localFrame: number;
+  width: number;
+  height: number;
+}> = ({ shot, cast, t, kickX, localFrame, width, height }) => {
+  const projected = useMemo(() => {
+    const { actorPlacements, rig } = computeShotSceneState(shot, cast, kickX, t);
+    const cam = new THREE.PerspectiveCamera(rig.fov, width / Math.max(1, height), 0.2, 900);
+    cam.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
+    cam.lookAt(rig.lookAt[0], rig.lookAt[1], rig.lookAt[2]);
+    if (shot.camera_roll_deg) {
+      cam.rotation.z += THREE.MathUtils.degToRad(shot.camera_roll_deg);
+    }
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+
+    const rawTags: Array<{
+      key: string;
+      label: string;
+      accent: string;
+      x: number;
+      y: number;
+    }> = [];
+
+    actorPlacements.forEach(({ actor, member, position }, idx) => {
+      const scale = member?.scale ?? 1.0;
+      const walkOffsetX =
+        actor.action === "walk" && OPEN_WALK_ANCHORS.has(actor.anchor) ? (t - 0.5) * 1.6 : 0;
+      const headWorld = new THREE.Vector3(
+        position[0] + walkOffsetX,
+        position[1] + 2.48 * scale,
+        position[2],
+      );
+      headWorld.project(cam);
+      if (headWorld.z < -1 || headWorld.z > 1) return;
+
+      const px = (headWorld.x * 0.5 + 0.5) * width;
+      const py = (-headWorld.y * 0.5 + 0.5) * height;
+      rawTags.push({
+        key: `${actor.cast_id}-${idx}`,
+        label: formatCharacterLabel(member, actor.cast_id),
+        accent: member?.outfit_color || "#FACC15",
+        x: Math.max(90, Math.min(width - 90, px)),
+        y: Math.max(76, Math.min(height * 0.71, py)),
+      });
+    });
+
+    // Gentle de-overlap vertical nudge when characters stand close horizontally.
+    for (let i = 1; i < rawTags.length; i++) {
+      for (let j = 0; j < i; j++) {
+        const dx = Math.abs(rawTags[i].x - rawTags[j].x);
+        const dy = Math.abs(rawTags[i].y - rawTags[j].y);
+        if (dx < 165 && dy < 54) {
+          rawTags[i].y = Math.max(60, rawTags[j].y - 54);
+        }
+      }
+    }
+    return rawTags;
+  }, [shot, cast, t, kickX, width, height]);
+
+  if (!projected.length) return null;
+
+  const entryP = Math.max(0, Math.min(1, localFrame / 6));
+  const entryScale = 1 - Math.pow(1 - entryP, 3);
+
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none", zIndex: 23 }}>
+      {projected.map((tag) => (
+        <div
+          key={tag.key}
+          style={{
+            position: "absolute",
+            left: tag.x,
+            top: tag.y,
+            transform: `translate(-50%, -100%) scale(${entryScale})`,
+            transformOrigin: "50% 100%",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+          }}
+        >
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "6px 14px",
+              borderRadius: 999,
+              background: "rgba(12, 14, 20, 0.82)",
+              border: "1.5px solid rgba(255, 255, 255, 0.22)",
+              boxShadow: "0 8px 20px rgba(0, 0, 0, 0.48)",
+              backdropFilter: "blur(6px)",
+            }}
+          >
+            <span
+              style={{
+                width: 10,
+                height: 10,
+                borderRadius: "50%",
+                backgroundColor: tag.accent,
+                boxShadow: `0 0 8px ${tag.accent}`,
+                flexShrink: 0,
+              }}
+            />
+            <span
+              style={{
+                fontFamily: '"Poppins ExtraBold", "Poppins", Inter, system-ui, sans-serif',
+                fontWeight: 800,
+                fontSize: 22,
+                letterSpacing: "1.1px",
+                lineHeight: 1.05,
+                color: "#FFFFFF",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {tag.label}
+            </span>
+          </div>
+          <div
+            style={{
+              width: 0,
+              height: 0,
+              borderLeft: "7px solid transparent",
+              borderRight: "7px solid transparent",
+              borderTop: "7px solid rgba(12, 14, 20, 0.82)",
+            }}
+          />
+        </div>
+      ))}
+    </AbsoluteFill>
+  );
+};
+
 interface WorldStageProps {
   shot: ShotSpec;
   cast: CastMember[];
@@ -882,53 +1086,10 @@ const WorldStage: React.FC<WorldStageProps> = ({
   syncLightingUniforms(light);
   applyLightPreset(scene, light);
 
-  const actorPlacements = useMemo(() => {
-    const rawActors =
-      shot.actors && shot.actors.length > 0
-        ? shot.actors
-        : [
-            {
-              cast_id: cast[0]?.id || "bunty",
-              anchor: Object.keys(SET_ANCHORS[setId] || SET_ANCHORS.office_interior)[0],
-              expression: "neutral",
-              action: "talk",
-              facing: "camera",
-            },
-          ];
-    return rawActors.map((actor, idx) => ({
-      actor,
-      member: cast.find((c) => c.id === actor.cast_id) || cast[0],
-      position: resolveAnchor(setId, actor.anchor, idx, rawActors.length),
-    }));
-  }, [shot.actors, cast, setId]);
-
-  const focus: Vec3 = useMemo(() => {
-    if (!actorPlacements.length) return [0, 0, 0];
-    const sum = actorPlacements.reduce(
-      (acc, p) => [acc[0] + p.position[0], acc[1] + p.position[1], acc[2] + p.position[2]] as Vec3,
-      [0, 0, 0] as Vec3,
-    );
-    const n = actorPlacements.length;
-    return [sum[0] / n, sum[1] / n, sum[2] / n];
-  }, [actorPlacements]);
-
-  const baseRig = computeCameraRig(shot.camera_preset, focus, t, kickX);
-
-  // Ensure multi-actor shots never clip off the left/right edges of the narrow 9:16 frustum.
-  const rig = useMemo(() => {
-    if (actorPlacements.length <= 1) return baseRig;
-    const maxDx = Math.max(
-      ...actorPlacements.map((p) => Math.abs(p.position[0] - focus[0]) + 0.55),
-    );
-    const tanHalfH = Math.tan(((baseRig.fov * Math.PI) / 360)) * (9 / 16);
-    const curDz = Math.max(1.0, baseRig.pos[2] - focus[2]);
-    const neededDz = Math.min(15.5, maxDx / Math.max(0.12, 0.78 * tanHalfH));
-    if (neededDz <= curDz) return baseRig;
-    return {
-      ...baseRig,
-      pos: [baseRig.pos[0], baseRig.pos[1], focus[2] + neededDz] as Vec3,
-    };
-  }, [actorPlacements, baseRig, focus]);
+  const { actorPlacements, focus, rig } = useMemo(
+    () => computeShotSceneState(shot, cast, kickX, t),
+    [shot, cast, kickX, t],
+  );
 
   // Apply camera transform immediately (as well as in useEffect) so shot cuts never render a stale-camera frame.
   camera.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
@@ -1164,6 +1325,17 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
         localFrame={localFrame}
         fps={fpsSafe}
       />
+      {blueprint.show_character_labels !== false && (
+        <CharacterLabelsLayer
+          shot={activeShot}
+          cast={blueprint.cast}
+          t={t}
+          kickX={kickX}
+          localFrame={localFrame}
+          width={width}
+          height={height}
+        />
+      )}
       <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} />
       {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} />}
     </AbsoluteFill>

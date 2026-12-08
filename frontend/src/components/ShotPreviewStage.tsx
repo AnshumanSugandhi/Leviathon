@@ -366,6 +366,47 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
           ctx.stroke();
         }
 
+        // 4b. 3D-style Floating Character Name Tag above active character head
+        const charLabel = (CHAR_PALETTE[character_id]?.label || character_id || "BUNTY")
+          .replace(/[_-]+/g, " ")
+          .toUpperCase();
+        ctx.save();
+        ctx.font = '800 10px "Poppins ExtraBold", "Poppins", Inter, sans-serif';
+        const txtW = ctx.measureText(charLabel).width;
+        const pillW = txtW + 24;
+        const pillH = 20;
+        const tagY = Math.max(36, cy - 82);
+        const tagX = Math.max(pillW / 2 + 8, Math.min(W - pillW / 2 - 8, cx));
+
+        ctx.fillStyle = "rgba(12, 14, 20, 0.84)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.24)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(tagX - pillW / 2, tagY - pillH, pillW, pillH, 999);
+        ctx.fill();
+        ctx.stroke();
+
+        // Downward pointer triangle toward character head
+        ctx.beginPath();
+        ctx.moveTo(tagX - 4, tagY);
+        ctx.lineTo(tagX + 4, tagY);
+        ctx.lineTo(tagX, tagY + 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Outfit color dot
+        ctx.fillStyle = charSpec.color || "#FACC15";
+        ctx.beginPath();
+        ctx.arc(tagX - pillW / 2 + 9, tagY - pillH / 2, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Label text
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(charLabel, tagX - pillW / 2 + 16, tagY - pillH / 2 + 0.5);
+        ctx.restore();
+
         // 5. Ambient particles & effects (Cue: EFFECTS)
         ctx.fillStyle = isGolden ? "rgba(253, 230, 138, 0.45)" : "rgba(255, 255, 255, 0.25)";
         for (let i = 0; i < 14; i++) {

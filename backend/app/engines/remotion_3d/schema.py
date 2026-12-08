@@ -187,6 +187,7 @@ class EpisodeBlueprint:
     set_id: str
     style: str = "roundfolk_3d"
     visual_style: str = "roundfolk_3d"
+    show_character_labels: bool = True
     fps: int = 30
     total_frames: int = 1800
     aspect: str = "9:16"
@@ -200,6 +201,7 @@ class EpisodeBlueprint:
             "set_id": self.set_id,
             "style": self.style,
             "visual_style": self.visual_style,
+            "show_character_labels": self.show_character_labels,
             "fps": self.fps,
             "total_frames": self.total_frames,
             "aspect": self.aspect,
@@ -873,6 +875,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         set_id=default_set,
         style=style,
         visual_style=visual_style,
+        show_character_labels=raw.get("show_character_labels") is not False,
         fps=fps,
         total_frames=total_frames,
         aspect=aspect,

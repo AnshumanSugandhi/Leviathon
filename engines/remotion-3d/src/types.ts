@@ -7,6 +7,7 @@ export interface WordTiming {
 
 export interface CastMember {
   id: string;
+  name?: string;
   role: string;
   outfit_color: string;
   hat: string;
@@ -74,6 +75,7 @@ export interface EpisodeBlueprint {
   set_id: string;
   style?: string;
   visual_style?: VisualStyle | string;
+  show_character_labels?: boolean;
   fps: number;
   total_frames: number;
   aspect: "9:16" | "16:9" | "1:1";
