@@ -36,3 +36,5 @@ node_modules/
 out/
 dist/
 *.zip
+
+**/_remotion_still_tmp/

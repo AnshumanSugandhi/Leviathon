@@ -45,15 +45,30 @@ const PropThumb: React.FC<{ prop: PropAssetItem }> = ({ prop }) => {
           border: "1px dashed var(--line-3)",
         }}
       >
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
-          <div style={{ fontSize: 26, lineHeight: 1, color: "var(--brand)" }}>⬡</div>
-          <div
-            className="tiny"
-            style={{ letterSpacing: 0.8, lineHeight: 1.2, textAlign: "center", whiteSpace: "nowrap" }}
-          >
-            PROCEDURAL
+        {prop.url ? (
+          <img
+            src={prop.url}
+            alt={prop.name}
+            loading="lazy"
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              borderRadius: 6,
+              display: "block",
+            }}
+          />
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+            <div style={{ fontSize: 26, lineHeight: 1, color: "var(--brand)" }}>⬡</div>
+            <div
+              className="tiny"
+              style={{ letterSpacing: 0.8, lineHeight: 1.2, textAlign: "center", whiteSpace: "nowrap" }}
+            >
+              PROCEDURAL
+            </div>
           </div>
-        </div>
+        )}
       </div>
     );
   }
@@ -110,16 +125,19 @@ const PropGrid: React.FC<{
                 style={{
                   fontSize: 12,
                   lineHeight: 1.25,
+                  flex: "1 1 auto",
                   minWidth: 0,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
+                  overflowWrap: "anywhere",
+                  wordBreak: "break-word",
                 }}
               >
                 {prop.name}
               </strong>
-              <Pill tone={prop.type === "sprite" ? "accent" : prop.type === "procedural" ? "ok" : undefined}>
-                {prop.type.toUpperCase()}
-              </Pill>
+              <span style={{ flexShrink: 0, display: "flex" }}>
+                <Pill tone={prop.type === "sprite" ? "accent" : prop.type === "procedural" ? "ok" : undefined}>
+                  {prop.type.toUpperCase()}
+                </Pill>
+              </span>
             </div>
             <div className="tiny" style={{ textAlign: "left", wordBreak: "break-all", marginTop: 2 }}>
               {prop.id}

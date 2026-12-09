@@ -439,12 +439,14 @@ export interface LiveInsightVideo {
   url: string;
   published_at: string;
   views: number;
-  avg_view_duration_sec: number;
-  avg_view_percentage: number;
+  avg_view_duration_sec: number | null;
+  avg_view_percentage: number | null;
+  retention?: number | null;
   likes: number;
   comments: number;
   shares: number;
   saves: number;
+  is_new?: boolean;
 }
 
 export interface LivePlatformInsight {
@@ -573,6 +575,20 @@ export interface ScheduleCounts {
   published_today: number;
   failed: number;
   total: number;
+}
+
+export type InstagramQueueStatus = "SCHEDULED" | "UPLOADING" | "PUBLISHED" | "FAILED";
+
+export interface InstagramQueueItem {
+  id: string;
+  episode_id: string;
+  caption: string;
+  scheduled_at: string;
+  status: InstagramQueueStatus;
+  ig_media_id: string | null;
+  error_message: string | null;
+  created_at: string;
+  channel_id: ChannelId;
 }
 
 export interface StudioJob {
@@ -1291,6 +1307,18 @@ export const api = {
     ),
   deleteScheduledUpload: (itemId: string) =>
     req<{ deleted: boolean; id: string }>(`/api/publish/schedule/${encodeURIComponent(itemId)}`, {
+      method: "DELETE",
+    }),
+  instagramQueue: (channelId?: string) => {
+    const qs = channelId ? `?channel_id=${encodeURIComponent(channelId)}` : "";
+    return req<{ items: InstagramQueueItem[] }>(`/api/instagram/queue${qs}`);
+  },
+  instagramPublishNow: (payload: { job_id: string; caption: string; channel_id: ChannelId }) =>
+    req<{ ok: boolean; item: InstagramQueueItem }>("/api/instagram/publish-now", jsonInit(payload)),
+  instagramSchedule: (payload: { job_id: string; caption: string; channel_id: ChannelId; scheduled_at: string }) =>
+    req<{ ok: boolean; item: InstagramQueueItem }>("/api/instagram/schedule", jsonInit(payload)),
+  instagramCancel: (postId: string) =>
+    req<{ deleted: boolean; id: string }>(`/api/instagram/schedule/${encodeURIComponent(postId)}`, {
       method: "DELETE",
     }),
 

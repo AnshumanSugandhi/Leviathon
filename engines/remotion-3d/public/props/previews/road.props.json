@@ -1,0 +1,83 @@
+{
+  "blueprint": {
+    "title": "Prop: road",
+    "set_id": "indian_street_view",
+    "style": "roundfolk_3d",
+    "visual_style": "roundfolk_3d",
+    "fps": 30,
+    "total_frames": 90,
+    "aspect": "16:10",
+    "show_character_labels": false,
+    "cast": [
+      {
+        "id": "bunty",
+        "role": "protagonist",
+        "name": "Bunty",
+        "outfit_style": "hoodie",
+        "outfit_color": "#E05A36",
+        "accent_color": "#FACC15",
+        "hair_style": "curly",
+        "hair_color": "#2B2229",
+        "hat": "curly",
+        "accessories": [
+          "lanyard"
+        ],
+        "voice_id": "ibbx9zDYGvLgtYzRbqqG",
+        "scale": 1.0
+      }
+    ],
+    "shots": [
+      {
+        "id": "prop_preview",
+        "a": 0,
+        "b": 90,
+        "set_id": "indian_street_view",
+        "visual_style": "roundfolk_3d",
+        "light": "day",
+        "camera_preset": "medium_two_shot",
+        "camera_roll_deg": 0.0,
+        "dof_blur_px": 0.0,
+        "xfade": false,
+        "flash_at_start": false,
+        "impact_kick": false,
+        "foreground_prop": "",
+        "props": [
+          "road"
+        ],
+        "crowd_mode": "none",
+        "actors": [
+          {
+            "cast_id": "bunty",
+            "anchor": "crosswalk_center",
+            "expression": "neutral",
+            "action": "idle",
+            "facing": "camera"
+          }
+        ],
+        "sfx": [],
+        "beat_note": "prop preview: road",
+        "hud_badge": null
+      }
+    ]
+  },
+  "words": [],
+  "captionConfig": {
+    "enabled": false,
+    "position": "bottom",
+    "bottomPct": 15,
+    "style": "pill",
+    "fontSize": 52,
+    "highlightColor": "#FACC15",
+    "fontFamily": "Poppins ExtraBold",
+    "wordsPerLine": 3,
+    "uppercase": true,
+    "outlineWidth": 4
+  },
+  "fxConfig": {
+    "vignette": false,
+    "filmGrain": false,
+    "zoomPunch": false,
+    "flashOnCuts": false,
+    "impactShake": false
+  }
+}

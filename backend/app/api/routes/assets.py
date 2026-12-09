@@ -213,6 +213,25 @@ def _props_sprites_dir() -> Path:
     return _props_root() / "sprites"
 
 
+def _props_previews_dir() -> Path:
+    return _props_root() / "previews"
+
+
+def _prop_preview_path(prop_id: str) -> Path | None:
+    """Resolve a generated procedural thumbnail; blocks traversal."""
+    key = str(prop_id or "").strip().lower()
+    if key.endswith(".png"):
+        key = key[:-4]
+    if not key or Path(key).name != key or ".." in key or "/" in key or "\\" in key:
+        return None
+    candidate = _props_previews_dir() / f"{key}.png"
+    return candidate if candidate.is_file() else None
+
+
+def _prop_preview_url(prop_id: str) -> str:
+    return f"/api/assets/props/preview/{prop_id}" if _prop_preview_path(prop_id) else ""
+
+
 def _prop_item(path: Path, prop_type: str | None = None) -> dict[str, Any]:
     kind = prop_type or PROP_EXTENSIONS.get(path.suffix.lower(), "glb")
     if kind == "sprite":
@@ -240,7 +259,7 @@ def _procedural_item(key: str) -> dict[str, Any]:
         "id": prop_id,
         "name": prop_id.replace("_", " ").replace("-", " ").title(),
         "type": "procedural",
-        "url": "",
+        "url": _prop_preview_url(prop_id),
         "defaultScale": 1.0,
         "builtIn": True,
     }
@@ -521,6 +540,28 @@ def api_list_props():
     """List built-in procedural props plus custom 3D GLB models and 2D PNG/SVG cutouts."""
     items = _list_props()
     return {"props": items, "count": len(items)}
+
+
+@router.get("/props/preview/{prop_id}")
+def api_get_prop_preview(prop_id: str):
+    """Serve the cached 320x200 thumbnail for a built-in procedural prop."""
+    path = _prop_preview_path(prop_id)
+    if not path:
+        raise HTTPException(404, "No preview rendered for this prop yet.")
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@router.post("/props/render-previews")
+def api_render_prop_previews(force: bool = False, ids: str = ""):
+    """Render 320x200 thumbnails for built-in procedural props (one-time / refresh)."""
+    from ...engines.remotion_3d import renderer
+
+    keys = [k.strip().lower() for k in str(ids or "").split(",") if k.strip()]
+    return renderer.render_prop_previews(keys=keys or None, force=force)
 
 
 @router.post("/props/upload")

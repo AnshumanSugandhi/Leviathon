@@ -68,6 +68,28 @@ def _compute_best_hour_ist(videos: list[dict[str, Any]]) -> str:
     return f"{best_hr:02d}:00 IST"
 
 
+def _parse_iso_dt(ts_str: str) -> datetime | None:
+    raw = str(ts_str or "").strip()
+    if not raw:
+        return None
+    try:
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def _is_within_hours(ts_str: str, hours: int = 48) -> bool:
+    dt = _parse_iso_dt(ts_str)
+    if not dt:
+        return False
+    return (datetime.now(timezone.utc) - dt).total_seconds() < hours * 3600
+
+
 def _fetch_youtube_insights(acc: dict[str, Any], days: int) -> dict[str, Any]:
     try:
         token = _yt_token(acc)
@@ -75,9 +97,82 @@ def _fetch_youtube_insights(acc: dict[str, Any], days: int) -> dict[str, Any]:
         return {"source": "needs_reauth", "needs_reauth": True, "error": str(exc), "account_name": acc.get("name", ""), "videos": []}
 
     headers = {"Authorization": f"Bearer {token}"}
-    end_d = datetime.now(timezone.utc).date()
+    now_utc = datetime.now(timezone.utc)
+    end_d = now_utc.date()
     start_d = end_d - timedelta(days=max(1, days))
+    window_start_dt = now_utc - timedelta(days=max(1, days))
 
+    # 1. Fetch recent uploads from YouTube Data API v3 first so same-day uploads never lag.
+    data_videos_by_id: dict[str, dict[str, Any]] = {}
+    r_ch = httpx.get(
+        "https://www.googleapis.com/youtube/v3/channels",
+        params={"part": "contentDetails", "mine": "true"},
+        headers=headers,
+        timeout=20,
+    )
+    if r_ch.status_code in (401, 403):
+        return {
+            "source": "needs_reauth",
+            "needs_reauth": True,
+            "error": "YouTube Data/Analytics scope missing. Reconnect YouTube in Settings.",
+            "account_name": acc.get("name", ""),
+            "videos": [],
+        }
+
+    uploads_id = ""
+    if r_ch.status_code < 400:
+        ch_items = (r_ch.json() or {}).get("items") or []
+        if ch_items:
+            uploads_id = str(
+                ((ch_items[0].get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads") or ""
+            ).strip()
+
+    upload_vids: list[str] = []
+    if uploads_id:
+        r_pl = httpx.get(
+            "https://www.googleapis.com/youtube/v3/playlistItems",
+            params={"part": "snippet,contentDetails", "playlistId": uploads_id, "maxResults": 25},
+            headers=headers,
+            timeout=20,
+        )
+        if r_pl.status_code < 400:
+            for item in (r_pl.json() or {}).get("items") or []:
+                cd = item.get("contentDetails") or {}
+                sn = item.get("snippet") or {}
+                vid = str(cd.get("videoId") or (sn.get("resourceId") or {}).get("videoId") or "").strip()
+                if vid and vid not in upload_vids:
+                    upload_vids.append(vid)
+
+    if upload_vids:
+        r_vids = httpx.get(
+            "https://www.googleapis.com/youtube/v3/videos",
+            params={"part": "snippet,statistics,contentDetails", "id": ",".join(upload_vids[:25])},
+            headers=headers,
+            timeout=20,
+        )
+        if r_vids.status_code < 400:
+            for item in (r_vids.json() or {}).get("items") or []:
+                vid = str(item.get("id") or "").strip()
+                if not vid:
+                    continue
+                sn = item.get("snippet") or {}
+                stats = item.get("statistics") or {}
+                cd = item.get("contentDetails") or {}
+                pub_at = str(sn.get("publishedAt") or "")
+                pub_dt = _parse_iso_dt(pub_at)
+                if pub_dt and pub_dt < window_start_dt:
+                    continue
+                data_videos_by_id[vid] = {
+                    "id": vid,
+                    "title": str(sn.get("title") or f"YouTube Video {vid}"),
+                    "published_at": pub_at,
+                    "views": int(stats.get("viewCount") or 0),
+                    "likes": int(stats.get("likeCount") or 0),
+                    "comments": int(stats.get("commentCount") or 0),
+                    "duration_iso": str(cd.get("duration") or ""),
+                }
+
+    # 2. Fetch YouTube Analytics API totals + per-video retention/shares for left-join.
     totals_url = "https://youtubeanalytics.googleapis.com/v2/reports"
     r_tot = httpx.get(
         totals_url,
@@ -111,7 +206,6 @@ def _fetch_youtube_insights(acc: dict[str, Any], days: int) -> dict[str, Any]:
     rows = tot_json.get("rows") or []
     row0 = rows[0] if rows else [0, 0.0, 0.0, 0, 0, 0, 0]
 
-    # Top videos
     r_top = httpx.get(
         totals_url,
         params={
@@ -121,57 +215,139 @@ def _fetch_youtube_insights(acc: dict[str, Any], days: int) -> dict[str, Any]:
             "dimensions": "video",
             "metrics": "views,averageViewDuration,averageViewPercentage,likes,comments,shares",
             "sort": "-views",
-            "maxResults": 10,
+            "maxResults": 25,
         },
         headers=headers,
         timeout=25,
     )
     video_rows = (r_top.json() or {}).get("rows") or [] if r_top.status_code < 400 else []
-    vid_ids = [str(r[0]) for r in video_rows if r and r[0]]
-    snippets: dict[str, dict[str, str]] = {}
-    if vid_ids:
-        r_meta = httpx.get(
-            "https://www.googleapis.com/youtube/v3/videos",
-            params={"part": "snippet", "id": ",".join(vid_ids[:10])},
-            headers=headers,
-            timeout=20,
-        )
-        if r_meta.status_code < 400:
-            for item in (r_meta.json() or {}).get("items") or []:
-                sn = item.get("snippet") or {}
-                snippets[str(item.get("id"))] = {
-                    "title": str(sn.get("title") or item.get("id")),
-                    "published_at": str(sn.get("publishedAt") or ""),
-                }
-
-    videos: list[dict[str, Any]] = []
+    analytics_by_id: dict[str, dict[str, Any]] = {}
+    missing_meta_ids: list[str] = []
     for r in video_rows:
+        if not r or not r[0]:
+            continue
         vid = str(r[0])
-        meta = snippets.get(vid, {})
-        videos.append({
-            "id": vid,
-            "platform": "youtube",
-            "title": meta.get("title") or f"YouTube Video {vid}",
-            "url": f"https://www.youtube.com/shorts/{vid}",
-            "published_at": meta.get("published_at") or "",
+        analytics_by_id[vid] = {
             "views": int(r[1] or 0) if len(r) > 1 else 0,
             "avg_view_duration_sec": round(float(r[2] or 0.0), 1) if len(r) > 2 else 0.0,
             "avg_view_percentage": round(float(r[3] or 0.0), 1) if len(r) > 3 else 0.0,
             "likes": int(r[4] or 0) if len(r) > 4 else 0,
             "comments": int(r[5] or 0) if len(r) > 5 else 0,
             "shares": int(r[6] or 0) if len(r) > 6 else 0,
+        }
+        if vid not in data_videos_by_id:
+            missing_meta_ids.append(vid)
+
+    # Fetch snippet & live stats for any Analytics video not in latest 25 uploads
+    if missing_meta_ids:
+        r_meta = httpx.get(
+            "https://www.googleapis.com/youtube/v3/videos",
+            params={"part": "snippet,statistics,contentDetails", "id": ",".join(missing_meta_ids[:25])},
+            headers=headers,
+            timeout=20,
+        )
+        if r_meta.status_code < 400:
+            for item in (r_meta.json() or {}).get("items") or []:
+                vid = str(item.get("id") or "").strip()
+                if not vid:
+                    continue
+                sn = item.get("snippet") or {}
+                stats = item.get("statistics") or {}
+                cd = item.get("contentDetails") or {}
+                data_videos_by_id[vid] = {
+                    "id": vid,
+                    "title": str(sn.get("title") or f"YouTube Video {vid}"),
+                    "published_at": str(sn.get("publishedAt") or ""),
+                    "views": int(stats.get("viewCount") or 0),
+                    "likes": int(stats.get("likeCount") or 0),
+                    "comments": int(stats.get("commentCount") or 0),
+                    "duration_iso": str(cd.get("duration") or ""),
+                }
+
+    # 3. Left-join Data API v3 uploads -> Analytics API metrics by video_id.
+    ordered_ids = list(data_videos_by_id.keys())
+    for vid in analytics_by_id:
+        if vid not in data_videos_by_id:
+            ordered_ids.append(vid)
+
+    videos: list[dict[str, Any]] = []
+    for vid in ordered_ids:
+        dv = data_videos_by_id.get(vid) or {}
+        av = analytics_by_id.get(vid)
+        pub_at = str(dv.get("published_at") or "")
+        views_live = int(dv.get("views") or 0)
+        views_ana = int((av or {}).get("views") or 0)
+        likes_live = int(dv.get("likes") or 0)
+        likes_ana = int((av or {}).get("likes") or 0)
+        comments_live = int(dv.get("comments") or 0)
+        comments_ana = int((av or {}).get("comments") or 0)
+
+        has_retention = av is not None and av.get("avg_view_percentage") is not None
+        ret_pct = av["avg_view_percentage"] if has_retention else None
+        ret_dur = av["avg_view_duration_sec"] if has_retention else None
+
+        videos.append({
+            "id": vid,
+            "platform": "youtube",
+            "title": dv.get("title") or f"YouTube Video {vid}",
+            "url": f"https://www.youtube.com/shorts/{vid}",
+            "published_at": pub_at,
+            "views": max(views_live, views_ana),
+            "avg_view_duration_sec": ret_dur,
+            "avg_view_percentage": ret_pct,
+            "retention": ret_pct,
+            "likes": max(likes_live, likes_ana),
+            "comments": max(comments_live, comments_ana),
+            "shares": int((av or {}).get("shares") or 0),
             "saves": 0,
+            "is_new": _is_within_hours(pub_at, 48),
         })
+
+    # Sort newest uploads first (publishedAt descending, fallback to views descending).
+    videos.sort(
+        key=lambda v: (
+            (_parse_iso_dt(str(v.get("published_at") or "")) or datetime.fromtimestamp(0, tz=timezone.utc)).timestamp(),
+            int(v.get("views") or 0),
+        ),
+        reverse=True,
+    )
+
+    # Recalculate totals to include live Data API deltas from same-day uploads + non-null retention avg.
+    pending_extra_views = sum(
+        max(0, int(dv.get("views") or 0) - int((analytics_by_id.get(vid) or {}).get("views") or 0))
+        for vid, dv in data_videos_by_id.items()
+    )
+    pending_extra_likes = sum(
+        max(0, int(dv.get("likes") or 0) - int((analytics_by_id.get(vid) or {}).get("likes") or 0))
+        for vid, dv in data_videos_by_id.items()
+    )
+    pending_extra_comments = sum(
+        max(0, int(dv.get("comments") or 0) - int((analytics_by_id.get(vid) or {}).get("comments") or 0))
+        for vid, dv in data_videos_by_id.items()
+    )
+
+    merged_views = max(sum(int(v["views"]) for v in videos), int(row0[0] or 0) + pending_extra_views)
+    merged_likes = max(sum(int(v["likes"]) for v in videos), int(row0[3] or 0) + pending_extra_likes)
+    merged_comments = max(sum(int(v["comments"]) for v in videos), int(row0[4] or 0) + pending_extra_comments)
+
+    non_null_pcts = [float(v["avg_view_percentage"]) for v in videos if v.get("avg_view_percentage") is not None]
+    non_null_durs = [float(v["avg_view_duration_sec"]) for v in videos if v.get("avg_view_duration_sec") is not None]
+    avg_pct = round(sum(non_null_pcts) / len(non_null_pcts), 1) if non_null_pcts else (
+        round(float(row0[2] or 0.0), 1) if len(row0) > 2 else 0.0
+    )
+    avg_dur = round(sum(non_null_durs) / len(non_null_durs), 1) if non_null_durs else (
+        round(float(row0[1] or 0.0), 1) if len(row0) > 1 else 0.0
+    )
 
     return {
         "source": "live",
         "needs_reauth": False,
         "account_name": acc.get("name", ""),
-        "views": int(row0[0] or 0) if len(row0) > 0 else 0,
-        "avg_view_duration_sec": round(float(row0[1] or 0.0), 1) if len(row0) > 1 else 0.0,
-        "avg_view_percentage": round(float(row0[2] or 0.0), 1) if len(row0) > 2 else 0.0,
-        "likes": int(row0[3] or 0) if len(row0) > 3 else 0,
-        "comments": int(row0[4] or 0) if len(row0) > 4 else 0,
+        "views": merged_views,
+        "avg_view_duration_sec": avg_dur,
+        "avg_view_percentage": avg_pct,
+        "likes": merged_likes,
+        "comments": merged_comments,
         "shares": int(row0[5] or 0) if len(row0) > 5 else 0,
         "subscribers_gained": int(row0[6] or 0) if len(row0) > 6 else 0,
         "saves": 0,
@@ -295,12 +471,14 @@ def _fetch_instagram_insights(acc: dict[str, Any], days: int) -> dict[str, Any]:
             "url": str(item.get("permalink") or ""),
             "published_at": ts,
             "views": plays,
-            "avg_view_duration_sec": 0.0,
-            "avg_view_percentage": 0.0,
+            "avg_view_duration_sec": None,
+            "avg_view_percentage": None,
+            "retention": None,
             "likes": likes,
             "comments": comments,
             "shares": shares,
             "saves": saves,
+            "is_new": _is_within_hours(ts, 48),
         })
 
     if needs_reauth:
@@ -416,7 +594,10 @@ def get_live_insights(channel_id: str = "chupchaap", days: int = 28, refresh: bo
 
     all_videos = sorted(
         [*(yt.get("videos") or []), *(ig.get("videos") or [])],
-        key=lambda v: int(v.get("views") or 0),
+        key=lambda v: (
+            (_parse_iso_dt(str(v.get("published_at") or "")) or datetime.fromtimestamp(0, tz=timezone.utc)).timestamp(),
+            int(v.get("views") or 0),
+        ),
         reverse=True,
     )
 
@@ -429,8 +610,11 @@ def get_live_insights(channel_id: str = "chupchaap", days: int = 28, refresh: bo
     else:
         overall_source = str(yt.get("source") or ig.get("source") or "disconnected")
 
-    durs = [x for x in (yt.get("avg_view_duration_sec"), ig.get("avg_view_duration_sec")) if x and float(x) > 0]
-    pcts = [x for x in (yt.get("avg_view_percentage"), ig.get("avg_view_percentage")) if x and float(x) > 0]
+    # Average retention strictly over videos that have non-null retention (exclude Pending same-day uploads)
+    vid_pcts = [float(v["avg_view_percentage"]) for v in all_videos if v.get("avg_view_percentage") is not None]
+    vid_durs = [float(v["avg_view_duration_sec"]) for v in all_videos if v.get("avg_view_duration_sec") is not None]
+    durs = vid_durs or [float(x) for x in (yt.get("avg_view_duration_sec"), ig.get("avg_view_duration_sec")) if x and float(x) > 0]
+    pcts = vid_pcts or [float(x) for x in (yt.get("avg_view_percentage"), ig.get("avg_view_percentage")) if x and float(x) > 0]
 
     result = {
         "channel_id": cid,
@@ -454,7 +638,7 @@ def get_live_insights(channel_id: str = "chupchaap", days: int = 28, refresh: bo
             "youtube": {k: v for k, v in yt.items() if k != "videos"},
             "instagram": {k: v for k, v in ig.items() if k != "videos"},
         },
-        "top_videos": all_videos[:15],
+        "top_videos": all_videos[:25],
     }
 
     with _cache_lock:

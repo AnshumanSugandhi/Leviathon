@@ -1,23 +1,45 @@
 """Leviathon Studio v3.0 — Clean Modular FastAPI Application Entrypoint."""
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api.routes import assets, clipper, colab, editor, publish, series, settings as settings_routes, skills, studio, watermark, worker
+from .api.routes import (
+    assets,
+    clipper,
+    colab,
+    editor,
+    instagram,
+    publish,
+    series,
+    settings as settings_routes,
+    skills,
+    studio,
+    watermark,
+    worker,
+)
 from .core.config import active_worker_kind, get_worker_url, settings
 from .core.jobs import job_store
 from .core.upload_scheduler import start_scheduler
+from .services import instagram_scheduler
 from .engines.remotion_3d.renderer import QUALITY_SCALES
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     start_scheduler()
-    yield
+    instagram_scheduler.initialize(recover_interrupted=True)
+    scheduler_task = asyncio.create_task(instagram_scheduler.scheduler_loop())
+    try:
+        yield
+    finally:
+        scheduler_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await scheduler_task
 
 
 app = FastAPI(
@@ -48,8 +70,15 @@ app.include_router(worker.router)
 app.include_router(colab.router)  # legacy aliases
 app.include_router(settings_routes.router)
 app.include_router(publish.router)
+app.include_router(instagram.router)
+app.include_router(instagram.media_router)
 app.include_router(clipper.router)
 app.include_router(series.router)
+
+
+@app.get("/api/health")
+def api_health():
+    return {"ok": True}
 
 
 @app.get("/healthz")

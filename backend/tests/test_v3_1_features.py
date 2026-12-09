@@ -228,6 +228,100 @@ def test_live_insights_cache_and_needs_reauth(isolated_env):
         assert (data_dir / "social" / "insights_cache.json").is_file()
 
 
+def test_live_insights_sameday_left_join(isolated_env):
+    """Data API v3 -> Analytics left-join shows same-day uploads immediately with retention=None and updates totals."""
+    from datetime import datetime, timezone
+
+    client, data_dir, _ = isolated_env
+    accounts_path = data_dir / "social" / "accounts.json"
+    accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    accounts_path.write_text(
+        json.dumps([
+            {
+                "id": "yt_sameday",
+                "platform": "youtube",
+                "name": "ChupChaap YT",
+                "channels": ["chupchaap"],
+                "access_token": "tok_yt",
+                "refresh_token": "ref_yt",
+                "expires": time.time() + 3600,
+            }
+        ]),
+        encoding="utf-8",
+    )
+
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old_iso = "2026-12-01T07:30:00Z"
+
+    def _resp(code: int, payload: dict[str, Any]):
+        return SimpleNamespace(status_code=code, json=lambda: payload, text=json.dumps(payload))
+
+    def fake_get(url: str, **kwargs):
+        params = kwargs.get("params") or {}
+        if "youtube/v3/channels" in url:
+            return _resp(200, {"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UU_123"}}}]})
+        if "youtube/v3/playlistItems" in url:
+            return _resp(200, {
+                "items": [
+                    {"contentDetails": {"videoId": "vid_today"}},
+                    {"contentDetails": {"videoId": "vid_old"}},
+                ]
+            })
+        if "youtube/v3/videos" in url:
+            return _resp(200, {
+                "items": [
+                    {
+                        "id": "vid_today",
+                        "snippet": {"title": "Today Fresh Short", "publishedAt": now_iso},
+                        "statistics": {"viewCount": "340", "likeCount": "28", "commentCount": "4"},
+                        "contentDetails": {"duration": "PT42S"},
+                    },
+                    {
+                        "id": "vid_old",
+                        "snippet": {"title": "Older Viral Short", "publishedAt": old_iso},
+                        # Live Data API viewCount (1500) is higher than lagged Analytics views (1000)
+                        "statistics": {"viewCount": "1500", "likeCount": "95", "commentCount": "9"},
+                        "contentDetails": {"duration": "PT48S"},
+                    },
+                ]
+            })
+        if "youtubeanalytics.googleapis.com" in url:
+            if params.get("dimensions") == "video":
+                # Today's Short has NOT landed in Analytics yet!
+                return _resp(200, {"rows": [["vid_old", 1000, 41.0, 88.0, 80, 6, 12]]})
+            return _resp(200, {"rows": [[1000, 41.0, 88.0, 80, 6, 12, 25]]})
+        return _resp(404, {})
+
+    with patch.object(insights_svc.httpx, "get", side_effect=fake_get):
+        res = client.get("/api/insights/live?channel_id=chupchaap&days=28&refresh=true")
+
+    assert res.status_code == 200
+    data = res.json()
+    top = data["top_videos"]
+    assert len(top) == 2
+
+    # Sorted newest first: vid_today at index 0
+    assert top[0]["id"] == "vid_today"
+    assert top[0]["is_new"] is True
+    assert top[0]["views"] == 340
+    assert top[0]["likes"] == 28
+    assert top[0]["retention"] is None
+    assert top[0]["avg_view_percentage"] is None
+    assert top[0]["shares"] == 0
+
+    # vid_old keeps higher viewCount (1500 vs 1000) + Analytics retention (88.0%)
+    assert top[1]["id"] == "vid_old"
+    assert top[1]["views"] == 1500
+    assert top[1]["retention"] == 88.0
+    assert top[1]["shares"] == 12
+
+    # Summary KPIs reflect today's Short + live counts, while Avg Retention ignores Pending vid_today
+    assert data["totals"]["views"] == 1840
+    assert data["totals"]["likes"] == 123
+    assert data["totals"]["avg_view_percentage"] == 88.0
+    assert data["totals"]["avg_view_duration_sec"] == 41.0
+
+
 def test_autonomous_series_pipeline_and_hard_review_gate(isolated_env):
     client, data_dir, _ = isolated_env
 

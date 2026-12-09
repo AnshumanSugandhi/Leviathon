@@ -84,6 +84,12 @@ class Settings(BaseSettings):
     instagram_app_secret: str = ""
     instagram_config_id: str = ""
     public_base_url: str = ""
+    ig_access_token: str = ""
+    ig_user_id: str = ""
+    ig_access_token_chupchaap: str = ""
+    ig_user_id_chupchaap: str = ""
+    ig_access_token_deadlock: str = ""
+    ig_user_id_deadlock: str = ""
 
     # Default models per layer
     default_story_provider: str = "gemini"

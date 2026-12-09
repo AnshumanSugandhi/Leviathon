@@ -14,6 +14,7 @@ import {
   type DirectorScore,
   type EpisodeBlueprint,
   type HookOption,
+  type InstagramQueueItem,
   type PublishPack,
   type SkillItem,
   type StoryboardScene,
@@ -36,6 +37,16 @@ import {
 } from "../captionPresets";
 
 type StepNum = 1 | 2 | 3 | 4 | 5;
+
+function buildInstagramCaption(firstLine: string, body: string, hashtags: string): string {
+  const formattedTags = hashtags
+    .split(/[\s,]+/)
+    .map((tag) => tag.replace(/^#/, "").trim())
+    .filter(Boolean)
+    .map((tag) => `#${tag}`)
+    .join(" ");
+  return [firstLine.trim(), body.trim(), formattedTags].filter(Boolean).join("\n\n").slice(0, 2200);
+}
 
 const STEPS: Array<{ num: StepNum; code: string; title: string; layerKey: string }> = [
   { num: 1, code: "01", title: "Story", layerKey: "story" },
@@ -340,6 +351,11 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [igFirstLine, setIgFirstLine] = useState("");
   const [igCaption, setIgCaption] = useState("");
   const [igHashtags, setIgHashtags] = useState("");
+  const [igPublishCaption, setIgPublishCaption] = useState<string | null>(null);
+  const [igPublishMode, setIgPublishMode] = useState<"now" | "schedule">("now");
+  const [igScheduledAt, setIgScheduledAt] = useState("");
+  const [instagramQueue, setInstagramQueue] = useState<InstagramQueueItem[]>([]);
+  const [instagramQueueError, setInstagramQueueError] = useState("");
   const [pinnedComment, setPinnedComment] = useState("");
   const [seoDirty, setSeoDirty] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
@@ -451,6 +467,33 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (!studioJobId) return undefined;
     return jobs.find((j) => j.id === studioJobId) || (latestJob?.id === studioJobId ? latestJob : undefined);
   }, [jobs, latestJob, studioJobId]);
+
+  useEffect(() => {
+    if (step !== 5) return;
+    let alive = true;
+    let timer = 0;
+    const refresh = async () => {
+      try {
+        const result = await api.instagramQueue(channelId);
+        if (!alive) return;
+        setInstagramQueue(result.items);
+        setInstagramQueueError("");
+      } catch (error) {
+        if (!alive) return;
+        setInstagramQueueError(String(error));
+      }
+      if (alive) timer = window.setTimeout(refresh, 15000);
+    };
+    void refresh();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [step, channelId]);
+
+  useEffect(() => {
+    setIgPublishCaption(null);
+  }, [igFirstLine, igCaption, igHashtags]);
 
   // Persist selected studio job ID across tab switches.
   useEffect(() => {
@@ -595,6 +638,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setIgFirstLine(job.seo?.instagram?.first_line || "");
     setIgCaption(job.seo?.instagram?.caption || "");
     setIgHashtags((job.seo?.instagram?.hashtags || []).map((h) => h.replace(/^#/, "")).join(", "));
+    setIgPublishCaption(null);
     setPinnedComment(job.seo?.pinned_comment || "");
     setSeoDirty(false);
     setAudioBust(Date.now());
@@ -635,6 +679,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setIgFirstLine("");
     setIgCaption("");
     setIgHashtags("");
+    setIgPublishCaption(null);
     setPinnedComment("");
     setSeoDirty(false);
     notify("Started a fresh 5-layer episode draft.", "ok");
@@ -1340,6 +1385,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       setIgFirstLine(pack.instagram?.first_line || "");
       setIgCaption(pack.instagram?.caption || "");
       setIgHashtags((pack.instagram?.hashtags || []).map((h) => h.replace(/^#/, "")).join(", "));
+      setIgPublishCaption(null);
       setPinnedComment(pack.pinned_comment || "");
       setSeoDirty(false);
       onRefreshJobs?.();
@@ -1384,6 +1430,50 @@ export const StudioWorkspace: React.FC<Props> = ({
       notify(String(e), "err");
     } finally {
       setBusyAction("");
+    }
+  };
+
+  const handleInstagramPublish = async () => {
+    if (!activeJob?.has_video) {
+      notify("Render the video in Layer 03 before publishing an Instagram Reel.", "err");
+      return;
+    }
+    if (igPublishMode === "schedule" && !igScheduledAt) {
+      notify("Choose an IST date and time for the scheduled Reel.", "err");
+      return;
+    }
+    setBusyAction("instagram_publish");
+    try {
+      const caption = igPublishCaption ?? buildInstagramCaption(igFirstLine, igCaption, igHashtags);
+      const result =
+        igPublishMode === "now"
+          ? await api.instagramPublishNow({ job_id: activeJob.id, caption, channel_id: channelId })
+          : await api.instagramSchedule({
+              job_id: activeJob.id,
+              caption,
+              channel_id: channelId,
+              scheduled_at: igScheduledAt,
+            });
+      setInstagramQueue((items) => [result.item, ...items.filter((item) => item.id !== result.item.id)]);
+      setInstagramQueueError("");
+      notify(
+        igPublishMode === "now" ? "Instagram Reel queued for publishing." : "Instagram Reel scheduled.",
+        "ok",
+      );
+    } catch (error) {
+      notify(String(error), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleCancelInstagramPost = async (postId: string) => {
+    try {
+      await api.instagramCancel(postId);
+      setInstagramQueue((items) => items.filter((item) => item.id !== postId));
+      notify("Scheduled Instagram Reel cancelled.", "ok");
+    } catch (error) {
+      notify(String(error), "err");
     }
   };
 
@@ -1461,18 +1551,7 @@ export const StudioWorkspace: React.FC<Props> = ({
 
   const isRunning = activeJob?.status === "running" || activeJob?.status === "queued";
   const allSkillGroups = [...SKILL_GROUPS, ...extraSkillGroups];
-  const fullIgCaption = [
-    igFirstLine.trim(),
-    igCaption.trim(),
-    igHashtags
-      .split(/[\s,]+/)
-      .map((h) => h.replace(/^#/, "").trim())
-      .filter(Boolean)
-      .map((h) => `#${h}`)
-      .join(" "),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const fullIgCaption = buildInstagramCaption(igFirstLine, igCaption, igHashtags);
 
   const resolvedThumbUrl = thumbUrl || activeJob?.thumbnail_url || "";
 
@@ -3274,6 +3353,102 @@ export const StudioWorkspace: React.FC<Props> = ({
                   placeholder="Aapke office mein bhi aisa boss hai kya? 👇"
                 />
               </div>
+            </div>
+          </Card>
+          <Card
+            title="Instagram Reels"
+            sub={`Publish the rendered video for ${channelPresets[channelId]?.label || channelId}, or schedule it locally in IST.`}
+          >
+            <div className="copy-card-head">
+              <label className="field" style={{ margin: 0 }}>Reel Caption ({(igPublishCaption ?? fullIgCaption).length}/2,200)</label>
+            </div>
+            <textarea
+              rows={5}
+              maxLength={2200}
+              value={(igPublishCaption ?? fullIgCaption).slice(0, 2200)}
+              onChange={(event) => setIgPublishCaption(event.target.value)}
+              placeholder="Generate the Instagram Caption Writer pack or write a caption…"
+            />
+            <div className="row" style={{ gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              <Btn
+                variant={igPublishMode === "now" ? "primary" : "ghost"}
+                sm
+                onClick={() => setIgPublishMode("now")}
+              >
+                Publish Now
+              </Btn>
+              <Btn
+                variant={igPublishMode === "schedule" ? "primary" : "ghost"}
+                sm
+                onClick={() => setIgPublishMode("schedule")}
+              >
+                Schedule
+              </Btn>
+              {igPublishMode === "schedule" && (
+                <label className="row" style={{ gap: 8 }}>
+                  <span className="tiny">IST date + time</span>
+                  <input
+                    type="datetime-local"
+                    value={igScheduledAt}
+                    onChange={(event) => setIgScheduledAt(event.target.value)}
+                    aria-label="Schedule Instagram Reel in IST"
+                  />
+                </label>
+              )}
+              <Btn
+                variant="ok"
+                onClick={handleInstagramPublish}
+                disabled={!activeJob?.has_video || busyAction !== "" || (igPublishMode === "schedule" && !igScheduledAt)}
+              >
+                {busyAction === "instagram_publish" ? <Spinner /> : igPublishMode === "now" ? "Publish Reel" : "Schedule Reel"}
+              </Btn>
+            </div>
+            {!activeJob?.has_video && (
+              <div className="tiny" style={{ marginTop: 8 }}>Render Layer 03 before publishing.</div>
+            )}
+            <div style={{ marginTop: 20 }}>
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <strong>Instagram queue</strong>
+                <span className="tiny">{instagramQueue.length} item{instagramQueue.length === 1 ? "" : "s"}</span>
+              </div>
+              {instagramQueueError && (
+                <div className="tiny" role="alert" style={{ color: "var(--danger, #ef4444)", marginBottom: 8 }}>
+                  Queue refresh failed: {instagramQueueError}
+                </div>
+              )}
+              {instagramQueue.length === 0 ? (
+                <Empty>No Instagram Reels in the queue.</Empty>
+              ) : (
+                <div style={{ display: "grid", gap: 8 }}>
+                  {instagramQueue.map((item) => {
+                    const tone = item.status === "PUBLISHED" ? "ok" : item.status === "FAILED" ? "err" : item.status === "UPLOADING" ? "warn" : "accent";
+                    const label = item.status === "UPLOADING" ? "Uploading..." : item.status[0] + item.status.slice(1).toLowerCase();
+                    const scheduledLabel = new Intl.DateTimeFormat("en-IN", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                      timeZone: "Asia/Kolkata",
+                    }).format(new Date(item.scheduled_at));
+                    return (
+                      <div key={item.id} className="row-between" style={{ gap: 12, padding: "8px 0", borderTop: "1px solid var(--border, rgba(255,255,255,.1))" }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="row" style={{ gap: 8 }}>
+                            <span title={item.error_message || undefined}><Pill tone={tone}>{label}</Pill></span>
+                            <span className="tiny">{scheduledLabel} IST</span>
+                          </div>
+                          {item.error_message && (
+                            <div className="tiny" style={{ color: "var(--danger, #ef4444)", marginTop: 4 }}>{item.error_message}</div>
+                          )}
+                        </div>
+                        {item.status === "SCHEDULED" && (
+                          <Btn variant="danger" sm onClick={() => void handleCancelInstagramPost(item.id)}>
+                            Cancel
+                          </Btn>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </Card>
         </div>

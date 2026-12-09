@@ -32,12 +32,52 @@ export interface ShotActor {
 }
 
 export type VisualStyle =
+  | "card_3d"
+  | "pov_toon_3d"
   | "roundfolk_3d"
   | "deadlock_2d"
   | "chat_story"
   | "versus_split"
   | "evidence_board"
   | "creator_motion";
+
+export type LightingMode = "normal" | "dim_amber" | "blackout_flashlight" | "red_alert";
+export type PovAction =
+  | "none"
+  | "hold_flashlight"
+  | "hold_phone"
+  | "hold_radio"
+  | "grab_handle"
+  | "reach_out";
+export type SpeakerRole = "partner" | "protagonist" | "radio" | "narrator";
+
+export interface HudStatusPill {
+  text: string;
+  tone: "red" | "amber" | "cyan";
+}
+
+export interface OpeningVoteCard {
+  part_label: string;
+  winning_choice: string;
+  duration_sec: number;
+}
+
+export interface EndingPollCard {
+  prompt: string;
+  option_a: string;
+  option_b: string;
+  footer: string;
+  duration_sec: number;
+}
+
+export interface HudConfig {
+  enabled: boolean;
+  countdown_label: string;
+  countdown_start_seconds: number;
+  status_pill?: HudStatusPill | null;
+  opening_vote_card?: OpeningVoteCard | null;
+  ending_poll_card?: EndingPollCard | null;
+}
 
 export interface HudBadge {
   label: string;
@@ -69,6 +109,11 @@ export interface ShotSpec {
   sfx: string[];
   beat_note: string;
   hud_badge?: HudBadge | null;
+  lighting_mode?: LightingMode;
+  pov_action?: PovAction;
+  camera_shake?: number;
+  speaker_role?: SpeakerRole;
+  set_sign_text?: string;
 }
 
 export interface DirectorScore {
@@ -92,6 +137,7 @@ export interface EpisodeBlueprint {
   cast: CastMember[];
   shots: ShotSpec[];
   director_score?: DirectorScore;
+  hud_config?: HudConfig | null;
 }
 
 export type CaptionPosition = "bottom" | "middle" | "top";

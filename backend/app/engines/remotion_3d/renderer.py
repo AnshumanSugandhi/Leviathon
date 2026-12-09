@@ -677,6 +677,7 @@ def render_still_frame(
     caption_config: dict[str, Any] | None = None,
     fx_config: dict[str, Any] | None = None,
     scale: float = 0.6,
+    concurrency: int = 1,
 ) -> Path:
     """Render a single frame PNG of any episode/shot blueprint via `npx remotion still`."""
     blueprint = _with_persisted_cast(blueprint)
@@ -725,6 +726,8 @@ def render_still_frame(
         str(props_file),
         "--scale",
         str(max(0.25, min(1.0, float(scale or 0.6)))),
+        "--concurrency",
+        str(max(1, int(concurrency))),
         "--gl",
         "angle",
     ]
@@ -736,3 +739,112 @@ def render_still_frame(
     finally:
         props_file.unlink(missing_ok=True)
         shutil.rmtree(remotion_tmp, ignore_errors=True)
+
+
+# --- Built-in procedural prop previews ------------------------------------------------
+# Procedural props have no uploaded file to thumbnail, so the library renders one cheap
+# still per key into public/props/previews/. 1280x800 at --scale 0.25 is exactly 320x200.
+PROP_PREVIEW_SCALE = 0.25
+PROP_PREVIEW_FRAME = 45
+PROP_PREVIEW_ASPECT = "16:10"
+PROP_PREVIEW_STREET_KEYS = frozenset({"road", "car", "scooter", "auto_rickshaw"})
+PROP_PREVIEW_FX = {
+    "vignette": False,
+    "filmGrain": False,
+    "zoomPunch": False,
+    "flashOnCuts": False,
+    "impactShake": False,
+}
+
+
+def prop_previews_dir() -> Path:
+    return settings.remotion_dir / "public" / "props" / "previews"
+
+
+def prop_preview_blueprint(key: str) -> dict[str, Any]:
+    """Minimal one-prop scene used only for library thumbnails."""
+    prop_key = str(key or "").strip().lower()
+    street = prop_key in PROP_PREVIEW_STREET_KEYS
+    set_id = "indian_street_view" if street else "office_interior"
+    anchor = "crosswalk_center" if street else "conference_table"
+    shot = {
+        "id": "prop_preview",
+        "a": 0,
+        "b": 90,
+        "set_id": set_id,
+        "visual_style": "roundfolk_3d",
+        "light": "day",
+        "camera_preset": "medium_two_shot",
+        "camera_roll_deg": 0.0,
+        "dof_blur_px": 0.0,
+        "xfade": False,
+        "flash_at_start": False,
+        "impact_kick": False,
+        "foreground_prop": "",
+        "props": [prop_key],
+        "crowd_mode": "none",
+        "actors": [
+            {
+                "cast_id": "bunty",
+                "anchor": anchor,
+                "expression": "neutral",
+                "action": "idle",
+                "facing": "camera",
+            }
+        ],
+        "sfx": [],
+        "beat_note": f"prop preview: {prop_key}",
+        "hud_badge": None,
+    }
+    return {
+        "title": f"Prop: {prop_key}",
+        "set_id": set_id,
+        "style": "roundfolk_3d",
+        "visual_style": "roundfolk_3d",
+        "fps": 30,
+        "total_frames": 90,
+        "aspect": PROP_PREVIEW_ASPECT,
+        "show_character_labels": False,
+        "cast": [{"id": "bunty", "role": "protagonist"}],
+        "shots": [shot],
+    }
+
+
+def render_prop_previews(
+    keys: list[str] | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Render 320x200 thumbnails for built-in procedural props (skips existing files)."""
+    from .schema import BUILTIN_PROPS
+
+    targets = [str(k).strip().lower() for k in (keys or BUILTIN_PROPS) if str(k).strip()]
+    out_dir = prop_previews_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rendered: list[str] = []
+    skipped: list[str] = []
+    failed: dict[str, str] = {}
+    for key in targets:
+        target = out_dir / f"{key}.png"
+        if target.is_file() and not force:
+            skipped.append(key)
+            continue
+        try:
+            render_still_frame(
+                blueprint=prop_preview_blueprint(key),
+                frame_index=PROP_PREVIEW_FRAME,
+                output_path=target,
+                caption_config={"enabled": False},
+                fx_config=PROP_PREVIEW_FX,
+                scale=PROP_PREVIEW_SCALE,
+                concurrency=1,
+            )
+            rendered.append(key)
+        except Exception as exc:  # keep going: one bad key must not block the rest
+            failed[key] = str(exc)[:300]
+    return {
+        "ok": not failed,
+        "rendered": rendered,
+        "skipped": skipped,
+        "failed": failed,
+        "previews": [f"/api/assets/props/preview/{k}" for k in (*rendered, *skipped)],
+    }

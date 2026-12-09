@@ -373,29 +373,40 @@ export const InsightsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {liveData.top_videos.slice(0, 8).map((v) => (
-                  <tr key={`${v.platform}-${v.id}`} style={{ borderBottom: "1px solid var(--border)" }}>
-                    <td style={{ padding: "8px" }}>
-                      {v.url ? (
-                        <a href={v.url} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>
-                          {v.title}
-                        </a>
-                      ) : (
-                        <span style={{ fontWeight: 600 }}>{v.title}</span>
-                      )}
-                    </td>
-                    <td style={{ padding: "8px" }}>
-                      <Pill tone={v.platform === "youtube" ? "err" : "accent"}>{v.platform}</Pill>
-                    </td>
-                    <td style={{ padding: "8px", fontWeight: 700 }}>{v.views.toLocaleString()}</td>
-                    <td style={{ padding: "8px" }}>
-                      {v.avg_view_percentage ? `${v.avg_view_percentage}% (${v.avg_view_duration_sec}s)` : "—"}
-                    </td>
-                    <td style={{ padding: "8px" }}>{v.likes.toLocaleString()}</td>
-                    <td style={{ padding: "8px" }}>{v.shares.toLocaleString()}</td>
-                    <td style={{ padding: "8px" }}>{v.saves.toLocaleString()}</td>
-                  </tr>
-                ))}
+                {liveData.top_videos.slice(0, 12).map((v) => {
+                  const retVal = v.retention ?? v.avg_view_percentage;
+                  const isPending = retVal === null || retVal === undefined;
+                  return (
+                    <tr key={`${v.platform}-${v.id}`} style={{ borderBottom: "1px solid var(--border)" }}>
+                      <td style={{ padding: "8px" }}>
+                        <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                          {v.url ? (
+                            <a href={v.url} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>
+                              {v.title}
+                            </a>
+                          ) : (
+                            <span style={{ fontWeight: 600 }}>{v.title}</span>
+                          )}
+                          {v.is_new && <Pill tone="ok">NEW</Pill>}
+                        </div>
+                      </td>
+                      <td style={{ padding: "8px" }}>
+                        <Pill tone={v.platform === "youtube" ? "err" : "accent"}>{v.platform}</Pill>
+                      </td>
+                      <td style={{ padding: "8px", fontWeight: 700 }}>{v.views.toLocaleString()}</td>
+                      <td style={{ padding: "8px" }}>
+                        {isPending ? (
+                          v.platform === "youtube" ? <Pill tone="warn">Pending</Pill> : "—"
+                        ) : (
+                          `${retVal}% (${v.avg_view_duration_sec ?? 0}s)`
+                        )}
+                      </td>
+                      <td style={{ padding: "8px" }}>{v.likes.toLocaleString()}</td>
+                      <td style={{ padding: "8px" }}>{v.shares.toLocaleString()}</td>
+                      <td style={{ padding: "8px" }}>{v.saves.toLocaleString()}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
