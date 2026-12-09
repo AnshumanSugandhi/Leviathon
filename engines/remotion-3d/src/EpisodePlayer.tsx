@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AbsoluteFill,
+  Sequence,
   continueRender,
   delayRender,
   spring,
@@ -31,6 +32,7 @@ import {
   mapExpr,
   NOINK,
 } from "./actors";
+import { getSetComponent } from "./engines/cartoon3d/sets";
 import { LIGHTS, LOOK } from "./lights";
 import { resolveGradeParams } from "./grade";
 import { TONE, CHAR } from "./shade";
@@ -1097,7 +1099,11 @@ const WorldStage: React.FC<WorldStageProps> = ({
     camera.layers.enable(NOINK);
   }, [gl, camera]);
 
-  const setGroup = useMemo(() => buildSet(setId, light), [setId, light]);
+  const RegistrySet = getSetComponent(setId);
+  const setGroup = useMemo(
+    () => (RegistrySet ? null : buildSet(setId, light)),
+    [RegistrySet, setId, light],
+  );
 
   syncLightingUniforms(light);
   applyLightPreset(scene, light);
@@ -1266,7 +1272,18 @@ const WorldStage: React.FC<WorldStageProps> = ({
         intensity={light === "golden" ? 1.1 : 0.7}
         color={light === "golden" ? "#a5b4fc" : "#bae6fd"}
       />
-      <primitive object={setGroup} />
+      <Sequence
+        key={`${shot.id}-${setId}`}
+        from={shot.a}
+        durationInFrames={Math.max(1, shot.b - shot.a)}
+        layout="none"
+      >
+        {RegistrySet ? (
+          <RegistrySet />
+        ) : setGroup ? (
+          <primitive object={setGroup} />
+        ) : null}
+      </Sequence>
       {propPlacements.map((placement) =>
         placement.kind === "sprite" ? (
           <SpriteProp

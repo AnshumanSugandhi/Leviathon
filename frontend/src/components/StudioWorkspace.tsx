@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { EnginePreviewCard, type EngineMeta } from "./EnginePreviewCard";
 import {
   api,
   type ActiveChannel,
@@ -187,11 +188,146 @@ const CaptionSample: React.FC<{ cfg: CaptionConfig; px: number }> = ({ cfg, px }
   );
 };
 
-const SKILL_GROUPS: Array<{ key: string; label: string }> = [
-  { key: "animation", label: "Animation Engines" },
-  { key: "instagram", label: "Instagram Agent" },
-  { key: "youtube", label: "YouTube" },
+const CORE_REQUIRED_SKILL = "animation-director";
+
+const ENGINE_CARDS: EngineMeta[] = [
+  {
+    id: "cartoon-3d-short",
+    aliases: ["cartoon_3d_short", "cartoon-3d-short"],
+    name: "Cartoon 3D World Studio",
+    tagline: "2D bean-head characters in colourful 3D ink worlds",
+    gradient: "linear-gradient(150deg, #1E3A8A 0%, #3B82F6 55%, #F59E0B 100%)",
+    accent: "#FACC15",
+    icon: "🧊",
+  },
+  {
+    id: "deadlock-2d-shorts",
+    aliases: ["deadlock_2d_shorts", "deadlock-2d-shorts"],
+    name: "Deadlock.2D Graphic Novel Shorts",
+    tagline: "Dark cel-shaded survival & thriller panels",
+    gradient: "linear-gradient(150deg, #09090B 0%, #450A0A 55%, #DC2626 100%)",
+    accent: "#EF4444",
+    icon: "🩸",
+  },
+  {
+    id: "lemo-opuscar",
+    aliases: ["lemo_opuscar", "lemo-opuscar"],
+    name: "Lemo-OpusCar Style Lab",
+    tagline: "Impasto oil, ukiyo-e & prestige visual essays",
+    gradient: "linear-gradient(150deg, #1C1917 0%, #78350F 55%, #D97706 100%)",
+    accent: "#F59E0B",
+    icon: "🎨",
+  },
+  {
+    id: "toonshorts",
+    aliases: ["toonshorts", "toon_shorts"],
+    name: "ToonShorts Comedy Engine",
+    tagline: "Snappy 2D comedy skits & punchline pacing",
+    gradient: "linear-gradient(150deg, #3B0764 0%, #9333EA 55%, #EC4899 100%)",
+    accent: "#F472B6",
+    icon: "🎭",
+  },
+  {
+    id: "pixelfx",
+    aliases: ["pixelfx", "pixel_fx"],
+    name: "PixelFX Impact Animation",
+    tagline: "Retro pixel VFX, hit-stop & arcade energy",
+    gradient: "linear-gradient(150deg, #064E3B 0%, #059669 55%, #22D3EE 100%)",
+    accent: "#22D3EE",
+    icon: "👾",
+  },
+  {
+    id: "video-shotcraft",
+    aliases: ["video_shotcraft", "video-shotcraft"],
+    name: "Video Shotcraft & Coverage",
+    tagline: "Cinematic product promos & beat-synced UI shots",
+    gradient: "linear-gradient(150deg, #0F172A 0%, #334155 55%, #38BDF8 100%)",
+    accent: "#38BDF8",
+    icon: "🎬",
+  },
 ];
+
+const PLAYLIST_PRESETS: Array<{
+  id: string;
+  label: string;
+  engineId: string;
+  defaultSetId?: string;
+  duration: number;
+  notes: string;
+}> = [
+  {
+    id: "deadlock-survival",
+    label: "Deadlock Survival",
+    engineId: "deadlock-2d-shorts",
+    duration: 50,
+    notes: "High-tension survival pacing, dark graphic-novel beats, sharp cliffhanger.",
+  },
+  {
+    id: "48-laws",
+    label: "48 Laws of Power",
+    engineId: "lemo-opuscar",
+    duration: 55,
+    notes: "Authoritative storytelling, dramatic historical framing, crisp power takeaway.",
+  },
+  {
+    id: "everyday-explainers",
+    label: "Everyday Explainers",
+    engineId: "cartoon-3d-short",
+    defaultSetId: "train-coach",
+    duration: 50,
+    notes: "Relatable everyday breakdown, clear visual metaphors, upbeat tempo.",
+  },
+  {
+    id: "comedy-skits",
+    label: "Comedy / Skits",
+    engineId: "toonshorts",
+    duration: 45,
+    notes: "Fast setup-punchline rhythm, exaggerated reactions, twist ending.",
+  },
+];
+
+const EXCLUDED_ENGINE_KEYS = new Set([
+  "reference_style_replicator",
+  "deserted_classroom",
+  "animation_director",
+]);
+
+const DEFAULT_ON_AGENT_NAMES = [
+  "instagram reels - hook + retention",
+  "instagram caption writer",
+  "anti-slop human voice",
+  "youtube shorts & seo pack",
+  "youtube shorts retention",
+];
+
+const DEFAULT_ON_AGENT_IDS = [
+  "ig_reel",
+  "ig_caption",
+  "ig_human",
+  "youtube_publishing_and_metadata",
+  "youtube_shorts",
+];
+
+const SECONDARY_AGENT_NAMES = [
+  "hook writer (8 openers)",
+  "instagram story frames",
+  "instagram carousel builder",
+  "instagram viral mechanics",
+];
+
+const SECONDARY_AGENT_IDS = [
+  "hook_writer",
+  "ig_story",
+  "ig_carousel",
+  "ig_viral",
+];
+
+const CARTOON_3D_SET_OPTIONS = [
+  { id: "deserted-classroom", label: "Deserted Classroom" },
+  { id: "train-coach", label: "Train Coach" },
+];
+
+const normKey = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
 const DEFAULT_CATALOG: AssetCatalog = {
   sets: {
@@ -293,7 +429,10 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [duration, setDuration] = useState(50);
   const [sceneCount, setSceneCount] = useState(8);
   const [notes, setNotes] = useState("");
-  const [localSkills, setLocalSkills] = useState<string[]>(["cartoon_3d_short", "ig_reel", "youtube_shorts"]);
+  const [activePlaylist, setActivePlaylist] = useState<string>("");
+  const [activeEngineId, setActiveEngineId] = useState<string>("");
+  const [showMoreAgents, setShowMoreAgents] = useState(false);
+  const [localSkills, setLocalSkills] = useState<string[]>([...DEFAULT_ON_AGENT_IDS]);
   const [hooks, setHooks] = useState<HookOption[]>([]);
   const [chosenHook, setChosenHook] = useState("");
   const [scriptTitle, setScriptTitle] = useState("");
@@ -454,14 +593,69 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
   };
 
-  const activeSkills = selectedSkills ?? localSkills;
+  // Resolve the actual backend skill IDs for default-ON agents once `skills` loads
+  const initializedDefaultsRef = useRef(false);
+  useEffect(() => {
+    if (initializedDefaultsRef.current || skills.length === 0) return;
+    initializedDefaultsRef.current = true;
+
+    const coreToEnable = skills
+      .filter((sk) => {
+        const isPub = sk.category === "instagram" || sk.category === "youtube";
+        const isSecondary =
+          SECONDARY_AGENT_NAMES.includes(sk.name.toLowerCase()) ||
+          SECONDARY_AGENT_IDS.includes(normKey(sk.id));
+        return isPub && !isSecondary;
+      })
+      .map((sk) => sk.id);
+
+    if (selectedSkills && onToggleSkill) {
+      coreToEnable.forEach((id) => {
+        if (!selectedSkills.includes(id)) onToggleSkill(id);
+      });
+    } else if (coreToEnable.length > 0) {
+      setLocalSkills((prev) => Array.from(new Set([...prev, ...coreToEnable])));
+    }
+  }, [skills, selectedSkills, onToggleSkill]);
+  const rawSelectedSkills = selectedSkills ?? localSkills;
+  // Always inject `animation-director` + currently selected engine into backend payloads
+  const activeSkills = useMemo(() => {
+    const out = new Set<string>(rawSelectedSkills);
+    out.add(CORE_REQUIRED_SKILL);
+    if (activeEngineId) out.add(activeEngineId);
+    return Array.from(out);
+  }, [rawSelectedSkills, activeEngineId]);
+
   const toggleSkill = (id: string) => {
+    if (normKey(id) === "animation_director") return;
     if (onToggleSkill) {
       onToggleSkill(id);
     } else {
       setLocalSkills((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     }
   };
+
+  const selectEngine = (engineId: string) => {
+    setActiveEngineId(engineId);
+    // Sync engine selection into localSkills (swap out any previous engine ID)
+    const allEngineNorms = new Set(ENGINE_CARDS.flatMap((e) => [normKey(e.id), ...e.aliases.map(normKey)]));
+    setLocalSkills((prev) => [...prev.filter((id) => !allEngineNorms.has(normKey(id))), engineId]);
+  };
+
+  const applyPlaylistPreset = (presetId: string) => {
+    const preset = PLAYLIST_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setActivePlaylist(preset.id);
+    selectEngine(preset.engineId);
+    setDuration(preset.duration);
+    if (!notes.trim()) setNotes(preset.notes);
+    if (preset.defaultSetId) {
+      setDefaultSet(preset.defaultSetId);
+      setBulkSet(preset.defaultSetId);
+    }
+  };
+
+  const isCartoon3DActive = normKey(activeEngineId) === "cartoon_3d_short";
 
   const activeJob = useMemo(() => {
     if (!studioJobId) return undefined;
@@ -710,22 +904,6 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     return Array.from(new Set(base));
   }, [scenes]);
-
-  const groupedSkills = useMemo(() => {
-    const out: Record<string, SkillItem[]> = {};
-    for (const sk of skills) {
-      const key = sk.category || "animation";
-      (out[key] = out[key] || []).push(sk);
-    }
-    return out;
-  }, [skills]);
-
-  const extraSkillGroups = useMemo(() => {
-    const known = new Set(SKILL_GROUPS.map((g) => g.key));
-    return Object.keys(groupedSkills)
-      .filter((k) => !known.has(k))
-      .map((k) => ({ key: k, label: groupedSkills[k]?.[0]?.category_label || k }));
-  }, [groupedSkills]);
 
   const ensureDraftJob = async (): Promise<string> => {
     if (studioJobId && activeJob) return studioJobId;
@@ -1550,7 +1728,6 @@ export const StudioWorkspace: React.FC<Props> = ({
   };
 
   const isRunning = activeJob?.status === "running" || activeJob?.status === "queued";
-  const allSkillGroups = [...SKILL_GROUPS, ...extraSkillGroups];
   const fullIgCaption = buildInstagramCaption(igFirstLine, igCaption, igHashtags);
 
   const resolvedThumbUrl = thumbUrl || activeJob?.thumbnail_url || "";
@@ -1964,6 +2141,35 @@ export const StudioWorkspace: React.FC<Props> = ({
               </div>
             }
           >
+            {/* 👇 PASTE PLAYLIST PRESET BAR HERE 👇 */}
+            <div
+              style={{
+                marginBottom: 14,
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "var(--muted)",
+                border: "1px solid var(--line)",
+              }}
+            >
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <span className="tiny" style={{ fontWeight: 700, letterSpacing: 0.8 }}>
+                  PLAYLIST PRESETS
+                </span>
+                <span className="tiny">Auto-selects engine, default 3D set & pacing</span>
+              </div>
+              <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+                {PLAYLIST_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`chip ${activePlaylist === preset.id ? "selected active" : ""}`}
+                    onClick={() => applyPlaylistPreset(preset.id)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             {storyMode === "topic" ? (
               <>
                 <Field label="Episode topic / story idea">
@@ -2055,35 +2261,109 @@ export const StudioWorkspace: React.FC<Props> = ({
             )}
 
             <div style={{ marginBottom: 16 }}>
-              <div className="row-between" style={{ marginBottom: 8 }}>
-                <span className="field" style={{ margin: 0 }}>
-                  Active composable skills · {activeSkills.length}
-                </span>
+              <div className="row-between" style={{ marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
+                <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                  <span className="field" style={{ margin: 0 }}>
+                    Active composable skills · {activeSkills.length}
+                  </span>
+                  <Pill tone="ok">Core: Animation Director Active</Pill>
+                </div>
                 <span className="tiny">Applies to Story, 3D Director & Publish Pack</span>
               </div>
-              {allSkillGroups.map((group) => (
-                <div key={group.key} style={{ marginBottom: 10 }}>
-                  <div className="tiny" style={{ marginBottom: 6, letterSpacing: 0.8 }}>
-                    {group.label.toUpperCase()}
-                  </div>
-                  <div className="row" style={{ flexWrap: "wrap", gap: 7 }}>
-                    {(groupedSkills[group.key] || []).map((sk) => (
-                      <button
-                        key={sk.id}
-                        type="button"
-                        className={`chip ${activeSkills.includes(sk.id) ? "selected" : ""}`}
-                        onClick={() => toggleSkill(sk.id)}
-                        title={sk.desc}
-                      >
-                        {sk.name}
-                      </button>
-                    ))}
-                    {(groupedSkills[group.key] || []).length === 0 && (
-                      <span className="tiny">No skills in this group.</span>
+
+              {/* 1. Visual 9:16 Animation Engine Cards */}
+              <div style={{ marginBottom: 14 }}>
+                <div className="tiny" style={{ marginBottom: 8, letterSpacing: 0.8 }}>
+                  ANIMATION ENGINES
+                </div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fill, minmax(132px, 1fr))",
+                    gap: 10,
+                  }}
+                >
+                  {ENGINE_CARDS.map((eng) => (
+                    <EnginePreviewCard
+                      key={eng.id}
+                      engine={eng}
+                      selected={
+                        normKey(activeEngineId) === normKey(eng.id) ||
+                        eng.aliases.some((a) => normKey(a) === normKey(activeEngineId))
+                      }
+                      onSelect={() => selectEngine(eng.id)}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* 2. Core Publishing Agents (Default ON) */}
+              {(() => {
+                const publishingSkills = skills.filter(
+                  (sk) =>
+                    (sk.category === "instagram" || sk.category === "youtube") &&
+                    !EXCLUDED_ENGINE_KEYS.has(normKey(sk.id)) &&
+                    !EXCLUDED_ENGINE_KEYS.has(normKey(sk.name)),
+                );
+                const isSecondary = (sk: SkillItem) =>
+                  SECONDARY_AGENT_NAMES.includes(sk.name.toLowerCase()) ||
+                  SECONDARY_AGENT_IDS.includes(normKey(sk.id));
+
+                const coreAgents = publishingSkills.filter((sk) => !isSecondary(sk));
+                const secondaryAgents = publishingSkills.filter(isSecondary);
+
+                return (
+                  <div style={{ display: "grid", gap: 10 }}>
+                    <div>
+                      <div className="tiny" style={{ marginBottom: 6, letterSpacing: 0.8 }}>
+                        INSTAGRAM & YOUTUBE AGENTS (CORE)
+                      </div>
+                      <div className="row" style={{ flexWrap: "wrap", gap: 7 }}>
+                        {coreAgents.map((sk) => (
+                          <button
+                            key={sk.id}
+                            type="button"
+                            className={`chip ${activeSkills.includes(sk.id) ? "selected" : ""}`}
+                            onClick={() => toggleSkill(sk.id)}
+                            title={sk.desc}
+                          >
+                            {sk.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {secondaryAgents.length > 0 && (
+                      <div>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => setShowMoreAgents((v) => !v)}
+                          style={{ paddingLeft: 0 }}
+                        >
+                          {showMoreAgents ? "More Publishing Agents ▴" : "More Publishing Agents ▾"} (
+                          {secondaryAgents.filter((sk) => activeSkills.includes(sk.id)).length}/{secondaryAgents.length})
+                        </button>
+                        {showMoreAgents && (
+                          <div className="row" style={{ flexWrap: "wrap", gap: 7, marginTop: 6 }}>
+                            {secondaryAgents.map((sk) => (
+                              <button
+                                key={sk.id}
+                                type="button"
+                                className={`chip ${activeSkills.includes(sk.id) ? "selected" : ""}`}
+                                onClick={() => toggleSkill(sk.id)}
+                                title={sk.desc}
+                              >
+                                {sk.name}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
-                </div>
-              ))}
+                );
+              })()}
             </div>
 
             {storyMode === "topic" ? (
@@ -2193,6 +2473,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                       <tr>
                         <th style={{ width: 34 }}>#</th>
                         <th style={{ width: 115 }}>Chapter</th>
+                        {isCartoon3DActive && <th style={{ width: 135 }}>3D Set</th>}
                         <th style={{ width: 115 }}>Speaker</th>
                         <th>Voiceover Line</th>
                         <th style={{ width: 115 }}>Expression</th>
@@ -2225,6 +2506,27 @@ export const StudioWorkspace: React.FC<Props> = ({
                               ))}
                             </select>
                           </td>
+                          {isCartoon3DActive && (
+                            <td>
+                              <select
+                                value={(sc as StoryboardScene & { setId?: string }).setId || defaultSet || "train-coach"}
+                                onChange={(e) =>
+                                  updateScene(idx, { setId: e.target.value } as Partial<StoryboardScene>)
+                                }
+                              >
+                                {CARTOON_3D_SET_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                                {Object.keys(catalog.sets).map((sid) => (
+                                  <option key={sid} value={sid}>
+                                    {sid}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                          )}
                           <td>
                             <select
                               value={sc.speaker || "narrator"}
