@@ -6,6 +6,7 @@ import { StudioProvider } from "./context/StudioContext";
 import { DashboardPage } from "./pages/DashboardPage";
 import { InsightsPage } from "./pages/InsightsPage";
 import { StudioPage } from "./pages/StudioPage";
+import { CastPage } from "./pages/CastPage";
 import { ClipperPage } from "./pages/ClipperPage";
 import { FrameEditorPage } from "./pages/FrameEditorPage";
 import { LibraryPage } from "./pages/LibraryPage";
@@ -23,11 +24,13 @@ export const App: React.FC = () => (
             <Route path="/" element={<DashboardPage />} />
             <Route path="/insights" element={<InsightsPage />} />
             <Route path="/studio" element={<StudioPage />} />
+            <Route path="/cast" element={<CastPage />} />
             <Route path="/clipper" element={<ClipperPage />} />
             <Route path="/editor" element={<FrameEditorPage />} />
             <Route path="/editor/:jobId" element={<FrameEditorPage />} />
             <Route path="/library" element={<LibraryPage />} />
-            <Route path="/uploads" element={<UploadsPage />} />
+            <Route path="/publish" element={<UploadsPage />} />
+            <Route path="/uploads" element={<Navigate to="/publish" replace />} />
             <Route path="/skills" element={<SkillsPage />} />
             <Route path="/tools/watermark" element={<ToolsPage />} />
             <Route path="/settings" element={<SettingsPage />} />

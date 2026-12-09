@@ -917,6 +917,31 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                     streak = 0
                     prev_solo = ""
 
+    # Enforce strict <= 7.0s pacing limit by splitting any oversized shot into balanced cuts.
+    max_shot_frames = max(fps * 2, int(round(7.0 * fps)))
+    paced_shots: list[dict[str, Any]] = []
+    cut_cams = ("dramatic_push", "closeup_eyes", "tracking_side")
+    for sh in cleaned_shots:
+        span = int(sh["b"]) - int(sh["a"])
+        if span <= max_shot_frames:
+            paced_shots.append(sh)
+            continue
+        parts = max(2, (span + max_shot_frames - 1) // max_shot_frames)
+        for pi in range(parts):
+            sub_a = int(sh["a"]) + (span * pi) // parts
+            sub_b = int(sh["a"]) + (span * (pi + 1)) // parts
+            sub = {**sh}
+            sub["a"] = sub_a
+            sub["b"] = sub_b
+            sub["id"] = sh["id"] if pi == 0 else f"{sh['id']}_{chr(97 + pi)}"
+            if pi > 0:
+                sub["flash_at_start"] = False
+                sub["hud_badge"] = None
+                if sub.get("camera_preset") == sh.get("camera_preset"):
+                    sub["camera_preset"] = cut_cams[pi % len(cut_cams)]
+            paced_shots.append(sub)
+    cleaned_shots = paced_shots
+
     style = str(raw.get("style") or "roundfolk_3d").strip() or "roundfolk_3d"
     visual_style = str(raw.get("visual_style") or style or "roundfolk_3d").strip()
     if visual_style not in VISUAL_STYLES:

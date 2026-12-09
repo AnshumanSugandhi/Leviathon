@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   api,
   type CatalogActionItem,
@@ -417,16 +418,21 @@ export const AssetPreviewPicker: React.FC<Props> = ({
           ))}
         </div>
         {tab === "characters" && (
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={() => {
-              setEditingChar(null);
-              setModalOpen(true);
-            }}
-          >
-            + New Character
-          </button>
+          <div className="row" style={{ gap: 6 }}>
+            <Link to="/cast" className="btn btn-sm btn-ghost">
+              Manage All Cast →
+            </Link>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => {
+                setEditingChar(null);
+                setModalOpen(true);
+              }}
+            >
+              + New Character
+            </button>
+          </div>
         )}
       </div>
 

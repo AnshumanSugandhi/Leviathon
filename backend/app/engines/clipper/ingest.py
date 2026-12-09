@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from ...core.media import probe, run_ffmpeg
+from ...core.media import media_info, probe, run_ffmpeg
 
 SUPPORTED_EXTS = {".mp4", ".mkv", ".mov", ".webm", ".m4v"}
 _BOT_RE = re.compile(r"not a bot|confirm you.?re not|sign in to confirm(?! your age)", re.I)
@@ -118,7 +118,7 @@ def download_source_url(
         raise RuntimeError(f"YouTube refused download on available routes ({last_err}). Upload an MP4 instead.")
 
     video_path = _pick_biggest(dest_dir, "source")
-    meta = probe(video_path)
+    meta = media_info(video_path)
     if float(meta.get("duration") or 0.0) <= 0.5:
         raise RuntimeError("Downloaded source video has invalid duration.")
 
@@ -147,8 +147,8 @@ def ingest_local_video(src_path: Path, dest_dir: Path, original_name: str = "") 
     if src_path.resolve() != target.resolve():
         shutil.copy2(src_path, target)
 
-    meta = probe(target)
-    if float(meta.get("duration") or 0.0) <= 0.5 or not meta.get("has_audio"):
+    meta = media_info(target)
+    if float(meta.get("duration") or 0.0) <= 0.5 or not meta.get("has_audio") or int(meta.get("width") or 0) <= 0:
         raise RuntimeError("Source video must contain valid video and audio tracks.")
 
     title = Path(original_name or src_path.name).stem.replace("_", " ").replace("-", " ").strip() or "Uploaded Video"

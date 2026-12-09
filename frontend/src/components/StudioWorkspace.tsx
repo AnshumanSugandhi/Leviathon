@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   api,
   type ActiveChannel,
@@ -353,8 +354,10 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [batchStatus, setBatchStatus] = useState<BatchStatusResponse | null>(null);
   const [publishModalJob, setPublishModalJob] = useState<StudioJob | null>(null);
 
-  // Busy flags
+  // Busy flags & UI toggles
   const [busyAction, setBusyAction] = useState<string>("");
+  const [directorScoreOpen, setDirectorScoreOpen] = useState(false);
+  const [showAssetPicker, setShowAssetPicker] = useState(false);
 
   useEffect(() => {
     if (!activeBatchId) return;
@@ -1480,7 +1483,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       </div>
 
       {studioMode === "auto" ? (
-        <div className="grid-auto-pipeline" style={{ display: "grid", gap: 16 }}>
+        <div className="focus-container" style={{ display: "grid", gap: "var(--sp-4)" }}>
           <Card
             title="1-Click Automated Shorts Pipeline"
             sub={`Active Channel: ${channelPresets[channelId]?.label || channelId} · Lang: ${lang.toUpperCase()} · Sequential CPU Queue (8GB-safe)`}
@@ -1717,12 +1720,34 @@ export const StudioWorkspace: React.FC<Props> = ({
           const layerStatus = activeJob?.layers?.[st.layerKey]?.status || "pending";
           const localDone =
             (st.num === 1 && scenes.length > 0) ||
-            (st.num === 2 && voiceovers.length > 0) ||
-            (st.num === 3 && Boolean(activeJob?.has_video)) ||
-            (st.num === 4 && Boolean(resolvedThumbUrl)) ||
+            (st.num === 2 && (voiceovers.length > 0 || isCustomVo)) ||
+            (st.num === 3 && Boolean(activeJob?.has_video || blueprint?.shots?.length)) ||
+            (st.num === 4 && Boolean(resolvedThumbUrl || activeJob?.has_video)) ||
             (st.num === 5 && Boolean(ytTitle || igFirstLine));
           const effectiveStatus = layerStatus !== "pending" ? layerStatus : localDone ? "done" : "pending";
           const isActive = step === st.num;
+          const summary =
+            st.num === 1
+              ? scenes.length > 0
+                ? `${scenes.length} scenes${effectiveStatus === "done" ? " ✓" : ""}`
+                : "Draft topic"
+              : st.num === 2
+                ? isCustomVo
+                  ? "Custom VO ✓"
+                  : voiceovers.length > 0
+                    ? `${voiceEngine || ttsEngine} · ${fmtTime(voiceDuration)}`
+                    : "Not voiced"
+                : st.num === 3
+                  ? blueprint?.shots?.length
+                    ? `${blueprint.shots.length} shots`
+                    : "Pending"
+                  : st.num === 4
+                    ? activeJob?.has_video
+                      ? `${quality.toUpperCase()} ✓`
+                      : quality.toUpperCase()
+                    : ytTitle || igFirstLine
+                      ? "SEO Ready ✓"
+                      : "SEO";
           return (
             <button
               key={st.num}
@@ -1737,9 +1762,10 @@ export const StudioWorkspace: React.FC<Props> = ({
               <span className="stepper-badge">
                 {effectiveStatus === "done" && !isActive ? "✓" : effectiveStatus === "running" ? "…" : st.code}
               </span>
-              <div style={{ minWidth: 0 }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="stepper-code">Layer {st.code}</div>
                 <div className="stepper-label">{st.title}</div>
+                <div className="stepper-summary">{summary}</div>
               </div>
             </button>
           );
@@ -2308,92 +2334,18 @@ export const StudioWorkspace: React.FC<Props> = ({
               })
             )}
           </Card>
-
-          <DirectorScoreCard
-            score={directorScore}
-            dirty={scoreDirty}
-            saving={busyAction === "save_score"}
-            onChange={(next) => {
-              setDirectorScore(next);
-              setScoreDirty(true);
-            }}
-            onSave={handleSaveDirectorScore}
-          />
         </div>
       )}
 
       {/* ============================================================ LAYER 03 */}
       {step === 3 && (
-        <div>
-          <Card
-            title="Live Composed Shot Stage & Visual Asset Picker"
-            sub="Select any Set, Character, Action, Style, and Camera preset to preview live in 9:16 — then verify a 1-Frame Real Remotion Still before rendering."
-            style={{ marginBottom: 14 }}
-            right={
-              blueprint?.shots?.length ? (
-                <select
-                  aria-label="Previewed Shot"
-                  value={selectedShotIdx}
-                  onChange={(e) => setSelectedShotIdx(Number(e.target.value))}
-                  style={{ width: "auto", minWidth: 160 }}
-                >
-                  {blueprint.shots.map((sh, i) => (
-                    <option key={sh.id || i} value={i}>
-                      Shot {i + 1}: {sh.id}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <Pill tone="accent">Ad-Hoc Shot Composer</Pill>
-              )
-            }
-          >
-            <div className="grid-2" style={{ gap: 18 }}>
-              <AssetPreviewPicker
-                value={stageComposition}
-                onChange={handleCompositionChange}
-                castNames={castNames}
-                onRenameCast={handleRenameCast}
-              />
-              <ShotPreviewStage
-                set_id={stageComposition.set_id}
-                character_id={stageComposition.character_id}
-                characterLabel={
-                  castNames[stageComposition.character_id] ||
-                  (stageComposition.character_id === "viraj" ? castNames.narrator : undefined)
-                }
-                action={stageComposition.action}
-                camera_preset={stageComposition.camera_preset}
-                light={stageLight}
-                style={stageComposition.style}
-                dialogue={
-                  scenes[selectedShotIdx]?.voiceover ||
-                  scenes[0]?.voiceover ||
-                  topic ||
-                  "Bunty ne office hila diya!"
-                }
-                captionFont={caption.fontFamily}
-                highlightColor={caption.highlightColor}
-                director_score={directorScore}
-                jobId={activeJob?.blueprint?.shots?.length ? studioJobId : undefined}
-                shotIndex={selectedShotIdx}
-                onToggleLight={(next) => {
-                  setPreviewLight(next);
-                  if (blueprint?.shots?.[selectedShotIdx]) {
-                    updateShot(selectedShotIdx, { light: next });
-                  }
-                }}
-                notify={notify}
-              />
-            </div>
-          </Card>
-
-        <div className="grid-2">
-          <div>
+        <div className="split-inspector">
+          {/* Left Main Column: Compact Director Bar, Shot Strip + Selected Shot Editor, Visual Assets */}
+          <div style={{ display: "grid", gap: "var(--sp-4)", minWidth: 0 }}>
             <Card
               className="hero"
               title="Layer 03 · 3D Director & Blueprint"
-              sub="Preview and tweak every shot's 3D set, camera preset, lighting, and actors BEFORE spending GPU render time."
+              sub="Direct your storyboard into 3D shots, refine the selected cut on the right stage, and render when ready."
               right={
                 <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
                   <div>
@@ -2401,7 +2353,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                     <select
                       value={defaultSet}
                       onChange={(e) => setDefaultSet(e.target.value)}
-                      style={{ minWidth: 145 }}
+                      style={{ minWidth: 135 }}
                     >
                       <option value="">Auto</option>
                       {Object.keys(catalog.sets).map((sid) => (
@@ -2416,7 +2368,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                     <select
                       value={defaultLight}
                       onChange={(e) => setDefaultLight(e.target.value)}
-                      style={{ minWidth: 92 }}
+                      style={{ minWidth: 86 }}
                     >
                       <option value="">Auto</option>
                       {catalog.lighting_presets.map((lp) => (
@@ -2436,78 +2388,152 @@ export const StudioWorkspace: React.FC<Props> = ({
                 </div>
               }
             >
-              {!blueprint ? (
-                <Empty>
-                  Click <strong>Direct 3D Blueprint</strong> to generate editable <code>episode.json</code> shots from your storyboard and word timings.
-                </Empty>
+              <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  {blueprint ? (
+                    <>
+                      <Pill tone="accent">Set: {blueprint.set_id}</Pill>
+                      <Pill>{blueprint.shots.length} shots</Pill>
+                      <Pill>{fmtTime(blueprint.total_frames / Math.max(1, blueprint.fps || 30))}</Pill>
+                      {blueprintDirty && <Pill tone="warn">Edited</Pill>}
+                    </>
+                  ) : (
+                    <span className="tiny">Click <strong>Direct 3D Blueprint</strong> to generate editable shots.</span>
+                  )}
+                </div>
+
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => setDirectorScoreOpen((o) => !o)}
+                  >
+                    {directorScoreOpen ? "Hide 6-Cue Score ▴" : "6-Cue Director's Score ▾"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => setShowAssetPicker((o) => !o)}
+                  >
+                    {showAssetPicker ? "Hide Asset Picker ▴" : "Asset & Style Picker ▾"}
+                  </button>
+                  <Link className="btn btn-sm btn-ghost" to="/cast">
+                    Manage All Cast →
+                  </Link>
+                </div>
+              </div>
+
+              {directorScoreOpen && (
+                <div style={{ marginTop: "var(--sp-3)" }}>
+                  <DirectorScoreCard
+                    compact
+                    score={directorScore}
+                    dirty={scoreDirty}
+                    saving={busyAction === "save_score"}
+                    onChange={(next) => {
+                      setDirectorScore(next);
+                      setScoreDirty(true);
+                    }}
+                    onSave={handleSaveDirectorScore}
+                  />
+                </div>
+              )}
+
+              {showAssetPicker && (
+                <div style={{ marginTop: "var(--sp-4)", paddingTop: "var(--sp-4)", borderTop: "1px solid var(--line)" }}>
+                  <AssetPreviewPicker
+                    value={stageComposition}
+                    onChange={handleCompositionChange}
+                    castNames={castNames}
+                    onRenameCast={handleRenameCast}
+                  />
+                </div>
+              )}
+            </Card>
+
+            {/* Compact Clickable Shot Strip + Selected Shot Editor */}
+            <Card
+              title={blueprint ? `Shot Timeline Strip · ${blueprint.shots.length} cuts` : "Shot Timeline Strip"}
+              sub={
+                blueprint
+                  ? "Select any cut below to inspect on the 9:16 preview stage and edit its Set, Cast, Camera, Lighting, or HUD."
+                  : "Generate a blueprint above to inspect and customize individual shots."
+              }
+              right={
+                blueprint ? (
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <select
+                      value={bulkSet}
+                      onChange={(e) => setBulkSet(e.target.value)}
+                      style={{ width: "auto", minWidth: 135 }}
+                      aria-label="Bulk 3D Set"
+                    >
+                      {Object.keys(catalog.sets).map((sid) => (
+                        <option key={sid} value={sid}>
+                          {sid}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={bulkLight}
+                      onChange={(e) => setBulkLight(e.target.value)}
+                      style={{ width: "auto", minWidth: 82 }}
+                      aria-label="Bulk Lighting"
+                    >
+                      {catalog.lighting_presets.map((lp) => (
+                        <option key={lp} value={lp}>
+                          {lp}
+                        </option>
+                      ))}
+                    </select>
+                    <Btn variant="ghost" sm onClick={applyBulkSetAndLight}>
+                      Apply All
+                    </Btn>
+                  </div>
+                ) : undefined
+              }
+            >
+              {!blueprint || !blueprint.shots?.length ? (
+                <Empty>No blueprint shots generated yet.</Empty>
               ) : (
                 <>
-                  <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
-                    <Pill tone="accent">Default set: {blueprint.set_id}</Pill>
-                    <Pill>{blueprint.shots.length} shots</Pill>
-                    <Pill>{fmtTime(blueprint.total_frames / Math.max(1, blueprint.fps || 30))}</Pill>
-                    {blueprintDirty && <Pill tone="warn">Edited blueprint</Pill>}
+                  <div className="shot-strip-list" style={{ marginBottom: "var(--sp-4)" }}>
+                    {blueprint.shots.map((shot, sIdx) => {
+                      const fps = blueprint.fps || 30;
+                      const shotSet = shot.set_id || blueprint.set_id;
+                      const leadCast = shot.actors?.[0]?.cast_id || "narrator";
+                      const active = sIdx === selectedShotIdx;
+                      return (
+                        <button
+                          key={shot.id || sIdx}
+                          type="button"
+                          className={`shot-strip-row${active ? " active" : ""}`}
+                          onClick={() => setSelectedShotIdx(sIdx)}
+                        >
+                          <div className="row" style={{ gap: 8, minWidth: 0, flexWrap: "wrap" }}>
+                            <strong style={{ minWidth: 42 }}>#{String(sIdx + 1).padStart(2, "0")}</strong>
+                            <span className="tiny">
+                              {(shot.a / fps).toFixed(1)}–{(shot.b / fps).toFixed(1)}s
+                            </span>
+                            <Pill>{shotSet}</Pill>
+                            <Pill tone="accent">{leadCast}</Pill>
+                            {shot.camera_preset && <span className="tiny">{shot.camera_preset}</span>}
+                          </div>
+                          <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                            {shot.hud_badge && <Pill tone="warn">HUD</Pill>}
+                            {shot.impact_kick && <Pill tone="accent">Impact</Pill>}
+                            {shot.flash_at_start && <Pill>Flash</Pill>}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
 
-                  <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
-                    {(blueprint.cast || []).map((c) => (
-                      <span key={c.id} className="pill">
-                        <span
-                          className="dot"
-                          style={{ background: c.outfit_color || "var(--brand)", width: 9, height: 9 }}
-                        />
-                        <strong>{c.id}</strong> · {c.role}
-                      </span>
-                    ))}
-                  </div>
-
-                  <div
-                    className="row-between"
-                    style={{
-                      flexWrap: "wrap",
-                      gap: 10,
-                      padding: "10px 12px",
-                      marginBottom: 12,
-                      borderRadius: 10,
-                      background: "var(--muted)",
-                      border: "1px solid var(--line)",
-                    }}
-                  >
-                    <span className="tiny" style={{ fontWeight: 600 }}>
-                      Apply to All Shots
-                    </span>
-                    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                      <select
-                        value={bulkSet}
-                        onChange={(e) => setBulkSet(e.target.value)}
-                        style={{ width: "auto", minWidth: 155 }}
-                        aria-label="Bulk 3D Set"
-                      >
-                        {Object.keys(catalog.sets).map((sid) => (
-                          <option key={sid} value={sid}>
-                            {sid}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={bulkLight}
-                        onChange={(e) => setBulkLight(e.target.value)}
-                        style={{ width: "auto", minWidth: 96 }}
-                        aria-label="Bulk Lighting"
-                      >
-                        {catalog.lighting_presets.map((lp) => (
-                          <option key={lp} value={lp}>
-                            {lp}
-                          </option>
-                        ))}
-                      </select>
-                      <Btn variant="ghost" sm onClick={applyBulkSetAndLight}>
-                        Apply to All
-                      </Btn>
-                    </div>
-                  </div>
-
-                  {blueprint.shots.map((shot, sIdx) => {
+                  {/* Expanded Single Selected Shot Editor */}
+                  {(() => {
+                    const sIdx = Math.min(selectedShotIdx, blueprint.shots.length - 1);
+                    const shot = blueprint.shots[sIdx];
+                    if (!shot) return null;
                     const shotSet = shot.set_id || blueprint.set_id;
                     const anchors = catalog.sets[shotSet]?.anchors || catalog.sets[blueprint.set_id]?.anchors || [];
                     const fps = blueprint.fps || 30;
@@ -2538,21 +2564,14 @@ export const StudioWorkspace: React.FC<Props> = ({
                         ? `${hudBadge.prefix || ""}${hudBadge.from ?? 0}→${hudBadge.to}${hudBadge.suffix || ""}`
                         : hudBadge.value_text || ""
                       : "";
+
                     return (
-                      <div
-                        key={shot.id || sIdx}
-                        className="shot-card"
-                        onClick={() => setSelectedShotIdx(sIdx)}
-                        style={{
-                          borderColor: sIdx === selectedShotIdx ? "var(--brand)" : undefined,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <div className="row-between" style={{ marginBottom: 8 }}>
+                      <div className="shot-card" style={{ borderColor: "var(--brand)", margin: 0 }}>
+                        <div className="row-between" style={{ marginBottom: 10 }}>
                           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                            <Pill tone="accent">{shot.id}</Pill>
+                            <Pill tone="accent">Selected · {shot.id}</Pill>
                             <span className="tiny">
-                              {(shot.a / fps).toFixed(1)}s – {(shot.b / fps).toFixed(1)}s (f{shot.a}–{shot.b})
+                              {shotStart.toFixed(1)}s – {shotEnd.toFixed(1)}s (f{shot.a}–{shot.b})
                             </span>
                             {hudBadge && (
                               <Pill tone={hudBadge.tone === "bad" ? "err" : hudBadge.tone === "good" ? "ok" : "warn"}>
@@ -2588,23 +2607,23 @@ export const StudioWorkspace: React.FC<Props> = ({
                               display: "flex",
                               alignItems: "flex-start",
                               gap: 8,
-                              padding: "7px 10px",
+                              padding: "8px 10px",
                               marginBottom: 10,
                               borderRadius: 8,
-                              background: "rgba(255, 255, 255, 0.04)",
-                              borderLeft: "3px solid var(--brand, #E05A36)",
+                              background: "var(--muted)",
+                              borderLeft: "3px solid var(--brand)",
                             }}
                           >
                             <span style={{ flexShrink: 0 }}>
                               <Pill tone="accent">{scriptSpeaker}</Pill>
                             </span>
-                            <span style={{ fontSize: 12.5, lineHeight: 1.4, color: "var(--text, #f4f4f6)", fontStyle: "italic" }}>
+                            <span style={{ fontSize: 12.5, lineHeight: 1.4, fontStyle: "italic" }}>
                               “{scriptLine}”
                             </span>
                           </div>
                         )}
 
-                        <div className="grid-3" style={{ marginBottom: 8 }}>
+                        <div className="grid-3" style={{ marginBottom: 10 }}>
                           <div>
                             <label className="tiny">3D Set</label>
                             <select value={shotSet} onChange={(e) => updateShotSet(sIdx, e.target.value)}>
@@ -2668,7 +2687,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                             >
                               {(blueprint.cast || []).map((c) => (
                                 <option key={c.id} value={c.id}>
-                                  {c.id}
+                                  {c.name || c.id}
                                 </option>
                               ))}
                             </select>
@@ -2715,23 +2734,80 @@ export const StudioWorkspace: React.FC<Props> = ({
                         ))}
                       </div>
                     );
-                  })}
+                  })()}
                 </>
               )}
             </Card>
+
+            {/* Rendered MP4 Output Card (shown compactly once rendered) */}
+            {(activeJob?.has_video && activeJob.video_url) || busyAction === "render" || isRunning ? (
+              <Card
+                title="Rendered 3D Video Output"
+                right={
+                  activeJob?.has_video && activeJob.video_url ? (
+                    <div className="row" style={{ gap: 6 }}>
+                      <a className="btn btn-ghost btn-sm" href={activeJob.video_url} download>
+                        Download MP4
+                      </a>
+                      <Btn variant="ghost" sm onClick={() => onOpenEditor(activeJob.id)}>
+                        Frame Editor
+                      </Btn>
+                      <Btn variant="primary" sm onClick={() => setStep(4)}>
+                        Next: Thumbnail →
+                      </Btn>
+                    </div>
+                  ) : undefined
+                }
+              >
+                <div className="preview-frame" style={{ maxHeight: 420 }}>
+                  {activeJob?.has_video && activeJob.video_url ? (
+                    <video src={`${activeJob.video_url}?v=${videoBust}`} controls playsInline />
+                  ) : (
+                    <Empty>
+                      <Spinner /> Rendering 3D shots… the MP4 preview will appear here.
+                    </Empty>
+                  )}
+                </div>
+              </Card>
+            ) : null}
           </div>
 
-          <div>
-            <Card
-              title="Render 3D Video"
-              sub="Choose Draft (0.5x fast review) or HD (1.0x final 1080×1920) render quality."
-            >
-              {/* ------------------------------------------------ caption studio */}
-              <div className="row-between" style={{ marginBottom: 8 }}>
-                <strong style={{ fontSize: 12.5 }}>Caption Style</strong>
-                <span className="tiny">Burned into the render · no Frame Editor pass needed</span>
-              </div>
+          {/* Right Sticky Inspector (360px): Live 9:16 Stage + Compact Captions + Render CTA */}
+          <div className="sticky-pane" style={{ display: "grid", gap: "var(--sp-4)" }}>
+            <Card title="9:16 Live Preview" sub={blueprint ? `Shot #${selectedShotIdx + 1}` : "Ad-Hoc Stage"}>
+              <ShotPreviewStage
+                set_id={stageComposition.set_id}
+                character_id={stageComposition.character_id}
+                characterLabel={
+                  castNames[stageComposition.character_id] ||
+                  (stageComposition.character_id === "viraj" ? castNames.narrator : undefined)
+                }
+                action={stageComposition.action}
+                camera_preset={stageComposition.camera_preset}
+                light={stageLight}
+                style={stageComposition.style}
+                dialogue={
+                  scenes[selectedShotIdx]?.voiceover ||
+                  scenes[0]?.voiceover ||
+                  topic ||
+                  "Bunty ne office hila diya!"
+                }
+                captionFont={caption.fontFamily}
+                highlightColor={caption.highlightColor}
+                director_score={directorScore}
+                jobId={activeJob?.blueprint?.shots?.length ? studioJobId : undefined}
+                shotIndex={selectedShotIdx}
+                onToggleLight={(next) => {
+                  setPreviewLight(next);
+                  if (blueprint?.shots?.[selectedShotIdx]) {
+                    updateShot(selectedShotIdx, { light: next });
+                  }
+                }}
+                notify={notify}
+              />
+            </Card>
 
+            <Card title="Captions & Render" sub="PeakCut font, style & quality">
               <div className="row" style={{ flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
                 {CAPTION_PRESETS.map((preset) => (
                   <button
@@ -2746,7 +2822,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 ))}
               </div>
 
-              <Field label="Font family · PeakCut">
+              <Field label="Font Family · PeakCut">
                 <select
                   value={caption.fontFamily}
                   onChange={(e) => setCaption((c) => ({ ...c, fontFamily: e.target.value }))}
@@ -2760,228 +2836,72 @@ export const StudioWorkspace: React.FC<Props> = ({
                 </select>
               </Field>
 
-              <div className="caption-grid" style={{ marginBottom: 14 }}>
-                {CAPTION_STYLES.map((st) => {
-                  const isActive = caption.style === st.id;
-                  return (
+              <div className="row" style={{ gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+                {CAPTION_STYLES.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    className={`chip${caption.style === st.id ? " active" : ""}`}
+                    onClick={() => setCaption((c) => ({ ...c, style: st.id }))}
+                  >
+                    {st.name}
+                  </button>
+                ))}
+              </div>
+
+              <div className="row-between" style={{ gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+                <div className="row" style={{ gap: 6 }}>
+                  {CAPTION_COLORS.map((col) => (
                     <button
-                      key={st.id}
+                      key={col.hex}
                       type="button"
-                      className={`caption-card${isActive ? " active" : ""}`}
-                      onClick={() => setCaption((c) => ({ ...c, style: st.id }))}
-                      title={st.hint}
-                    >
-                      <div className="caption-card-frame">
-                        <CaptionSample
-                          cfg={{ ...caption, style: st.id }}
-                          px={Math.round(13 * (caption.fontSize / 52)) + 2}
-                        />
-                      </div>
-                      <div className="caption-card-name">
-                        <span>{st.name}</span>
-                        {isActive && <Dot state="ok" />}
-                      </div>
-                      <span className="tiny" style={{ lineHeight: 1.4 }}>{st.hint}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="row" style={{ flexWrap: "wrap", gap: 16, alignItems: "flex-start", marginBottom: 16 }}>
-                <div style={{ flex: 1, minWidth: 190 }}>
-                  <label className="field">Position</label>
-                  <div className="toggle" style={{ marginBottom: 12 }}>
-                    {(["bottom", "middle", "top"] as const).map((p) => (
-                      <button
-                        key={p}
-                        className={caption.position === p ? "active" : ""}
-                        onClick={() => setCaption((c) => ({ ...c, position: p }))}
-                      >
-                        {p === "bottom" ? "Bottom" : p === "middle" ? "Middle" : "Top"}
-                      </button>
-                    ))}
-                  </div>
-
-                  <Field label={`Vertical offset · ${caption.bottomPct}%`}>
-                    <input
-                      type="range"
-                      min={8}
-                      max={35}
-                      step={1}
-                      value={caption.bottomPct}
-                      disabled={caption.position === "middle"}
-                      onChange={(e) => setCaption((c) => ({ ...c, bottomPct: Number(e.target.value) }))}
+                      className={`caption-swatch${caption.highlightColor.toUpperCase() === col.hex ? " active" : ""}`}
+                      style={{ background: col.hex, width: 22, height: 22 }}
+                      onClick={() => setCaption((c) => ({ ...c, highlightColor: col.hex }))}
+                      title={col.label}
                     />
-                  </Field>
-
-                  <Field label="Highlight color">
-                    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                      {CAPTION_COLORS.map((col) => (
-                        <button
-                          key={col.hex}
-                          type="button"
-                          className={`caption-swatch${caption.highlightColor.toUpperCase() === col.hex ? " active" : ""}`}
-                          style={{ background: col.hex }}
-                          onClick={() => setCaption((c) => ({ ...c, highlightColor: col.hex }))}
-                          title={`${col.label} ${col.hex}`}
-                          aria-label={`${col.label} highlight`}
-                        />
-                      ))}
-                    </div>
-                  </Field>
-
-                  <Field label={`Font size · ${caption.fontSize}px`}>
-                    <input
-                      type="range"
-                      min={42}
-                      max={64}
-                      step={1}
-                      value={caption.fontSize}
-                      onChange={(e) => setCaption((c) => ({ ...c, fontSize: Number(e.target.value) }))}
-                    />
-                  </Field>
-
-                  <Field label="Words per line">
-                    <div className="toggle">
-                      {[1, 2, 3, 4].map((n) => (
-                        <button
-                          key={n}
-                          className={caption.wordsPerLine === n ? "active" : ""}
-                          onClick={() => setCaption((c) => ({ ...c, wordsPerLine: n }))}
-                        >
-                          {n}
-                        </button>
-                      ))}
-                    </div>
-                  </Field>
-
-                  <Field label={`Outline · ${caption.outlineWidth}px`}>
-                    <input
-                      type="range"
-                      min={0}
-                      max={10}
-                      step={1}
-                      value={caption.outlineWidth}
-                      onChange={(e) => setCaption((c) => ({ ...c, outlineWidth: Number(e.target.value) }))}
-                    />
-                  </Field>
-
-                  <div className="row" style={{ gap: 8, marginTop: 4, flexWrap: "wrap" }}>
-                    <div className="toggle">
-                      <button
-                        className={caption.uppercase ? "active" : ""}
-                        onClick={() => setCaption((c) => ({ ...c, uppercase: !c.uppercase }))}
-                      >
-                        UPPERCASE
-                      </button>
-                    </div>
-                    <div className="toggle">
-                      <button
-                        className={caption.enabled ? "active" : ""}
-                        onClick={() => setCaption((c) => ({ ...c, enabled: !c.enabled }))}
-                      >
-                        {caption.enabled ? "Captions On" : "Captions Off"}
-                      </button>
-                    </div>
-                  </div>
+                  ))}
                 </div>
-
-                <div style={{ width: 174, flexShrink: 0 }}>
-                  <label className="field">9:16 safe-zone preview</label>
-                  <div className="caption-safe-frame" style={{ opacity: caption.enabled ? 1 : 0.55 }}>
-                    <div className="caption-safe-band" style={{ top: 0, height: "8%" }} />
-                    <div className="caption-safe-band" style={{ bottom: 0, height: "10%" }} />
-                    <div
-                      className="caption-safe-guide"
-                      style={{ top: caption.position === "bottom" ? `${100 - Math.max(8, Math.min(35, caption.bottomPct))}%` : "8%" }}
-                    />
-                    {caption.enabled && (
-                      <div
-                        style={{
-                          position: "absolute",
-                          left: 0,
-                          right: 0,
-                          ...captionPlacement(caption),
-                          display: "flex",
-                          justifyContent: "center",
-                          padding: "0 6%",
-                        }}
-                      >
-                        <CaptionSample cfg={caption} px={caption.fontSize * 0.26} />
-                      </div>
-                    )}
-                    <span className="caption-safe-tag">9:16 · {caption.position}</span>
-                  </div>
+                <div className="toggle">
+                  <button className={caption.enabled ? "active" : ""} onClick={() => setCaption((c) => ({ ...c, enabled: !c.enabled }))}>
+                    {caption.enabled ? "Captions On" : "Off"}
+                  </button>
                 </div>
               </div>
 
-              <div className="row" style={{ flexWrap: "wrap", gap: 14, marginBottom: 14 }}>
-                <div>
-                  <label className="field">Render quality</label>
-                  <div className="toggle">
-                    <button className={quality === "draft" ? "active" : ""} onClick={() => setQuality("draft")}>
-                      Draft · 0.5x
-                    </button>
-                    <button className={quality === "hd" ? "active" : ""} onClick={() => setQuality("hd")}>
-                      Final HD · 1.0x
-                    </button>
-                  </div>
+              <div className="row-between" style={{ gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+                <div className="toggle">
+                  <button className={quality === "draft" ? "active" : ""} onClick={() => setQuality("draft")}>
+                    Draft · 0.5x
+                  </button>
+                  <button className={quality === "hd" ? "active" : ""} onClick={() => setQuality("hd")}>
+                    HD · 1.0x
+                  </button>
                 </div>
                 {showRemoteGpu && (
-                  <div style={{ flex: 1, minWidth: 180 }}>
-                    <label className="field">Worker</label>
-                    <select value={renderMode} onChange={(e) => setRenderMode(e.target.value as typeof renderMode)}>
-                      <option value="auto">Auto</option>
-                      <option value="kaggle">Kaggle T4 x2</option>
-                      <option value="colab">Google Colab T4</option>
-                      <option value="local">This PC (ANGLE, CPU)</option>
-                    </select>
-                  </div>
+                  <select
+                    value={renderMode}
+                    onChange={(e) => setRenderMode(e.target.value as typeof renderMode)}
+                    style={{ width: "auto" }}
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="kaggle">Kaggle T4</option>
+                    <option value="colab">Colab T4</option>
+                    <option value="local">Local CPU</option>
+                  </select>
                 )}
               </div>
 
-              <div className="row" style={{ gap: 10, marginBottom: 14 }}>
-                <Btn
-                  variant="primary"
-                  onClick={handleRenderVideo}
-                  disabled={busyAction !== "" || isRunning || scenes.length === 0}
-                >
-                  {busyAction === "render" ? <Spinner /> : `Render 3D Video · ${quality.toUpperCase()}`}
-                </Btn>
-                <span className="tiny">
-                  {quality === "draft" ? "Half-res fast staging pass." : "Full 1080×1920 upload master."}
-                </span>
-              </div>
-
-              <div className="preview-frame">
-                {activeJob?.has_video && activeJob.video_url ? (
-                  <video src={`${activeJob.video_url}?v=${videoBust}`} controls playsInline />
-                ) : (
-                  <Empty>
-                    <div style={{ fontSize: 26, marginBottom: 8 }}>9:16</div>
-                    {busyAction === "render" || isRunning
-                      ? "Rendering 3D shots… the MP4 preview will appear here."
-                      : "No 3D render yet."}
-                  </Empty>
-                )}
-              </div>
-
-              {activeJob?.has_video && activeJob.video_url && (
-                <div className="row" style={{ marginTop: 12, flexWrap: "wrap", gap: 8 }}>
-                  <a className="btn btn-ghost btn-sm" href={activeJob.video_url} download>
-                    Download MP4
-                  </a>
-                  <Btn variant="ghost" sm onClick={() => onOpenEditor(activeJob.id)}>
-                    Open in Frame Editor
-                  </Btn>
-                  <Btn variant="primary" sm onClick={() => setStep(4)} style={{ marginLeft: "auto" }}>
-                    Next: Layer 04 Thumbnail →
-                  </Btn>
-                </div>
-              )}
+              <Btn
+                variant="primary"
+                style={{ width: "100%" }}
+                onClick={handleRenderVideo}
+                disabled={busyAction !== "" || isRunning || scenes.length === 0}
+              >
+                {busyAction === "render" ? <Spinner /> : `Render 3D Video · ${quality.toUpperCase()}`}
+              </Btn>
             </Card>
           </div>
-        </div>
         </div>
       )}
 

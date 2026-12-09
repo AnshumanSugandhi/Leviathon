@@ -451,7 +451,7 @@ export const PublishModal: React.FC<Props> = ({ job, seoOverride, onClose, onPub
                     sm
                     onClick={() => {
                       onClose();
-                      navigate("/uploads");
+                      navigate("/publish");
                     }}
                   >
                     Queue →

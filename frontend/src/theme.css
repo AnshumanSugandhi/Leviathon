@@ -1,5 +1,15 @@
-/* PeakCut / Leviathon v2 design tokens — five palettes, PeakCut Warm by default. */
+/* Leviathon Studio v3.0 design tokens — five palettes, PeakCut Warm by default. */
 :root {
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+  --max-canvas: 1480px;
+  --max-focus: 1060px;
+
   /* PeakCut Warm (default) */
   --brand: #FF8B33;
   --brand-press: #E97318;

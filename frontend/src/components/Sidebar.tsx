@@ -8,7 +8,7 @@ interface NavSpec {
   to: string;
   label: string;
   icon: React.ReactNode;
-  group: "create" | "tools" | "system";
+  group: "create" | "manage" | "system";
   end?: boolean;
   matchPrefix?: string;
   badge?: number;
@@ -40,6 +40,14 @@ const icons = {
     <svg viewBox="0 0 24 24" {...S}>
       <rect x="3" y="4" width="18" height="16" rx="3" />
       <path d="M10 9.2v5.6l4.4-2.8z" />
+    </svg>
+  ),
+  cast: (
+    <svg viewBox="0 0 24 24" {...S}>
+      <circle cx="9" cy="8" r="3.2" />
+      <path d="M3.5 19c.6-3 3-4.8 5.5-4.8s4.9 1.8 5.5 4.8" />
+      <circle cx="17" cy="9.5" r="2.3" />
+      <path d="M16.5 14.5c2 .3 3.6 1.8 4 4" />
     </svg>
   ),
   clipper: (
@@ -91,7 +99,7 @@ const icons = {
 
 const groupLabels: Record<string, string> = {
   create: "Create",
-  tools: "Tools",
+  manage: "Manage",
   system: "System",
 };
 
@@ -108,9 +116,9 @@ export const Sidebar: React.FC<{
 
   const nav: NavSpec[] = [
     { to: "/", label: "Dashboard", icon: icons.dashboard, group: "create", end: true },
-    { to: "/insights", label: "Insights", icon: icons.insights, group: "create" },
     { to: "/studio", label: "Shorts Studio", icon: icons.studio, group: "create" },
-    { to: "/clipper", label: "Viral Clipper (#5)", icon: icons.clipper, group: "create" },
+    { to: "/cast", label: "Cast Studio", icon: icons.cast, group: "create" },
+    { to: "/clipper", label: "Viral Clipper", icon: icons.clipper, group: "create" },
     {
       to: editorPath,
       label: "Frame Editor",
@@ -120,20 +128,21 @@ export const Sidebar: React.FC<{
     },
     {
       to: "/library",
-      label: "Channel Library",
+      label: "Library",
       icon: icons.library,
-      group: "create",
+      group: "manage",
       badge: activeJobsCount > 0 ? activeJobsCount : undefined,
     },
     {
-      to: "/uploads",
-      label: "Uploads",
+      to: "/publish",
+      label: "Publish & Schedule",
       icon: icons.uploads,
-      group: "create",
+      group: "manage",
       badge: scheduledUploadsCount > 0 ? scheduledUploadsCount : undefined,
     },
-    { to: "/skills", label: "Skills & Styles", icon: icons.skills, group: "tools" },
-    { to: "/tools/watermark", label: "Tools", icon: icons.tools, group: "tools" },
+    { to: "/insights", label: "Insights", icon: icons.insights, group: "manage" },
+    { to: "/skills", label: "Skills & Styles", icon: icons.skills, group: "system" },
+    { to: "/tools/watermark", label: "Watermark Remover", icon: icons.tools, group: "system" },
     { to: "/settings", label: "Settings", icon: icons.settings, group: "system" },
   ];
 
@@ -169,7 +178,7 @@ export const Sidebar: React.FC<{
         </div>
       </div>
 
-      {(["create", "tools", "system"] as const).map((group) => (
+      {(["create", "manage", "system"] as const).map((group) => (
         <React.Fragment key={group}>
           <div className="nav-group">{groupLabels[group]}</div>
           {nav
