@@ -706,19 +706,27 @@ export const AssetPreviewPicker: React.FC<Props> = ({
                       borderRadius: 7,
                       display: "grid",
                       placeItems: "center",
-                      background: "linear-gradient(135deg, #161B28, #2D3B55)",
-                      border: "1px solid rgba(255,255,255,0.08)",
+                      background:
+                        p.type === "procedural"
+                          ? "linear-gradient(135deg, #121722, #1E2839)"
+                          : "linear-gradient(135deg, #161B28, #2D3B55)",
+                      border:
+                        p.type === "procedural"
+                          ? "1px dashed rgba(255,255,255,0.14)"
+                          : "1px solid rgba(255,255,255,0.08)",
                       fontSize: 22,
                     }}
                   >
-                    ◈
+                    {p.type === "procedural" ? "⬡" : "◈"}
                   </div>
                 )}
                 <div className="row-between" style={{ width: "100%", marginTop: 6, gap: 6 }}>
                   <strong style={{ fontSize: 12, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
                     {p.name}
                   </strong>
-                  <Pill tone={p.type === "sprite" ? "accent" : undefined}>{p.type.toUpperCase()}</Pill>
+                  <Pill tone={p.type === "sprite" ? "accent" : p.type === "procedural" ? "ok" : undefined}>
+                    {p.type.toUpperCase()}
+                  </Pill>
                 </div>
                 <span className="tiny" style={{ textAlign: "left", wordBreak: "break-all" }}>
                   {selectedProps.length >= 3 && !sel ? "3-prop limit · remove one first" : p.id}

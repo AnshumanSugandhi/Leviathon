@@ -15,7 +15,7 @@
 - Cleaned `blueprint.cast` is the Remotion cast (`schema.py:1032`, `renderer.py:289`).
 - Lookup: `EpisodePlayer.tsx:881` `cast.find(c => c.id === actor.cast_id) || cast[0]`. Miss → first cast member.
 - Shot `cast_id` is not lowercased (`schema.py:704-706`). Cast ids are (`schema.py:298`). A case mismatch fails the set check and becomes `cast[0]["id"]`.
-- Props: string keys on the shot (`schema.py:901`). Player loads `staticFile("props/${key}.glb")` (`EpisodePlayer.tsx:1132`, `:1178`) into `sets.ts:866` `buildPropWithOptionalGlb`. No file or failed load keeps the procedural mesh (`sets.ts:868`, `:854` purple crate for unknown keys). Catalog scan: `schema.py:39` `get_available_props` (`public/props/*.glb` only).
+- Props: string keys on the shot (`schema.py:901`). Player loads `staticFile("props/${key}.glb")` (`EpisodePlayer.tsx:1132`, `:1178`) into `sets.ts:866` `buildPropWithOptionalGlb`. Keys ending `.png`/`.svg` bypass the loader and render through `SpriteProp.tsx` on a transparent `alphaTest={0.5}` plane. No file or failed load keeps the procedural mesh (`sets.ts:868`, `:854` numeric fallback for unknown keys). Catalog scan: `schema.py:39` `get_available_props` (`public/props/*.glb` + `public/props/sprites/*.png|*.svg`). `GET /api/assets/props` additionally lists every `BUILTIN_PROPS` key as `type: "procedural", builtIn: true`; a same-named uploaded `.glb` shadows it and stays deletable.
 
 ## Why Bunty is the plain default in 3D
 

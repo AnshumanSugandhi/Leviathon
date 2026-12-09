@@ -229,6 +229,20 @@ def _prop_item(path: Path, prop_type: str | None = None) -> dict[str, Any]:
         "type": kind,
         "url": f"/api/assets/props/file/{prop_id}",
         "defaultScale": default_scale,
+        "builtIn": False,
+    }
+
+
+def _procedural_item(key: str) -> dict[str, Any]:
+    """Built-in prop rendered as engine geometry when no GLB exists. Not deletable."""
+    prop_id = str(key or "").strip().lower()
+    return {
+        "id": prop_id,
+        "name": prop_id.replace("_", " ").replace("-", " ").title(),
+        "type": "procedural",
+        "url": "",
+        "defaultScale": 1.0,
+        "builtIn": True,
     }
 
 
@@ -245,6 +259,13 @@ def _list_props() -> list[dict[str, Any]]:
             for p in sorted(sprites.glob(pattern)):
                 if p.is_file():
                     items.append(_prop_item(p, "sprite"))
+    # Real files win over a same-named built-in: an uploaded road.glb replaces the
+    # procedural road, and only the uploaded file stays deletable.
+    seen_ids = {item["id"] for item in items}
+    for key in BUILTIN_PROPS:
+        if key not in seen_ids:
+            items.append(_procedural_item(key))
+            seen_ids.add(key)
     return items
 
 
@@ -497,7 +518,7 @@ def api_delete_cast_member(char_id: str):
 
 @router.get("/props")
 def api_list_props():
-    """List 3D GLB models and 2D PNG/SVG cutouts available to Remotion shots."""
+    """List built-in procedural props plus custom 3D GLB models and 2D PNG/SVG cutouts."""
     items = _list_props()
     return {"props": items, "count": len(items)}
 
@@ -548,6 +569,8 @@ def api_delete_prop(prop_id: str):
     target_id = str(prop_id or "").strip().lower()
     found = _find_prop_file(target_id)
     if not found:
+        if target_id in BUILTIN_PROPS:
+            raise HTTPException(400, "Built-in procedural props cannot be deleted.")
         raise HTTPException(404, f"Prop '{prop_id}' not found.")
     path, kind = found
     normalized_id = path.name.lower() if kind == "sprite" else path.stem.lower()

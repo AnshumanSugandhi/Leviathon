@@ -257,15 +257,17 @@ export interface CatalogCameraItem {
   preview_url: string | null;
 }
 
-export type PropAssetType = "glb" | "sprite";
+export type PropAssetType = "glb" | "sprite" | "procedural";
 
-/** A Remotion prop library entry: 3D `.glb` model or 2D `.png`/`.svg` cutout. */
+/** A Remotion prop entry: 3D `.glb` model, 2D `.png`/`.svg` cutout, or built-in procedural geometry. */
 export interface PropAssetItem {
   id: string;
   name: string;
   type: PropAssetType;
   url: string;
   defaultScale: number;
+  /** True for engine-generated props that ship with the renderer and cannot be deleted. */
+  builtIn?: boolean;
 }
 
 export interface VisualAssetCatalog {
