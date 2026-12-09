@@ -109,7 +109,7 @@ const PropGrid: React.FC<{
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fill, minmax(175px, 1fr))",
           gap: 10,
         }}
       >
@@ -120,27 +120,39 @@ const PropGrid: React.FC<{
             style={{ cursor: "default", height: "100%", display: "flex", flexDirection: "column" }}
           >
             <PropThumb prop={prop} />
-            <div className="row-between" style={{ width: "100%", marginTop: 7, gap: 6 }}>
-              <strong
+            <strong
+              title={prop.name}
+              style={{
+                width: "100%",
+                marginTop: 8,
+                fontSize: 13,
+                lineHeight: 1.25,
+                textAlign: "left",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {prop.name}
+            </strong>
+            <div className="row-between" style={{ width: "100%", marginTop: 4, gap: 6 }}>
+              <span
+                className="tiny"
                 style={{
-                  fontSize: 12,
-                  lineHeight: 1.25,
-                  flex: "1 1 auto",
+                  textAlign: "left",
                   minWidth: 0,
-                  overflowWrap: "anywhere",
-                  wordBreak: "break-word",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
                 }}
               >
-                {prop.name}
-              </strong>
+                {prop.id}
+              </span>
               <span style={{ flexShrink: 0, display: "flex" }}>
                 <Pill tone={prop.type === "sprite" ? "accent" : prop.type === "procedural" ? "ok" : undefined}>
                   {prop.type.toUpperCase()}
                 </Pill>
               </span>
-            </div>
-            <div className="tiny" style={{ textAlign: "left", wordBreak: "break-all", marginTop: 2 }}>
-              {prop.id}
             </div>
             {deletable ? (
               <Btn

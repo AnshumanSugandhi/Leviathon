@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -689,9 +690,8 @@ def render_still_frame(
 
     output_path = Path(output_path).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    props_file = output_path.with_suffix(".props.json")
-    remotion_tmp = output_path.parent / "_remotion_still_tmp"
-    remotion_tmp.mkdir(parents=True, exist_ok=True)
+    remotion_tmp = Path(tempfile.mkdtemp(prefix="leviathon_still_"))
+    props_file = remotion_tmp / f"{output_path.stem}.props.json"
 
     cap = {**DEFAULT_CAPTION_CONFIG, **(caption_config or {})}
     fx = {**DEFAULT_FX_CONFIG, **(fx_config or {})}

@@ -637,9 +637,12 @@ export const StudioWorkspace: React.FC<Props> = ({
 
   const selectEngine = (engineId: string) => {
     setActiveEngineId(engineId);
-    // Sync engine selection into localSkills (swap out any previous engine ID)
     const allEngineNorms = new Set(ENGINE_CARDS.flatMap((e) => [normKey(e.id), ...e.aliases.map(normKey)]));
     setLocalSkills((prev) => [...prev.filter((id) => !allEngineNorms.has(normKey(id))), engineId]);
+
+    const nextStyle = normKey(engineId) === "deadlock_2d_shorts" ? "deadlock_2d" : "roundfolk_3d";
+    setPreviewComp((prev) => ({ ...prev, style: nextStyle }));
+    setBlueprint((prev) => (prev ? { ...prev, style: nextStyle, visual_style: nextStyle } : prev));
   };
 
   const applyPlaylistPreset = (presetId: string) => {
