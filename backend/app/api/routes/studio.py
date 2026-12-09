@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -169,6 +169,7 @@ class Layer3RenderRequest(BaseModel):
     quality: str = "hd"
     render_mode: str = "auto"  # auto | local | colab | kaggle
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
+    force: bool = False
 
 
 class Layer4Request(BaseModel):
@@ -963,8 +964,16 @@ def api_layer2_scene(job_id: str, scene_idx: int, req: Layer2SceneRequest):
 
 
 @router.post("/jobs/{job_id}/layer2-upload-vo")
-async def api_layer2_upload_vo(job_id: str, file: UploadFile = File(...)):
-    """Upload a custom master VO (.mp3/.wav/.m4a), transcode to 48kHz voice_master.wav, and align words.json."""
+async def api_layer2_upload_vo(
+    job_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    trim_pauses: bool = Form(True),
+):
+    """Upload a custom master VO (.mp3/.wav/.m4a), optionally trim pauses, transcode to 48kHz voice_master.wav, and align words.json."""
+    q_trim = request.query_params.get("trim_pauses")
+    if q_trim is not None:
+        trim_pauses = q_trim.strip().lower() not in ("0", "false", "no", "off")
     job = job_store.get(job_id)
     if not job:
         raise HTTPException(404, "Draft job not found.")
@@ -991,12 +1000,30 @@ async def api_layer2_upload_vo(job_id: str, file: UploadFile = File(...)):
         if not raw_bytes:
             raise HTTPException(400, "Uploaded audio file is empty.")
         tmp_raw.write_bytes(raw_bytes)
-        conv = run_ffmpeg([
-            "-i", str(tmp_raw),
-            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav),
-        ])
-        if conv.returncode != 0 or not master_wav.is_file():
-            raise RuntimeError(f"FFmpeg audio conversion failed: {conv.stderr[:250]}")
+        did_trim = False
+        if trim_pauses:
+            af_trim = (
+                "silenceremove=start_periods=1:start_duration=0.04:start_silence=0.12:start_threshold=-42dB:"
+                "stop_periods=-1:stop_duration=0.30:stop_threshold=-42dB:stop_silence=0.22,"
+                "areverse,"
+                "silenceremove=start_periods=1:start_duration=0.04:start_silence=0.12:start_threshold=-42dB,"
+                "areverse"
+            )
+            conv_trim = run_ffmpeg([
+                "-i", str(tmp_raw),
+                "-af", af_trim,
+                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav),
+            ])
+            if conv_trim.returncode == 0 and master_wav.is_file() and float(probe(master_wav).get("duration") or 0.0) >= 0.4:
+                did_trim = True
+
+        if not did_trim:
+            conv = run_ffmpeg([
+                "-i", str(tmp_raw),
+                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav),
+            ])
+            if conv.returncode != 0 or not master_wav.is_file():
+                raise RuntimeError(f"FFmpeg audio conversion failed: {conv.stderr[:250]}")
 
         total_dur = max(1.0, float(probe(master_wav).get("duration") or 0.0))
         vo_entries, words, align_engine = voice.align_custom_vo(master_wav, scenes, total_dur)
@@ -1085,15 +1112,6 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
     if not job:
         raise HTTPException(404, "Draft job not found.")
     _guard_idle(job)
-    if (
-        not req.force
-        and (job.get("options") or {}).get("tts_engine") == "custom_vo"
-        and (Path(job["dir"]) / "assets" / "voice_master.wav").is_file()
-    ):
-        raise HTTPException(
-            409,
-            "Custom VO is active on this job. Use 'Replace Custom VO' to upload a new recording.",
-        )
     jdir = Path(job["dir"])
     script = _read_script(job)
     skill_ids = list(job["options"].get("skill_ids") or ["cartoon_3d_short"])
@@ -1177,15 +1195,6 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
     if not job:
         raise HTTPException(404, "Draft job not found.")
     _guard_idle(job)
-    if (
-        not req.force
-        and (job.get("options") or {}).get("tts_engine") == "custom_vo"
-        and (Path(job["dir"]) / "assets" / "voice_master.wav").is_file()
-    ):
-        raise HTTPException(
-            409,
-            "Custom VO is active on this job. Use 'Replace Custom VO' to upload a new recording.",
-        )
     jdir = Path(job["dir"])
     script = _read_script(job)
 
@@ -1301,15 +1310,6 @@ def api_layer4_thumbnail(job_id: str, req: Layer4Request):
     if not job:
         raise HTTPException(404, "Draft job not found.")
     _guard_idle(job)
-    if (
-        not req.force
-        and (job.get("options") or {}).get("tts_engine") == "custom_vo"
-        and (Path(job["dir"]) / "assets" / "voice_master.wav").is_file()
-    ):
-        raise HTTPException(
-            409,
-            "Custom VO is active on this job. Use 'Replace Custom VO' to upload a new recording.",
-        )
     jdir = Path(job["dir"])
     final_mp4 = jdir / "clips" / "final.mp4"
     if not final_mp4.is_file():

@@ -3,6 +3,8 @@ import { api, type CatalogCharacterItem, type DirectorScore } from "../api/clien
 import { captionFontStack } from "../captionPresets";
 import { drawRoundfolk2d, type Roundfolk2dMember } from "../utils/drawRoundfolk2d";
 import { Btn, Pill, Spinner } from "./ui";
+import { useStudio } from "../context/StudioContext";
+import { requestDesktopNotificationPermission } from "../utils/soundAlerts";
 
 export interface ShotPreviewProps {
   set_id: string;
@@ -56,6 +58,7 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
   onToggleLight,
   notify,
 }) => {
+  const { showJobPopup } = useStudio();
   const [playing, setPlaying] = useState(true);
   const [safeZones, setSafeZones] = useState(initialSafeZones);
   const [viewMode, setViewMode] = useState<"live" | "still">("live");
@@ -263,7 +266,16 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
           const px = pi === 0 ? 48 : pi === 1 ? W - 92 : W / 2 - 22;
           const py = floorY - 2;
           ctx.save();
-          if (pk === "car") {
+          if (pk === "road") {
+            ctx.fillStyle = "#333844";
+            ctx.fillRect(0, floorY - 6, W, 28);
+            ctx.fillStyle = "#FACC15";
+            ctx.fillRect(0, floorY - 6, W, 2);
+            ctx.fillStyle = "#F8FAFC";
+            for (let dx = 12; dx < W; dx += 36) {
+              ctx.fillRect(dx, floorY + 6, 18, 3);
+            }
+          } else if (pk === "car") {
             ctx.fillStyle = "#3B82F6";
             ctx.fillRect(px - 10, py - 24, 64, 18);
             ctx.fillStyle = "#60A5FA";
@@ -459,6 +471,7 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
   }, [set_id, character_id, characterLabel, activeMember, bossMember, action, camera_preset, light, style, playing, props]);
 
   const handleRenderStill = async () => {
+    requestDesktopNotificationPermission();
     setRenderingStill(true);
     try {
       const res = await api.renderStill({
@@ -498,9 +511,15 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
       setStillUrl(`${res.still_url}?t=${Date.now()}`);
       setStillFrame(res.frame);
       setViewMode("still");
-      notify?.(`Rendered 1-frame Remotion still (f${res.frame}) in ${res.elapsed_s}s.`, "ok");
+      showJobPopup({
+        title: "Scene Still Ready",
+        msg: `Rendered 1-frame Remotion still (frame ${res.frame}).`,
+        kind: "ok",
+        layerTag: "Scene Preview",
+        elapsedSec: res.elapsed_s,
+      });
     } catch (e) {
-      notify?.(String(e), "err");
+      showJobPopup({ title: "Still Preview Failed", msg: String(e), kind: "err", layerTag: "Scene Preview" });
     } finally {
       setRenderingStill(false);
     }

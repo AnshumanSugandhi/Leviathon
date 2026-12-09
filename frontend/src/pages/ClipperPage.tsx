@@ -14,6 +14,7 @@ import { PublishModal } from "../components/PublishModal";
 import { Bar, Btn, Card, Empty, Field, Pill, Spinner, fmtAgo, fmtTime } from "../components/ui";
 import { useChannel } from "../context/ChannelContext";
 import { useStudio } from "../context/StudioContext";
+import { requestDesktopNotificationPermission } from "../utils/soundAlerts";
 
 const CLIPPER_SESSION_STORAGE = "leviathon.clipper.activeSessionId";
 
@@ -100,7 +101,7 @@ interface EditableMoment extends ClipperMoment {
 export const ClipperPage: React.FC = () => {
   const navigate = useNavigate();
   const { channelPresets } = useChannel();
-  const { notify, refreshJobs } = useStudio();
+  const { notify, showJobPopup, refreshJobs } = useStudio();
   const clipperPreset = channelPresets.clipper;
 
   const [layouts, setLayouts] = useState<ClipperLayoutSpec[]>(FALLBACK_LAYOUTS);
@@ -234,16 +235,40 @@ export const ClipperPage: React.FC = () => {
               layout: m.suggested_layout || defaultLayout,
             })),
           );
-          notify(`Discovered ${next.moments.length} viral moment(s)!`, "ok");
+          showJobPopup({
+            dedupeKey: `clipper:${next.session_id}:ready`,
+            title: next.source_info?.title || "Viral Moments Ready",
+            msg: `Discovered ${next.moments.length} viral clip candidate(s) via Groq Whisper + AI scoring.`,
+            kind: "ok",
+            layerTag: "Viral Clipper · Scan",
+          });
         }
         if (next.status === "done") {
           setRendering(false);
           await refreshJobs();
-          notify("All selected viral clips finished rendering!", "ok");
+          const firstClip = next.clips?.[0];
+          showJobPopup({
+            dedupeKey: `clipper:${next.session_id}:done`,
+            title: next.source_info?.title || "Viral Clips Rendered",
+            msg: `Finished rendering ${(next.clips || []).length} viral 9:16 clip(s).`,
+            kind: "ok",
+            layerTag: "Viral Clipper · MP4",
+            sticky: true,
+            jobId: firstClip?.job_id,
+            videoUrl: firstClip?.video_url,
+            actionLabel: "Jump to Preview / Download",
+            actionTo: firstClip?.job_id ? `/editor/${firstClip.job_id}` : "/library",
+          });
         }
         if (next.status === "error" || next.status === "interrupted") {
           setRendering(false);
-          notify(next.error || "Clipper session stopped.", "err");
+          showJobPopup({
+            dedupeKey: `clipper:${next.session_id}:err`,
+            title: next.source_info?.title || "Clipper Stopped",
+            msg: next.error || "Clipper session stopped.",
+            kind: "err",
+            layerTag: "Viral Clipper",
+          });
         }
       } catch {
         /* ignore transient poll error */
@@ -263,6 +288,7 @@ export const ClipperPage: React.FC = () => {
     editableMoments.length,
     defaultLayout,
     notify,
+    showJobPopup,
     refreshJobs,
     refreshSessions,
   ]);
@@ -280,6 +306,7 @@ export const ClipperPage: React.FC = () => {
       notify("Paste a YouTube/stream URL or drop a source video file first.", "err");
       return;
     }
+    requestDesktopNotificationPermission();
     setSubmitting(true);
     setEditableMoments([]);
     try {
@@ -327,6 +354,7 @@ export const ClipperPage: React.FC = () => {
       notify("Select at least one viral moment card to render.", "err");
       return;
     }
+    requestDesktopNotificationPermission();
     setRendering(true);
     try {
       const updated = await api.clipperRender(session.session_id, {

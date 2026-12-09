@@ -925,7 +925,10 @@ const CharacterLabelsLayer: React.FC<{
   localFrame: number;
   width: number;
   height: number;
-}> = ({ shot, cast, t, kickX, localFrame, width, height }) => {
+  hasTopCard?: boolean;
+}> = ({ shot, cast, t, kickX, localFrame, width, height, hasTopCard = false }) => {
+  // When a top KPI / style overlay card is present, clamp tags below y = 22% so pill never collides.
+  const minTagY = hasTopCard ? Math.round(height * 0.22) + 56 : 76;
   const projected = useMemo(() => {
     const { actorPlacements, rig } = computeShotSceneState(shot, cast, kickX, t);
     const cam = new THREE.PerspectiveCamera(rig.fov, width / Math.max(1, height), 0.2, 900);
@@ -964,7 +967,7 @@ const CharacterLabelsLayer: React.FC<{
         label: formatCharacterLabel(member, actor.cast_id),
         accent: member?.outfit_color || "#FACC15",
         x: Math.max(90, Math.min(width - 90, px)),
-        y: Math.max(76, Math.min(height * 0.71, py)),
+        y: Math.max(minTagY, Math.min(height * 0.71, py)),
       });
     });
 
@@ -974,12 +977,12 @@ const CharacterLabelsLayer: React.FC<{
         const dx = Math.abs(rawTags[i].x - rawTags[j].x);
         const dy = Math.abs(rawTags[i].y - rawTags[j].y);
         if (dx < 165 && dy < 54) {
-          rawTags[i].y = Math.max(60, rawTags[j].y - 54);
+          rawTags[i].y = Math.max(minTagY, rawTags[j].y - 54);
         }
       }
     }
     return rawTags;
-  }, [shot, cast, t, kickX, width, height]);
+  }, [shot, cast, t, kickX, width, height, minTagY]);
 
   if (!projected.length) return null;
 
@@ -1114,6 +1117,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       return true;
     });
     const baseY = actorPlacements.length > 0 ? Math.min(...actorPlacements.map((p) => p.position[1])) : focus[1];
+    const streetRoadY = setId === "indian_street_view" ? 0.01 : baseY;
     let vehicleIdx = 0;
     let smallIdx = 0;
     const smallSlots: Array<[number, number, number]> = [
@@ -1122,13 +1126,32 @@ const WorldStage: React.FC<WorldStageProps> = ({
       [-1.55, -0.85, 0.45],
     ];
     return uniqueKeys.map((key) => {
+      if (key === "road") {
+        let glbUrl: string | undefined;
+        try {
+          glbUrl = staticFile(`props/${key}.glb`);
+        } catch {
+          glbUrl = undefined;
+        }
+        const roadGroup = buildPropWithOptionalGlb(key, false, glbUrl);
+        roadGroup.position.set(focus[0], Math.min(0.01, baseY), focus[2] - 1.6);
+        roadGroup.rotation.y = 0;
+        return { key, meshGroup: roadGroup };
+      }
+
       const isVehicle = VEHICLE_PROPS.has(key);
       let px = focus[0];
+      let py = baseY;
       let pz = focus[2];
       let rotY = 0;
       if (isVehicle) {
         const side = vehicleIdx % 2 === 0 ? -1 : 1;
-        px = focus[0] + side * (2.25 + vehicleIdx * 0.65);
+        px = focus[0] + side * (2.15 + vehicleIdx * 0.65);
+        if (setId === "indian_street_view") {
+          // Sit vehicles cleanly on the asphalt road lane (x in [-3.4 .. +3.4]) rather than on raised sidewalk tiles.
+          px = Math.max(-3.4, Math.min(3.4, px));
+          py = streetRoadY;
+        }
         pz = focus[2] - 2.05;
         rotY = side * -0.55;
         vehicleIdx += 1;
@@ -1145,6 +1168,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
         const dz = pz - ap.position[2];
         if (Math.hypot(dx, dz) < 0.85) {
           px += dx >= 0 ? 0.72 : -0.72;
+          if (isVehicle && setId === "indian_street_view") {
+            px = Math.max(-3.4, Math.min(3.4, px));
+          }
         }
       }
       let glbUrl: string | undefined;
@@ -1154,11 +1180,11 @@ const WorldStage: React.FC<WorldStageProps> = ({
         glbUrl = undefined;
       }
       const meshGroup = buildPropWithOptionalGlb(key, TABLETOP_PROPS.has(key), glbUrl);
-      meshGroup.position.set(px, baseY, pz);
+      meshGroup.position.set(px, py, pz);
       meshGroup.rotation.y = rotY;
       return { key, meshGroup };
     });
-  }, [shot.props, actorPlacements, focus]);
+  }, [shot.props, actorPlacements, focus, setId]);
 
   // Apply camera transform immediately (as well as in useEffect) so shot cuts never render a stale-camera frame.
   camera.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
@@ -1340,6 +1366,16 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
   const activeVisualStyle = String(
     activeShot.visual_style || blueprint.visual_style || blueprint.style || "roundfolk_3d",
   );
+  const hasHudBadge = Boolean(
+    activeShot.hud_badge &&
+      (activeShot.hud_badge.label ||
+        activeShot.hud_badge.value_text ||
+        typeof activeShot.hud_badge.to === "number"),
+  );
+  const hasTopStyleCard = ["chat_story", "versus_split", "evidence_board", "creator_motion"].includes(
+    activeVisualStyle,
+  );
+  const hasTopCard = hasHudBadge || hasTopStyleCard;
   const gradeTone = resolveGradeParams(
     activeShot.light === "golden" ? "golden" : "day",
     activeVisualStyle,
@@ -1406,6 +1442,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
           localFrame={localFrame}
           width={width}
           height={height}
+          hasTopCard={hasTopCard}
         />
       )}
       <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} />

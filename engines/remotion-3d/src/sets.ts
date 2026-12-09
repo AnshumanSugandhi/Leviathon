@@ -415,36 +415,57 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
     addPottedPlant(root, 8.2, -5.0, 1.15);
     addPottedPlant(root, 1.2, -5.5, 0.9);
   } else if (setId === "indian_street_view") {
-    // Rich Multi-Layered Street View (asphalt road, crosswalk, raised sidewalks, shops, chai stall, streetlamps)
-    const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(14, 140), lam(null, "#393e4a"));
+    // Rich Multi-Layered Street View (foreground/midground asphalt road + cross-lane, lane dashes, crosswalk, aligned raised sidewalks, shops, chai stall)
+    const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 140), lam(null, "#333844"));
     asphalt.rotation.x = -Math.PI / 2;
     asphalt.receiveShadow = true;
     root.add(asphalt);
 
-    // White dashed center line + zebra crosswalk stripes
+    // Midground perpendicular cross-street strip behind main sidewalk sightlines
+    const crossRoad = new THREE.Mesh(new THREE.PlaneGeometry(42, 7.6), lam(null, "#333844"));
+    crossRoad.rotation.x = -Math.PI / 2;
+    crossRoad.position.set(0, 0.008, -9.5);
+    crossRoad.receiveShadow = true;
+    root.add(crossRoad);
+
+    // White dashed center lane markings + yellow curb lines + zebra crosswalk stripes
     const paintMat = new THREE.MeshBasicMaterial({ color: "#f1f5f9" });
+    const yellowPaintMat = new THREE.MeshBasicMaterial({ color: "#facc15" });
     for (let z = -36; z <= 36; z += 5.5) {
-      if (Math.abs(z) < 4) continue;
-      const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 2.4), paintMat);
+      if (Math.abs(z) < 4 || (z > -13.5 && z < -5.5)) continue;
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 2.3), paintMat);
       dash.rotation.x = -Math.PI / 2;
-      dash.position.set(0, 0.015, z);
+      dash.position.set(0, 0.016, z);
       root.add(dash);
     }
-    for (let cx = -4.2; cx <= 4.2; cx += 1.4) {
-      const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 3.2), paintMat);
+    for (let x = -20; x <= 20; x += 5.0) {
+      if (Math.abs(x) < 4.5) continue;
+      const crossDash = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.22), paintMat);
+      crossDash.rotation.x = -Math.PI / 2;
+      crossDash.position.set(x, 0.016, -9.5);
+      root.add(crossDash);
+    }
+    for (const sx of [-4.45, 4.45]) {
+      const shoulder = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 140), yellowPaintMat);
+      shoulder.rotation.x = -Math.PI / 2;
+      shoulder.position.set(sx, 0.016, 0);
+      root.add(shoulder);
+    }
+    for (let cx = -3.6; cx <= 3.6; cx += 1.2) {
+      const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 3.0), paintMat);
       stripe.rotation.x = -Math.PI / 2;
       stripe.position.set(cx, 0.018, 0);
       root.add(stripe);
     }
 
-    // Raised tiled sidewalks on both sides
+    // Raised tiled sidewalks aligned cleanly at |x| in [4.65 .. 16.0] so sidewalk anchors stand flush on pavement
     for (const side of [-1, 1]) {
-      const walk = new THREE.Mesh(new THREE.BoxGeometry(10, 0.22, 140), cobbleMat);
-      walk.position.set(side * 11.2, 0.11, 0);
+      const walk = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.22, 140), cobbleMat);
+      walk.position.set(side * 10.35, 0.11, 0);
       walk.receiveShadow = true;
       root.add(walk);
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.24, 140), stoneMat);
-      curb.position.set(side * 6.3, 0.12, 0);
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 140), stoneMat);
+      curb.position.set(side * 4.7, 0.12, 0);
       root.add(curb);
     }
 
@@ -596,6 +617,7 @@ export function applyLightPreset(scene: THREE.Scene, light: "day" | "golden") {
 }
 
 export const PROP_KEYS = [
+  "road",
   "car",
   "scooter",
   "auto_rickshaw",
@@ -652,7 +674,35 @@ export function buildProceduralProp(propKey: string, withStand = false): THREE.G
   g.position.y = yOff;
   root.add(g);
 
-  if (key === "car") {
+  if (key === "road") {
+    // Full asphalt road strip with raised curbs, yellow edge lines & dashed white center lane markings
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.04, 7.6), lam(null, "#2e333f"));
+    deck.position.set(0, 0.02, 0);
+    deck.receiveShadow = true;
+    g.add(deck);
+    const curbMat = lam(null, "#94a3b8");
+    for (const sz of [-3.9, 3.9]) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.18, 0.34), curbMat);
+      curb.position.set(0, 0.09, sz);
+      curb.castShadow = true;
+      curb.receiveShadow = true;
+      g.add(curb);
+    }
+    const edgeMat = new THREE.MeshBasicMaterial({ color: "#facc15" });
+    for (const sz of [-3.4, 3.4]) {
+      const edge = new THREE.Mesh(new THREE.PlaneGeometry(13.6, 0.12), edgeMat);
+      edge.rotation.x = -Math.PI / 2;
+      edge.position.set(0, 0.046, sz);
+      g.add(edge);
+    }
+    const laneMat = new THREE.MeshBasicMaterial({ color: "#f8fafc" });
+    for (let dx = -5.2; dx <= 5.2; dx += 2.6) {
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.22), laneMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.position.set(dx, 0.048, 0);
+      g.add(dash);
+    }
+  } else if (key === "car") {
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.62, 3.2), lam(null, "#3b82f6"));
     body.position.y = 0.56;
     body.castShadow = true;

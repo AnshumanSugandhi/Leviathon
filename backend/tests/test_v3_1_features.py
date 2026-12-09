@@ -364,3 +364,109 @@ def test_autonomous_series_pipeline_and_hard_review_gate(isolated_env):
     s_final = client.get("/api/series/chupchaap").json()
     approved_ep = next(e for e in s_final["episodes"] if e["episode_id"] == ep_id)
     assert approved_ep["status"] == "approved"
+
+
+def test_road_prop_and_gapfree_whisper_mapping(tmp_path: Path):
+    from backend.app.engines.remotion_3d.schema import BUILTIN_PROPS
+    from backend.app.layers.voice import _map_whisper_words_to_scenes
+
+    assert "road" in BUILTIN_PROPS
+    bp = validate_blueprint(
+        {
+            "title": "Road Check",
+            "set_id": "indian_street_view",
+            "cast": [{"id": "bunty", "role": "protagonist", "outfit_color": "#E05A36"}],
+            "shots": [
+                {
+                    "id": "shot_01",
+                    "start_sec": 0.0,
+                    "end_sec": 3.0,
+                    "light": "golden",
+                    "camera_preset": "establishing_wide",
+                    "props": ["road", "scooter", "car"],
+                    "actors": [{"cast_id": "bunty", "anchor": "chai_stall", "expression": "smug", "action": "talk"}],
+                }
+            ],
+        },
+        total_duration=3.0,
+        words=[{"w": "Road", "s": 0.0, "e": 0.8, "speaker": "bunty"}],
+    )
+    assert bp["shots"][0]["props"] == ["road", "scooter", "car"]
+
+    # Gap-free voiceovers + clamped k_toks != m_wh captions
+    scenes = [
+        {"voiceover": "Bunty ran outside fast today", "speaker": "bunty", "expr": "smug"},
+        {"voiceover": "Boss shouted loudly", "speaker": "boss", "expr": "angry"},
+    ]
+    # Note leading 0.25s silence, 1.4s inter-scene pause (1.65..3.05), trailing gap (4.20..5.00), and m_wh != k_toks
+    raw_words = [
+        {"w": "Bunty", "s": 0.25, "e": 0.60},
+        {"w": "ran", "s": 0.65, "e": 1.00},
+        {"w": "fast", "s": 1.05, "e": 1.65},
+        {"w": "Boss", "s": 3.05, "e": 3.55},
+        {"w": "shouted", "s": 3.60, "e": 4.20},
+    ]
+    vos, tagged = _map_whisper_words_to_scenes(raw_words, scenes, tmp_path / "voice_master.wav", total_dur=5.0)
+    assert vos[0]["start_s"] == 0.0
+    assert vos[0]["end_s"] == vos[1]["start_s"]  # zero inter-scene dead gap!
+    assert vos[0]["end_s"] == pytest.approx((1.65 + 3.05) / 2.0, abs=0.01)
+    assert vos[-1]["end_s"] == 5.0
+
+    # Scene 1 (k_toks=5 != m_wh=3) captions must stay strictly inside [0.25 .. 1.65]
+    s1_words = [w for w in tagged if w["speaker"] == "bunty"]
+    assert len(s1_words) == 5
+    assert s1_words[0]["s"] >= 0.25
+    assert s1_words[-1]["e"] <= 1.65
+
+
+def test_align_audio_groq_whisper_short_prompt_and_chunking(tmp_path: Path):
+    from backend.app.layers import voice as voice_layer
+
+    wav = tmp_path / "long_vo.wav"
+    wav.write_bytes(b"RIFF")
+    long_scenes = [
+        {"voiceover": "Bunty stepped into the boss cabin with a confident smile " * 8, "speaker": "bunty", "expr": "smug"},
+        {"voiceover": "Rahul explained the hidden law cleanly at the chai stall.", "speaker": "narrator", "expr": "proud"},
+    ]
+
+    seen_prompts: list[str] = []
+    chunk_calls: list[str] = []
+
+    def fake_post(url: str, headers=None, files=None, data=None, timeout=None):
+        seen_prompts.append(str(data.get("prompt") or ""))
+        assert data.get("language") == "en"
+        assert len(seen_prompts[-1]) <= 160
+        fname = files["file"][0]
+        chunk_calls.append(fname)
+        # Return chunk-local word timestamps starting around 1.0s & 8.0s
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "words": [
+                    {"word": "Bunty", "start": 1.0, "end": 1.5},
+                    {"word": "Rahul", "start": 8.0, "end": 8.6},
+                ]
+            },
+            text="",
+        )
+
+    def fake_ffmpeg(args: list[str]):
+        out_path = Path(args[-1])
+        out_path.write_bytes(b"RIFF")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    with (
+        patch.object(voice_layer, "get_channel_api_key", return_value="gsk_test"),
+        patch.object(voice_layer, "probe", return_value={"duration": 40.0}),
+        patch.object(voice_layer, "run_ffmpeg", side_effect=fake_ffmpeg),
+        patch.object(voice_layer.httpx, "post", side_effect=fake_post),
+    ):
+        vos, words = voice_layer.align_audio_groq_whisper(wav, long_scenes)
+
+    assert len(chunk_calls) == 2  # 40s audio -> 25s + 15s chunks
+    assert all(len(p) <= 160 for p in seen_prompts)
+    assert vos[0]["start_s"] == 0.0
+    assert vos[-1]["end_s"] == 40.0
+    assert words[-1]["e"] > 25.0  # second chunk shifted by +25.0s!
+
+

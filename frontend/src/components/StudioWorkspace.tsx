@@ -25,6 +25,8 @@ import { PublishModal } from "./PublishModal";
 import { AssetPreviewPicker, type ShotComposition } from "./AssetPreviewPicker";
 import { DEFAULT_SCORE, DirectorScoreCard } from "./DirectorScoreCard";
 import { ShotPreviewStage } from "./ShotPreviewStage";
+import { useStudio } from "../context/StudioContext";
+import { requestDesktopNotificationPermission } from "../utils/soundAlerts";
 import {
   CAPTION_PRESETS,
   FONT_FAMILIES,
@@ -229,7 +231,7 @@ const DEFAULT_CATALOG: AssetCatalog = {
     "tracking_side", "over_shoulder", "aerial_drop", "dramatic_push",
   ],
   sfx_cues: ["whoosh_cut", "march_drum", "wood_creak", "metal_snap", "splash_big", "crowd_gasp", "impact_boom"],
-  props: ["car", "scooter", "auto_rickshaw", "laptop", "smartphone", "chai_cup", "coffee_mug", "briefcase", "stack_of_files"],
+  props: ["road", "car", "scooter", "auto_rickshaw", "laptop", "smartphone", "chai_cup", "coffee_mug", "briefcase", "stack_of_files"],
 };
 
 const STUDIO_JOB_STORAGE = "leviathon.studioJobId";
@@ -263,6 +265,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   onOpenEditor,
   notify,
 }) => {
+  const { showJobPopup, markJobAlerted } = useStudio();
   const [step, setStep] = useState<StepNum>(1);
   const [studioJobId, setStudioJobId] = useState<string>(() => localStorage.getItem(STUDIO_JOB_STORAGE) || "");
   const [channelId, setChannelId] = useState<ChannelId>(
@@ -723,6 +726,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       notify("Enter an episode topic first.", "err");
       return;
     }
+    requestDesktopNotificationPermission();
+    const t0 = performance.now();
     setBusyAction("hooks");
     try {
       const res = await api.hooks({
@@ -735,9 +740,15 @@ export const StudioWorkspace: React.FC<Props> = ({
         notes,
       });
       setHooks(res.hooks || []);
-      notify(`Generated ${(res.hooks || []).length} hooks via ${res.provider}/${res.model}.`, "ok");
+      showJobPopup({
+        title: "Opening Hooks Ready",
+        msg: `Generated ${(res.hooks || []).length} hooks via ${res.provider}/${res.model}.`,
+        kind: "ok",
+        layerTag: "Layer 01 · Hooks",
+        elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
+      });
     } catch (e) {
-      notify(String(e), "err");
+      showJobPopup({ title: "Hook Generation Failed", msg: String(e), kind: "err", layerTag: "Layer 01" });
     } finally {
       setBusyAction("");
     }
@@ -748,6 +759,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       notify("Enter an episode topic first.", "err");
       return;
     }
+    requestDesktopNotificationPermission();
+    const t0 = performance.now();
     setBusyAction("script");
     try {
       const jid = await ensureDraftJob();
@@ -771,9 +784,16 @@ export const StudioWorkspace: React.FC<Props> = ({
       }
       setScenesDirty(false);
       onRefreshJobs?.();
-      notify(`Storyboard ready (${res.scenes.length} scenes) via ${res.provider}/${res.model}.`, "ok");
+      showJobPopup({
+        title: res.script?.title || topic || "Storyboard Ready",
+        msg: `Generated ${res.scenes.length} scenes via ${res.provider}/${res.model}.`,
+        kind: "ok",
+        layerTag: "Layer 01 · Story",
+        elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
+        jobId: jid,
+      });
     } catch (e) {
-      notify(String(e), "err");
+      showJobPopup({ title: "Story Generation Failed", msg: String(e), kind: "err", layerTag: "Layer 01" });
     } finally {
       setBusyAction("");
     }
@@ -784,6 +804,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       notify("Paste your refined script first.", "err");
       return;
     }
+    requestDesktopNotificationPermission();
+    const t0 = performance.now();
     setBusyAction("parse_raw");
     try {
       const existingIdleId =
@@ -812,9 +834,16 @@ export const StudioWorkspace: React.FC<Props> = ({
       setScenesDirty(false);
       onLaunched(res.job);
       onRefreshJobs?.();
-      notify(`Parsed ${res.scenes.length} verbatim scenes via ${res.provider}/${res.model}.`, "ok");
+      showJobPopup({
+        title: res.script?.title || res.job.title || "Verbatim Storyboard",
+        msg: `Parsed ${res.scenes.length} verbatim scenes via ${res.provider}/${res.model}.`,
+        kind: "ok",
+        layerTag: "Layer 01 · Script",
+        elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
+        jobId: res.job.id,
+      });
     } catch (e) {
-      notify(String(e), "err");
+      showJobPopup({ title: "Script Parse Failed", msg: String(e), kind: "err", layerTag: "Layer 01" });
     } finally {
       setBusyAction("");
     }
@@ -874,6 +903,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       notify("Write a storyboard in Layer 01 first.", "err");
       return;
     }
+    requestDesktopNotificationPermission();
+    const t0 = performance.now();
     setBusyAction("voice_all");
     try {
       const jid = await ensureDraftJob();
@@ -891,9 +922,16 @@ export const StudioWorkspace: React.FC<Props> = ({
       setIsCustomVo(true);
       setAudioBust(Date.now());
       onRefreshJobs?.();
-      notify(`Synthesized ${res.scenes} scenes (${fmtTime(res.duration)}) via ${res.engine}.`, "ok");
+      showJobPopup({
+        title: scriptTitle || "Voiceover Synthesized",
+        msg: `Synthesized ${res.scenes} scenes (${fmtTime(res.duration)}) via ${res.engine}.`,
+        kind: "ok",
+        layerTag: "Layer 02 · Voice",
+        elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
+        jobId: jid,
+      });
     } catch (e) {
-      notify(String(e), "err");
+      showJobPopup({ title: "Voice Synthesis Failed", msg: String(e), kind: "err", layerTag: "Layer 02" });
     } finally {
       setBusyAction("");
     }
@@ -902,6 +940,8 @@ export const StudioWorkspace: React.FC<Props> = ({
   const handleRetakeScene = async (idx: number) => {
     const sc = scenes[idx];
     if (!sc) return;
+    requestDesktopNotificationPermission();
+    const t0 = performance.now();
     setRetakingIdx(idx);
     try {
       const jid = await ensureDraftJob();
@@ -922,9 +962,16 @@ export const StudioWorkspace: React.FC<Props> = ({
       setIsCustomVo(true);
       setAudioBust(Date.now());
       onRefreshJobs?.();
-      notify(`Scene ${idx + 1} retaken (${res.engine}) · master re-stitched.`, "ok");
+      showJobPopup({
+        title: `Scene ${idx + 1} Retaken`,
+        msg: `Re-synthesized via ${res.engine} & re-stitched master audio.`,
+        kind: "ok",
+        layerTag: "Layer 02 · Retake",
+        elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
+        jobId: jid,
+      });
     } catch (e) {
-      notify(String(e), "err");
+      showJobPopup({ title: `Scene ${idx + 1} Retake Failed`, msg: String(e), kind: "err", layerTag: "Layer 02" });
     } finally {
       setRetakingIdx(null);
     }
@@ -938,6 +985,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       notify("Write a storyboard in Layer 01 first.", "err");
       return;
     }
+    requestDesktopNotificationPermission();
+    const t0 = performance.now();
     setBusyAction("upload_vo");
     try {
       const jid = await ensureDraftJob();
@@ -952,9 +1001,16 @@ export const StudioWorkspace: React.FC<Props> = ({
       setIsCustomVo(true);
       setAudioBust(Date.now());
       onRefreshJobs?.();
-      notify(`Custom VO loaded (${fmtTime(res.duration)}) · ${(res.words || []).length} words (${res.engine}).`, "ok");
+      showJobPopup({
+        title: "Custom VO Aligned",
+        msg: `Synced ${fmtTime(res.duration)} · ${(res.words || []).length} words (${res.engine}).`,
+        kind: "ok",
+        layerTag: "Layer 02 · Custom VO",
+        elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
+        jobId: jid,
+      });
     } catch (err) {
-      notify(String(err), "err");
+      showJobPopup({ title: "Custom VO Sync Failed", msg: String(err), kind: "err", layerTag: "Layer 02" });
     } finally {
       setBusyAction("");
     }
@@ -966,6 +1022,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       notify("Write a storyboard in Layer 01 first.", "err");
       return;
     }
+    requestDesktopNotificationPermission();
+    const t0 = performance.now();
     setBusyAction("direct");
     try {
       const jid = await ensureDraftJob();
@@ -987,9 +1045,16 @@ export const StudioWorkspace: React.FC<Props> = ({
       setBulkLight(res.blueprint?.shots?.[0]?.light || defaultLight || "day");
       setBlueprintDirty(false);
       onRefreshJobs?.();
-      notify(`3D Blueprint ready · ${(res.shots || []).length} shots across ${res.set_id}.`, "ok");
+      showJobPopup({
+        title: "3D Director Blueprint Ready",
+        msg: `Directed ${(res.shots || []).length} shots across ${res.set_id}.`,
+        kind: "ok",
+        layerTag: "Layer 03 · Director",
+        elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
+        jobId: jid,
+      });
     } catch (e) {
-      notify(String(e), "err");
+      showJobPopup({ title: "3D Director Failed", msg: String(e), kind: "err", layerTag: "Layer 03" });
     } finally {
       setBusyAction("");
     }
@@ -1193,6 +1258,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       notify("Write a storyboard in Layer 01 first.", "err");
       return;
     }
+    requestDesktopNotificationPermission();
+    const t0 = performance.now();
     setBusyAction("render");
     try {
       const jid = await ensureDraftJob();
@@ -1206,10 +1273,23 @@ export const StudioWorkspace: React.FC<Props> = ({
       if (res.blueprint) setBlueprint(res.blueprint);
       setBlueprintDirty(false);
       setVideoBust(Date.now());
+      markJobAlerted(`${jid}:done`);
       onRefreshJobs?.();
-      notify(`3D Render complete (${res.quality.toUpperCase()} · ${res.render_mode}).`, "ok");
+      showJobPopup({
+        dedupeKey: `${jid}:done`,
+        title: scriptTitle || topic || "3D Render Complete",
+        msg: `Finished ${res.quality.toUpperCase()} Remotion render (${res.render_mode}). Ready to preview & publish.`,
+        kind: "ok",
+        layerTag: "Final Render · MP4",
+        elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
+        sticky: true,
+        jobId: jid,
+        videoUrl: res.video_url || `/api/jobs/${jid}/video`,
+        actionLabel: "Jump to Preview / Download",
+        actionTo: `/editor/${jid}`,
+      });
     } catch (e) {
-      notify(String(e), "err");
+      showJobPopup({ title: "3D Render Failed", msg: String(e), kind: "err", layerTag: "Layer 03 · Render" });
     } finally {
       setBusyAction("");
     }
@@ -1323,6 +1403,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       notify("Write an episode topic first.", "err");
       return;
     }
+    requestDesktopNotificationPermission();
     setBusyAction("run_all");
     try {
       const payloadScript =

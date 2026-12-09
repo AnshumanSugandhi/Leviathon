@@ -14,6 +14,7 @@ from typing import Any
 from ...core.config import REPO_ROOT
 
 BUILTIN_PROPS: list[str] = [
+    "road",
     "car",
     "scooter",
     "auto_rickshaw",

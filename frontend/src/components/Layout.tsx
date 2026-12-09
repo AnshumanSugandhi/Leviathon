@@ -1,8 +1,9 @@
 import React from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Sidebar } from "./Sidebar";
 import { useChannel } from "../context/ChannelContext";
 import { useStudio } from "../context/StudioContext";
+import { playToingSound } from "../utils/soundAlerts";
 
 interface RouteMeta {
   title: string;
@@ -74,8 +75,19 @@ function getRouteMeta(pathname: string): RouteMeta {
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const { activeChannel, channelLabel } = useChannel();
-  const { jobs, activeJobsCount, theme, setTheme, toasts } = useStudio();
+  const {
+    jobs,
+    activeJobsCount,
+    theme,
+    setTheme,
+    toasts,
+    dismissToast,
+    setActiveJobId,
+    soundMuted,
+    toggleSoundMuted,
+  } = useStudio();
   const meta = getRouteMeta(location.pathname);
 
   const visibleJobs =
@@ -93,7 +105,23 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             <h1 className="page-title">{meta.title}</h1>
             <p className="page-sub">{meta.sub}</p>
           </div>
-          <div className="row" style={{ gap: 8 }}>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={toggleSoundMuted}
+              title={soundMuted ? "Unmute completion alerts" : "Mute completion alerts"}
+            >
+              {soundMuted ? "🔇 Muted" : "🔊 Chime On"}
+            </button>
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={() => playToingSound(true)}
+              title="Play completion toing sound"
+            >
+              ♪ Test Toing
+            </button>
             <span className="pill accent">{channelLabel(activeChannel)}</span>
             <span className="pill">
               {activeJobsCount > 0 ? `${activeJobsCount} rendering` : `${visibleJobs.length} jobs`}
@@ -104,12 +132,84 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         <div className={`content${meta.fullViewport ? " content-wide" : ""}`}>{children}</div>
       </main>
 
-      <div className="toast-wrap">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.kind === "err" ? "err" : t.kind === "ok" ? "ok" : ""}`}>
-            {t.msg}
-          </div>
-        ))}
+      <div className="toast-wrap" role="status" aria-live="polite">
+        {toasts.map((t) => {
+          const isPopup = Boolean(t.title || t.layerTag || t.sticky || t.actionTo || t.videoUrl);
+          return (
+            <div
+              key={t.id}
+              className={`toast ${isPopup ? "toast-popup " : ""}${t.kind === "err" ? "err" : t.kind === "ok" ? "ok" : ""}`}
+            >
+              {isPopup ? (
+                <>
+                  <div className="toast-popup-head">
+                    <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                      {t.layerTag && (
+                        <span className={`pill ${t.kind === "err" ? "err" : t.kind === "ok" ? "ok" : "accent"}`}>
+                          {t.layerTag}
+                        </span>
+                      )}
+                      {typeof t.elapsedSec === "number" && (
+                        <span className="tiny" style={{ fontVariantNumeric: "tabular-nums" }}>
+                          {t.elapsedSec.toFixed(1)}s
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="toast-close"
+                      onClick={() => dismissToast(t.id)}
+                      aria-label="Close notification"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  {t.title && <div className="toast-popup-title">{t.title}</div>}
+                  <div className="toast-popup-body">{t.msg}</div>
+                  {(t.actionTo || t.videoUrl) && (
+                    <div className="toast-popup-actions">
+                      {t.actionTo && (
+                        <button
+                          type="button"
+                          className="btn primary sm"
+                          onClick={() => {
+                            if (t.jobId) setActiveJobId(t.jobId);
+                            navigate(t.actionTo!);
+                            dismissToast(t.id);
+                          }}
+                        >
+                          {t.actionLabel || "Jump to Preview"}
+                        </button>
+                      )}
+                      {t.videoUrl && (
+                        <a
+                          className="btn ghost sm"
+                          href={`${t.videoUrl}?download=1`}
+                          download
+                          onClick={() => dismissToast(t.id)}
+                        >
+                          Download MP4
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="row-between" style={{ gap: 10 }}>
+                  <span>{t.msg}</span>
+                  <button
+                    type="button"
+                    className="toast-close"
+                    onClick={() => dismissToast(t.id)}
+                    aria-label="Close notification"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

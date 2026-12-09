@@ -93,9 +93,57 @@ export const FrameEditor: React.FC<Props> = ({
   });
   const [stageLight, setStageLight] = useState<"day" | "golden">("day");
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const shotEditorRef = useRef<HTMLDivElement | null>(null);
   const lastSyncedJobIdRef = useRef<string>("");
   const lastSyncedBpRef = useRef<string>("");
+  const lastVideoShotRef = useRef<number>(-1);
+  const lastInspectorShotRef = useRef<string | undefined>(undefined);
+  const fxBurstRafRef = useRef<number | null>(null);
+  const fxRef = useRef<FxConfig>(DEFAULT_FX);
+  fxRef.current = fx;
+
+  const [liveFx, setLiveFx] = useState({ scale: 1, flash: 0, shakeX: 0, shakeY: 0, grainTick: 0 });
+
+  const triggerCutBurst = useCallback(() => {
+    if (fxBurstRafRef.current !== null) {
+      cancelAnimationFrame(fxBurstRafRef.current);
+      fxBurstRafRef.current = null;
+    }
+    const startMs = performance.now();
+    const tick = (nowMs: number) => {
+      const elapsed = nowMs - startMs;
+      const curFx = fxRef.current;
+      const scale =
+        curFx.zoomPunch && elapsed < 250 ? 1 + 0.07 * Math.sin(Math.PI * (elapsed / 250)) : 1;
+      const flash = curFx.flashOnCuts && elapsed < 150 ? 0.55 * (1 - elapsed / 150) : 0;
+      const shakeMag = curFx.impactShake && elapsed < 220 ? 5 * (1 - elapsed / 220) : 0;
+      const shakeX = shakeMag ? Math.sin(elapsed * 0.22) * shakeMag : 0;
+      const shakeY = shakeMag ? Math.cos(elapsed * 0.31) * (shakeMag * 0.72) : 0;
+      setLiveFx((prev) => ({ ...prev, scale, flash, shakeX, shakeY }));
+      if (elapsed < 260) {
+        fxBurstRafRef.current = requestAnimationFrame(tick);
+      } else {
+        setLiveFx((prev) => ({ ...prev, scale: 1, flash: 0, shakeX: 0, shakeY: 0 }));
+        fxBurstRafRef.current = null;
+      }
+    };
+    fxBurstRafRef.current = requestAnimationFrame(tick);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (fxBurstRafRef.current !== null) cancelAnimationFrame(fxBurstRafRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!fx.filmGrain) return;
+    const t = window.setInterval(() => {
+      setLiveFx((prev) => ({ ...prev, grainTick: (prev.grainTick + 1) % 60 }));
+    }, 85);
+    return () => window.clearInterval(t);
+  }, [fx.filmGrain]);
 
   useEffect(() => {
     api.assetCatalog().then(setAssetCatalog).catch(() => {});
@@ -149,6 +197,18 @@ export const FrameEditor: React.FC<Props> = ({
   const current = frames[idx];
   const fps = Math.max(1, blueprintDraft?.fps || data?.fps || 30);
 
+  useEffect(() => {
+    if (editorMode !== "inspector") {
+      lastInspectorShotRef.current = undefined;
+      return;
+    }
+    const sid = current?.shot_id;
+    if (lastInspectorShotRef.current !== undefined && sid && sid !== lastInspectorShotRef.current) {
+      triggerCutBurst();
+    }
+    lastInspectorShotRef.current = sid;
+  }, [editorMode, current?.shot_id, triggerCutBurst]);
+
   const timelineShots: BlueprintShot[] = useMemo(() => {
     if (blueprintDraft?.shots?.length) return blueprintDraft.shots;
     if (data?.shots?.length) {
@@ -171,6 +231,28 @@ export const FrameEditor: React.FC<Props> = ({
     }
     return [];
   }, [blueprintDraft, data?.shots]);
+
+  useEffect(() => {
+    if (editorMode !== "video") {
+      lastVideoShotRef.current = -1;
+      return;
+    }
+    let raf = 0;
+    const pollVideo = () => {
+      const vid = videoRef.current;
+      if (vid && timelineShots.length > 0 && !vid.paused) {
+        const curSec = vid.currentTime;
+        const hitIdx = timelineShots.findIndex((s) => curSec >= s.a / fps && curSec < s.b / fps);
+        if (hitIdx >= 0 && lastVideoShotRef.current >= 0 && hitIdx !== lastVideoShotRef.current) {
+          triggerCutBurst();
+        }
+        if (hitIdx >= 0) lastVideoShotRef.current = hitIdx;
+      }
+      raf = requestAnimationFrame(pollVideo);
+    };
+    raf = requestAnimationFrame(pollVideo);
+    return () => cancelAnimationFrame(raf);
+  }, [editorMode, timelineShots, fps, triggerCutBurst]);
 
   const activeShotIdx = useMemo(() => {
     if (editingShotIdx !== null && timelineShots[editingShotIdx]) return editingShotIdx;
@@ -390,6 +472,50 @@ export const FrameEditor: React.FC<Props> = ({
   const selectedShot = editingShotIdx !== null ? timelineShots[editingShotIdx] : null;
   const directorScore = job.director_score || blueprintDraft?.director_score;
 
+  const renderLiveFxOverlays = () => (
+    <>
+      {fx.filmGrain && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            pointerEvents: "none",
+            zIndex: 2,
+            opacity: 0.085,
+            mixBlendMode: "overlay",
+            backgroundImage:
+              "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='220' height='220' filter='url(%23n)' opacity='0.65'/></svg>\")",
+            backgroundPosition: `${(liveFx.grainTick * 37) % 220}px ${(liveFx.grainTick * 53) % 220}px`,
+          }}
+        />
+      )}
+      {fx.vignette && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            pointerEvents: "none",
+            zIndex: 3,
+            background:
+              "radial-gradient(ellipse at center, rgba(0,0,0,0) 40%, rgba(0,0,0,0.28) 72%, rgba(0,0,0,0.62) 100%)",
+          }}
+        />
+      )}
+      {liveFx.flash > 0 && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            pointerEvents: "none",
+            zIndex: 5,
+            backgroundColor: "#ffffff",
+            opacity: liveFx.flash,
+          }}
+        />
+      )}
+    </>
+  );
+
   const renderSafeZones = () =>
     safeZones ? (
       <div className="safe-zone-overlay" aria-hidden="true">
@@ -582,8 +708,26 @@ export const FrameEditor: React.FC<Props> = ({
                   </a>
                 </div>
               </div>
-              <div className="nle-video-wrap">
-                <video src={job.video_url} controls playsInline />
+              <div className="nle-video-wrap" style={{ overflow: "hidden" }}>
+                <video
+                  ref={videoRef}
+                  src={job.video_url}
+                  controls
+                  playsInline
+                  onSeeked={() => {
+                    const vid = videoRef.current;
+                    if (!vid || !timelineShots.length) return;
+                    const curSec = vid.currentTime;
+                    lastVideoShotRef.current = timelineShots.findIndex(
+                      (s) => curSec >= s.a / fps && curSec < s.b / fps,
+                    );
+                  }}
+                  style={{
+                    transform: `translate(${liveFx.shakeX.toFixed(1)}px, ${liveFx.shakeY.toFixed(1)}px) scale(${liveFx.scale.toFixed(4)})`,
+                    transformOrigin: "center center",
+                  }}
+                />
+                {renderLiveFxOverlays()}
                 {renderSafeZones()}
               </div>
             </div>
@@ -600,12 +744,21 @@ export const FrameEditor: React.FC<Props> = ({
 
               <div className="frame-stage" ref={stageRef} onClick={addPin}>
                 {current ? (
-                  <img src={current.full_url} alt={`frame ${idx}`} draggable={false} />
+                  <img
+                    src={current.full_url}
+                    alt={`frame ${idx}`}
+                    draggable={false}
+                    style={{
+                      transform: `translate(${liveFx.shakeX.toFixed(1)}px, ${liveFx.shakeY.toFixed(1)}px) scale(${liveFx.scale.toFixed(4)})`,
+                      transformOrigin: "center center",
+                    }}
+                  />
                 ) : (
                   <div style={{ aspectRatio: "9 / 16", minHeight: 340, display: "grid", placeItems: "center" }}>
                     {loading ? <Spinner /> : <span className="tiny">No frames extracted yet.</span>}
                   </div>
                 )}
+                {renderLiveFxOverlays()}
                 {renderSafeZones()}
                 {pinsForFrame.map((pin) => (
                   <span

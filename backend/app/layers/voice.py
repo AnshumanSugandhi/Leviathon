@@ -329,6 +329,12 @@ def _map_whisper_words_to_scenes(
     n_wh = len(raw_words)
 
     anchors = _align_anchor_indices(flat_script, flat_whisper)
+    covered_s = raw_words[-1]["e"] if raw_words else 0.0
+    print(
+        f"[voice] whisper matched {len(anchors)}/{len(flat_script)} anchors across {len(raw_words)} words "
+        f"(covered up to {covered_s:.1f}s / {total_dur:.1f}s)",
+        flush=True,
+    )
     # Build piecewise-linear script_idx -> whisper_idx map pinned at anchors and endpoints.
     knots: list[tuple[int, int]] = [(0, 0)]
     for si, wi in anchors:
@@ -355,6 +361,8 @@ def _map_whisper_words_to_scenes(
     voiceovers: list[dict[str, Any]] = []
     tagged_words: list[dict[str, Any]] = []
     prev_end_s = 0.0
+    prev_last_word_e = 0.0
+    has_prev_words = False
 
     for idx, sc in enumerate(scenes):
         spk = str(sc.get("speaker") or "narrator").strip().lower()
@@ -369,14 +377,34 @@ def _map_whisper_words_to_scenes(
 
         slice_w = raw_words[w_start:w_end]
         if slice_w:
-            sc_start = max(prev_end_s, float(slice_w[0]["s"])) if idx > 0 else max(0.0, float(slice_w[0]["s"]))
-            sc_end = max(sc_start + 0.12, float(slice_w[-1]["e"]))
+            curr_first_s = float(slice_w[0]["s"])
+            curr_last_e = float(slice_w[-1]["e"])
+
+            if idx == 0:
+                sc_start = 0.0
+            else:
+                if has_prev_words and voiceovers:
+                    # Midpoint between previous spoken word end and current spoken word start avoids dead gaps.
+                    raw_mid = (prev_last_word_e + curr_first_s) / 2.0
+                    prev_vo = voiceovers[-1]
+                    min_mid = float(prev_vo["start_s"]) + 0.12
+                    mid = round(max(min_mid, min(curr_last_e, raw_mid)), 3)
+                    prev_vo["end_s"] = mid
+                    prev_vo["duration"] = round(max(0.15, mid - float(prev_vo["start_s"])), 3)
+                    prev_end_s = mid
+                sc_start = prev_end_s
+
+            sc_end = max(sc_start + 0.12, curr_last_e)
             if idx == len(scenes) - 1:
                 sc_end = max(sc_end, total_dur)
-            prev_end_s = sc_end
+            prev_end_s = round(sc_end, 3)
+            prev_last_word_e = curr_last_e
+            has_prev_words = True
 
             k_toks = len(toks)
             m_wh = len(slice_w)
+            slice_lo = curr_first_s
+            slice_hi = max(slice_lo + 0.04, curr_last_e)
             if k_toks > 0:
                 if k_toks == m_wh:
                     for j, tok in enumerate(toks):
@@ -384,7 +412,7 @@ def _map_whisper_words_to_scenes(
                         we = round(max(ws + 0.04, float(slice_w[j]["e"])), 3)
                         tagged_words.append({"w": tok, "s": ws, "e": we, "speaker": spk})
                 else:
-                    # Distribute Roman script words cleanly across real Whisper word timestamps in this scene.
+                    # Distribute Roman script words cleanly clamped strictly within [slice_lo .. slice_hi].
                     for j, tok in enumerate(toks):
                         u0 = (j / k_toks) * m_wh
                         u1 = ((j + 1) / k_toks) * m_wh
@@ -394,14 +422,15 @@ def _map_whisper_words_to_scenes(
                         seg_b = float(slice_w[i1]["e"])
                         frac0 = u0 - i0 if i0 == i1 else 0.0
                         frac1 = min(1.0, u1 - i1) if i0 == i1 else 1.0
-                        span = max(0.06, seg_b - seg_a)
-                        ws = round(seg_a + frac0 * span, 3)
-                        we = round(max(ws + 0.04, seg_a + frac1 * span), 3)
-                        tagged_words.append({"w": tok, "s": ws, "e": we, "speaker": spk})
+                        span = max(0.02, seg_b - seg_a)
+                        ws = max(slice_lo, min(slice_hi - 0.02, seg_a + frac0 * span))
+                        we = max(ws + 0.02, min(slice_hi, seg_a + frac1 * span))
+                        tagged_words.append({"w": tok, "s": round(ws, 3), "e": round(we, 3), "speaker": spk})
         else:
-            sc_start = prev_end_s
+            sc_start = 0.0 if idx == 0 else prev_end_s
             sc_end = total_dur if idx == len(scenes) - 1 else min(total_dur, round(sc_start + 1.0, 3))
-            prev_end_s = sc_end
+            prev_end_s = round(sc_end, 3)
+            has_prev_words = False
             tagged_words.extend(
                 _estimate_words(str(sc.get("voiceover") or ""), sc_start, max(0.25, sc_end - sc_start), speaker=spk)
             )
@@ -417,6 +446,40 @@ def _map_whisper_words_to_scenes(
         })
 
     return voiceovers, tagged_words
+
+
+def _groq_transcribe_words(audio_file: Path, groq_key: str, prompt_text: str) -> list[dict[str, Any]]:
+    """Send one audio file/chunk to Groq whisper-large-v3-turbo and return normalized word dicts."""
+    form_data: dict[str, str] = {
+        "model": "whisper-large-v3-turbo",
+        "response_format": "verbose_json",
+        "timestamp_granularities[]": "word",
+        "language": "en",
+    }
+    if prompt_text:
+        form_data["prompt"] = prompt_text[:160]
+    mime = "audio/wav" if audio_file.suffix.lower() == ".wav" else "audio/mpeg"
+    with audio_file.open("rb") as fh:
+        resp = httpx.post(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {groq_key}"},
+            files={"file": (audio_file.name, fh, mime)},
+            data=form_data,
+            timeout=120.0,
+        )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Groq Whisper HTTP {resp.status_code}: {resp.text[:200]}")
+
+    payload = resp.json() or {}
+    out: list[dict[str, Any]] = []
+    for item in payload.get("words") or []:
+        tok = str(item.get("word") or "").strip()
+        if not tok:
+            continue
+        ws = max(0.0, float(item.get("start") or 0.0))
+        we = max(ws + 0.04, float(item.get("end") or (ws + 0.08)))
+        out.append({"w": tok, "s": round(ws, 3), "e": round(we, 3)})
+    return out
 
 
 def align_audio_groq_whisper(
@@ -436,41 +499,73 @@ def align_audio_groq_whisper(
     audio_path = Path(audio_path)
     total_dur = max(1.0, float(probe(audio_path).get("duration") or 1.0))
 
-    upload_path = audio_path
-    tmp_mp3: Path | None = None
+    snippet = " ".join(str(s.get("voiceover") or "").strip() for s in (scenes or [])).strip()[:130]
+    prompt_text = f"Romanized Hinglish dialogue: {snippet}"[:160].strip() if snippet else "Romanized Hinglish dialogue"
+
+    tmp_files: list[Path] = []
+    chunk_sec = 25.0
     try:
-        if audio_path.stat().st_size > 20_000_000:
-            tmp_mp3 = audio_path.with_name(f"{audio_path.stem}_groq.mp3")
-            conv = run_ffmpeg(["-i", str(audio_path), "-ar", "16000", "-ac", "1", "-b:a", "64k", str(tmp_mp3)])
-            if conv.returncode == 0 and tmp_mp3.is_file():
-                upload_path = tmp_mp3
+        def _transcribe_slice(start_sec: float, dur_sec: float, idx: int) -> list[dict[str, Any]]:
+            chunk_wav = audio_path.with_name(f"{audio_path.stem}_chunk_{idx:02d}.wav")
+            tmp_files.append(chunk_wav)
+            conv = run_ffmpeg([
+                "-ss", f"{start_sec:.3f}",
+                "-t", f"{dur_sec:.3f}",
+                "-i", str(audio_path),
+                "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+                str(chunk_wav),
+            ])
+            if conv.returncode != 0 or not chunk_wav.is_file():
+                raise RuntimeError(f"FFmpeg audio chunk split failed at {start_sec:.1f}s: {conv.stderr[:200]}")
+            chunk_words = _groq_transcribe_words(chunk_wav, groq_key, prompt_text)
+            shifted: list[dict[str, Any]] = []
+            for w in chunk_words:
+                shifted.append({
+                    "w": w["w"],
+                    "s": round(start_sec + w["s"], 3),
+                    "e": round(start_sec + w["e"], 3),
+                })
+            return shifted
 
-        mime = "audio/wav" if upload_path.suffix.lower() == ".wav" else "audio/mpeg"
-        with upload_path.open("rb") as fh:
-            resp = httpx.post(
-                "https://api.groq.com/openai/v1/audio/transcriptions",
-                headers={"Authorization": f"Bearer {groq_key}"},
-                files={"file": (upload_path.name, fh, mime)},
-                data=[
-                    ("model", "whisper-large-v3-turbo"),
-                    ("response_format", "verbose_json"),
-                    ("timestamp_granularities[]", "word"),
-                ],
-                timeout=120.0,
-            )
-        if resp.status_code != 200:
-            raise RuntimeError(f"Groq Whisper HTTP {resp.status_code}: {resp.text[:200]}")
-
-        payload = resp.json() or {}
-        groq_words = payload.get("words") or []
         raw_words: list[dict[str, Any]] = []
-        for item in groq_words:
-            tok = str(item.get("word") or "").strip()
-            if not tok:
-                continue
-            ws = max(0.0, float(item.get("start") or 0.0))
-            we = max(ws + 0.04, float(item.get("end") or (ws + 0.08)))
-            raw_words.append({"w": tok, "s": round(ws, 3), "e": round(we, 3)})
+        if total_dur > 28.0:
+            # Split long audio into <=25s WAV chunks so Whisper never truncates past its 30s window.
+            cur_s = 0.0
+            c_idx = 0
+            while cur_s < total_dur - 0.15:
+                slice_len = min(chunk_sec, total_dur - cur_s)
+                if slice_len < 0.25:
+                    break
+                raw_words.extend(_transcribe_slice(cur_s, slice_len, c_idx))
+                cur_s += slice_len
+                c_idx += 1
+        else:
+            upload_path = audio_path
+            if audio_path.stat().st_size > 20_000_000:
+                tmp_mp3 = audio_path.with_name(f"{audio_path.stem}_groq.mp3")
+                conv = run_ffmpeg(["-i", str(audio_path), "-ar", "16000", "-ac", "1", "-b:a", "64k", str(tmp_mp3)])
+                if conv.returncode == 0 and tmp_mp3.is_file():
+                    tmp_files.append(tmp_mp3)
+                    upload_path = tmp_mp3
+
+            raw_words = _groq_transcribe_words(upload_path, groq_key, prompt_text)
+
+            # Tail continuation if Whisper stopped early before the end of the audio.
+            if raw_words and raw_words[-1]["e"] < total_dur - 3.0:
+                last_end = raw_words[-1]["e"]
+                cur_s = max(0.0, last_end - 0.35)
+                c_idx = 0
+                while cur_s < total_dur - 0.3:
+                    slice_len = min(chunk_sec, total_dur - cur_s)
+                    if slice_len < 0.35:
+                        break
+                    tail_words = _transcribe_slice(cur_s, slice_len, c_idx)
+                    for tw in tail_words:
+                        if tw["s"] > last_end - 0.05:
+                            raw_words.append(tw)
+                            last_end = max(last_end, tw["e"])
+                    cur_s += slice_len
+                    c_idx += 1
 
         if not raw_words:
             raise RuntimeError("Groq Whisper returned zero word timestamps.")
@@ -488,8 +583,8 @@ def align_audio_groq_whisper(
 
         return _map_whisper_words_to_scenes(raw_words, scenes, audio_path, total_dur)
     finally:
-        if tmp_mp3 is not None:
-            tmp_mp3.unlink(missing_ok=True)
+        for p in tmp_files:
+            p.unlink(missing_ok=True)
 
 
 def align_custom_vo(
@@ -509,8 +604,8 @@ def align_custom_vo(
         try:
             vo_entries, tagged_words = align_audio_groq_whisper(master_wav, scenes)
             return vo_entries, tagged_words, "groq:whisper-large-v3-turbo"
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[voice] align_audio_groq_whisper failed: {exc}", flush=True)
 
     if not scenes:
         words = _estimate_words("Custom voiceover", 0.0, total_dur, speaker="narrator")
