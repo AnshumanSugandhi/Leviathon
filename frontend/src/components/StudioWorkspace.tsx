@@ -229,6 +229,7 @@ const DEFAULT_CATALOG: AssetCatalog = {
     "tracking_side", "over_shoulder", "aerial_drop", "dramatic_push",
   ],
   sfx_cues: ["whoosh_cut", "march_drum", "wood_creak", "metal_snap", "splash_big", "crowd_gasp", "impact_boom"],
+  props: ["car", "scooter", "auto_rickshaw", "laptop", "smartphone", "chai_cup", "coffee_mug", "briefcase", "stack_of_files"],
 };
 
 const STUDIO_JOB_STORAGE = "leviathon.studioJobId";
@@ -2662,6 +2663,36 @@ export const StudioWorkspace: React.FC<Props> = ({
                           </div>
                         </div>
 
+                        <div style={{ marginBottom: 10 }}>
+                          <div className="row-between" style={{ marginBottom: 4 }}>
+                            <label className="tiny" style={{ margin: 0 }}>
+                              3D Props ({(shot.props || []).length}/3 max)
+                            </label>
+                          </div>
+                          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                            {(catalog.props || DEFAULT_CATALOG.props || []).map((pk) => {
+                              const selectedProps = shot.props || [];
+                              const isOn = selectedProps.includes(pk);
+                              return (
+                                <button
+                                  key={pk}
+                                  type="button"
+                                  className={`chip${isOn ? " active" : ""}`}
+                                  style={{ fontSize: 11, padding: "4px 9px" }}
+                                  onClick={() => {
+                                    const next = isOn
+                                      ? selectedProps.filter((x) => x !== pk)
+                                      : [...selectedProps, pk].slice(0, 3);
+                                    updateShot(sIdx, { props: next });
+                                  }}
+                                >
+                                  {pk.replace(/_/g, " ")}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
                         <div className="row-between" style={{ marginTop: 6 }}>
                           <span className="tiny">{shot.beat_note || "Actors staged in this shot:"}</span>
                           <Btn variant="ghost" sm onClick={() => addShotActor(sIdx)}>
@@ -2794,6 +2825,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 }
                 captionFont={caption.fontFamily}
                 highlightColor={caption.highlightColor}
+                props={activeShotForStage?.props}
                 director_score={directorScore}
                 jobId={activeJob?.blueprint?.shots?.length ? studioJobId : undefined}
                 shotIndex={selectedShotIdx}

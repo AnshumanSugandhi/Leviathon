@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
+import { api } from "../api/client";
 import { THEMES, type ThemeId } from "../theme";
 import { CHANNEL_LIST, useChannel } from "../context/ChannelContext";
 import { useStudio } from "../context/StudioContext";
@@ -111,12 +112,37 @@ export const Sidebar: React.FC<{
   const { activeChannel, setActiveChannel } = useChannel();
   const { activeJobId, activeJobsCount, scheduledUploadsCount } = useStudio();
   const location = useLocation();
+  const [needsReviewCount, setNeedsReviewCount] = useState(0);
+
+  useEffect(() => {
+    const ch = activeChannel === "all" ? "chupchaap" : activeChannel;
+    api
+      .getSeries(ch)
+      .then((res) => setNeedsReviewCount(res.needs_review_count || 0))
+      .catch(() => undefined);
+
+    const onUpdated = (ev: Event) => {
+      const val = (ev as CustomEvent<number>).detail;
+      if (typeof val === "number") {
+        setNeedsReviewCount(val);
+      }
+    };
+    window.addEventListener("leviation:series-updated", onUpdated);
+    return () => window.removeEventListener("leviation:series-updated", onUpdated);
+  }, [activeChannel, location.pathname]);
 
   const editorPath = activeJobId ? `/editor/${activeJobId}` : "/editor";
 
   const nav: NavSpec[] = [
     { to: "/", label: "Dashboard", icon: icons.dashboard, group: "create", end: true },
     { to: "/studio", label: "Shorts Studio", icon: icons.studio, group: "create" },
+    {
+      to: "/series",
+      label: "Series Pipeline",
+      icon: icons.studio,
+      group: "create",
+      badge: needsReviewCount > 0 ? needsReviewCount : undefined,
+    },
     { to: "/cast", label: "Cast Studio", icon: icons.cast, group: "create" },
     { to: "/clipper", label: "Viral Clipper", icon: icons.clipper, group: "create" },
     {

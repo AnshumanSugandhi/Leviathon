@@ -25,7 +25,12 @@ from ...core.media import probe, run_ffmpeg
 from ...engines import worker_client
 from ...engines.remotion_3d import director
 from ...engines.remotion_3d import renderer as remotion_renderer
-from ...engines.remotion_3d.schema import ASSET_CATALOG, normalize_director_score, validate_blueprint
+from ...engines.remotion_3d.schema import (
+    ASSET_CATALOG,
+    normalize_director_score,
+    normalize_shot_props,
+    validate_blueprint,
+)
 from ...layers import publish, story, thumbnail as thumbnail_layer, voice
 from ...pipeline import LAYER3_START, LAYER3_SPAN, _job_dir, _stage_writer, create_and_queue_job, run_pipeline
 
@@ -155,6 +160,7 @@ class RenderStillRequest(BaseModel):
     caption_text: str = ""
     font: str = "Poppins ExtraBold"
     scale: float = 0.6
+    props: list[str] = []
     director_score: dict[str, str] | None = None
 
 
@@ -506,6 +512,14 @@ def api_insights(channel_id: str | None = None):
         "recent_errors": recent_errors,
         "publish_ready": publish_ready,
     }
+
+
+@router.get("/insights/live")
+def api_live_insights(channel_id: str = "chupchaap", days: int = 28, refresh: bool = False):
+    """Fetch live YouTube Analytics + Instagram Reels Insights (cached 15m in data/social/insights_cache.json)."""
+    from ...services.insights import get_live_insights
+
+    return get_live_insights(channel_id=channel_id, days=days, refresh=refresh)
 
 
 @router.get("/jobs/{job_id}")
@@ -1596,6 +1610,7 @@ def api_render_still(req: RenderStillRequest):
                     "flash_at_start": False,
                     "impact_kick": False,
                     "foreground_prop": "",
+                    "props": normalize_shot_props(req.props, max_props=3) if hasattr(req, "props") else [],
                     "crowd_mode": "none",
                     "actors": [
                         {

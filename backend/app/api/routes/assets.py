@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ...core.config import get_channel_voices, settings
-from ...engines.remotion_3d.schema import ASSET_CATALOG, DEFAULT_DIRECTOR_SCORE
+from ...engines.remotion_3d.schema import ASSET_CATALOG, DEFAULT_DIRECTOR_SCORE, get_available_props
 from ...skills import registry
 
 router = APIRouter(prefix="/api/assets", tags=["assets"])
@@ -324,6 +324,7 @@ def api_asset_catalog():
         "cameras": cameras,
         "lighting_presets": ASSET_CATALOG["lighting_presets"],
         "expressions": ASSET_CATALOG["expressions"],
+        "props": get_available_props(),
         "default_director_score": DEFAULT_DIRECTOR_SCORE,
     }
 

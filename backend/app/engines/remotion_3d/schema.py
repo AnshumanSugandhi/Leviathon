@@ -8,7 +8,51 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+
+from ...core.config import REPO_ROOT
+
+BUILTIN_PROPS: list[str] = [
+    "car",
+    "scooter",
+    "auto_rickshaw",
+    "laptop",
+    "smartphone",
+    "chai_cup",
+    "coffee_mug",
+    "briefcase",
+    "stack_of_files",
+]
+
+
+def get_available_props() -> list[str]:
+    """Return built-in procedural prop keys plus any custom .glb filenames in public/props/."""
+    seen: list[str] = list(BUILTIN_PROPS)
+    seen_set = set(seen)
+    props_dir = REPO_ROOT / "engines" / "remotion-3d" / "public" / "props"
+    if props_dir.is_dir():
+        for p in sorted(props_dir.glob("*.glb")):
+            stem = p.stem.strip().lower()
+            if stem and stem not in seen_set:
+                seen.append(stem)
+                seen_set.add(stem)
+    return seen
+
+
+def normalize_shot_props(raw_props: Any, max_props: int = 3) -> list[str]:
+    """Validate and clamp per-shot prop list against known procedural + .glb props (max 3)."""
+    if not isinstance(raw_props, list):
+        return []
+    valid = set(get_available_props())
+    out: list[str] = []
+    for item in raw_props:
+        key = str(item or "").strip().lower()
+        if key in valid and key not in out:
+            out.append(key)
+            if len(out) >= max_props:
+                break
+    return out
 
 ASSET_CATALOG = {
     "sets": {
@@ -65,6 +109,7 @@ ASSET_CATALOG = {
         "whoosh_cut", "march_drum", "wood_creak", "metal_snap", "splash_big",
         "crowd_gasp", "impact_boom", "swing_creak", "ding_idea", "flash_hit",
     ],
+    "props": BUILTIN_PROPS,
 }
 
 DEFAULT_DIRECTOR_SCORE: dict[str, str] = {
@@ -149,6 +194,7 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
                     "flash_at_start": {"type": "BOOLEAN"},
                     "impact_kick": {"type": "BOOLEAN"},
                     "foreground_prop": {"type": "STRING"},
+                    "props": {"type": "ARRAY", "items": {"type": "STRING"}},
                     "crowd_mode": {"type": "STRING"},
                     "actors": {
                         "type": "ARRAY",
@@ -827,6 +873,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "flash_at_start": bool(s.get("flash_at_start", i == 1)),
             "impact_kick": bool(s.get("impact_kick", False)),
             "foreground_prop": str(s.get("foreground_prop") or "")[:32],
+            "props": normalize_shot_props(s.get("props"), max_props=3),
             "crowd_mode": str(s.get("crowd_mode") or "none")[:24],
             "actors": actors,
             "sfx": sfx,
@@ -842,6 +889,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "set_id": default_set, "light": "day", "camera_preset": "establishing_wide",
             "camera_roll_deg": 0.0, "dof_blur_px": 0.0, "xfade": False,
             "flash_at_start": False, "impact_kick": False, "foreground_prop": "",
+            "props": [],
             "crowd_mode": "none",
             "actors": [{"cast_id": cast[0]["id"], "anchor": ASSET_CATALOG["sets"][default_set]["anchors"][0],
                         "expression": "neutral", "action": "talk", "facing": "camera"}],

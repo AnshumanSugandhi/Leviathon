@@ -12,7 +12,15 @@ import { ThreeCanvas } from "@remotion/three";
 import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
-import { buildSet, SET_ANCHORS, applyLightPreset, type Vec3 } from "./sets";
+import {
+  buildSet,
+  buildPropWithOptionalGlb,
+  SET_ANCHORS,
+  TABLETOP_PROPS,
+  VEHICLE_PROPS,
+  applyLightPreset,
+  type Vec3,
+} from "./sets";
 import {
   drawActorTexture,
   createActorMaterial,
@@ -1093,6 +1101,65 @@ const WorldStage: React.FC<WorldStageProps> = ({
     [shot, cast, kickX, t],
   );
 
+  const propPlacements = useMemo(() => {
+    const keys = (shot.props || [])
+      .map((p) => String(p || "").trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 3);
+    if (keys.length === 0) return [];
+    const seen = new Set<string>();
+    const uniqueKeys = keys.filter((k) => {
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    const baseY = actorPlacements.length > 0 ? Math.min(...actorPlacements.map((p) => p.position[1])) : focus[1];
+    let vehicleIdx = 0;
+    let smallIdx = 0;
+    const smallSlots: Array<[number, number, number]> = [
+      [-1.18, 0.28, 0.28],
+      [1.18, 0.28, -0.28],
+      [-1.55, -0.85, 0.45],
+    ];
+    return uniqueKeys.map((key) => {
+      const isVehicle = VEHICLE_PROPS.has(key);
+      let px = focus[0];
+      let pz = focus[2];
+      let rotY = 0;
+      if (isVehicle) {
+        const side = vehicleIdx % 2 === 0 ? -1 : 1;
+        px = focus[0] + side * (2.25 + vehicleIdx * 0.65);
+        pz = focus[2] - 2.05;
+        rotY = side * -0.55;
+        vehicleIdx += 1;
+      } else {
+        const slot = smallSlots[smallIdx % smallSlots.length];
+        px = focus[0] + slot[0];
+        pz = focus[2] + slot[1];
+        rotY = slot[2];
+        smallIdx += 1;
+      }
+      // Nudge horizontally if too close to any actor
+      for (const ap of actorPlacements) {
+        const dx = px - ap.position[0];
+        const dz = pz - ap.position[2];
+        if (Math.hypot(dx, dz) < 0.85) {
+          px += dx >= 0 ? 0.72 : -0.72;
+        }
+      }
+      let glbUrl: string | undefined;
+      try {
+        glbUrl = staticFile(`props/${key}.glb`);
+      } catch {
+        glbUrl = undefined;
+      }
+      const meshGroup = buildPropWithOptionalGlb(key, TABLETOP_PROPS.has(key), glbUrl);
+      meshGroup.position.set(px, baseY, pz);
+      meshGroup.rotation.y = rotY;
+      return { key, meshGroup };
+    });
+  }, [shot.props, actorPlacements, focus]);
+
   // Apply camera transform immediately (as well as in useEffect) so shot cuts never render a stale-camera frame.
   camera.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
   if (camera instanceof THREE.PerspectiveCamera && camera.fov !== rig.fov) {
@@ -1157,6 +1224,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
         color={light === "golden" ? "#a5b4fc" : "#bae6fd"}
       />
       <primitive object={setGroup} />
+      {propPlacements.map(({ key, meshGroup }) => (
+        <primitive key={`prop-${key}`} object={meshGroup} />
+      ))}
       {actorPlacements.map(({ actor, member, position }, idx) => {
         const actorSpeaking =
           Boolean(activeSpeaker) &&

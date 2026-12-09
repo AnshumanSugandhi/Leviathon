@@ -12,7 +12,9 @@ from .schema import (
     ASSET_CATALOG,
     OPEN_WALK_ANCHORS,
     build_scene_windows,
+    get_available_props,
     normalize_director_score,
+    normalize_shot_props,
     validate_blueprint,
 )
 
@@ -49,6 +51,38 @@ def _infer_beat_expression(text: str, speaker: str, idx: int) -> str:
     if speaker == "narrator":
         return "determined" if idx > 0 else "curious"
     return _FALLBACK_EXPRESSIONS[idx % len(_FALLBACK_EXPRESSIONS)]
+
+
+def _infer_beat_props(text: str, set_id: str) -> list[str]:
+    """Select up to 3 contextual 3D props matching beat text and set."""
+    picks: list[str] = []
+    if re.search(r"\b(chai|tea|tapri|cup|kulhad)\b", text, re.I):
+        picks.append("chai_cup")
+    if re.search(r"\b(coffee|mug|latte|espresso)\b", text, re.I):
+        picks.append("coffee_mug")
+    if re.search(r"\b(laptop|excel|email|mail|code|deck|ppt|slack|zoom|report|computer)\b", text, re.I):
+        picks.append("laptop")
+    if re.search(r"\b(phone|call|whatsapp|msg|message|ping|scroll|reel|mobile)\b", text, re.I):
+        picks.append("smartphone")
+    if re.search(r"\b(file|paper|document|contract|receipt|appraisal|folder|audit)\b", text, re.I):
+        picks.append("stack_of_files")
+    if re.search(r"\b(briefcase|boss|client|deal|promotion|bonus|suit)\b", text, re.I):
+        picks.append("briefcase")
+    if re.search(r"\b(auto|rickshaw)\b", text, re.I):
+        picks.append("auto_rickshaw")
+    if re.search(r"\b(scooter|activa|bike|two.?wheeler)\b", text, re.I):
+        picks.append("scooter")
+    if re.search(r"\b(car|cab|uber|ola|sedan|drive|traffic)\b", text, re.I):
+        picks.append("car")
+
+    if not picks:
+        if set_id == "indian_street_view":
+            picks = ["scooter", "chai_cup"]
+        elif set_id == "office_interior":
+            picks = ["laptop", "coffee_mug"]
+        elif set_id in ("city_street", "stage_plaza"):
+            picks = ["scooter"]
+    return normalize_shot_props(picks, max_props=3)
 
 
 def _infer_beat_action(text: str, set_id: str, is_law_or_cta: bool) -> str:
@@ -209,6 +243,11 @@ def _apply_director_variety(
             win["expr"] = inferred_expr
             win["action"] = inferred_action
 
+        cur_props = normalize_shot_props(sh.get("props"), max_props=3)
+        if not cur_props:
+            cur_props = _infer_beat_props(beat_text, set_id)
+        sh["props"] = cur_props
+
 
 def direct_episode(
     script: dict[str, Any],
@@ -250,6 +289,7 @@ def direct_episode(
             "actions": ASSET_CATALOG["actions"],
             "camera_presets": ASSET_CATALOG["camera_presets"],
             "sfx_cues": ASSET_CATALOG["sfx_cues"],
+            "props": get_available_props(),
         },
         indent=1,
     )
@@ -321,6 +361,11 @@ MOTION HUD BADGES (hud_badge):
     - Money / risk example: `{{"label": "QUARTERLY BONUS", "from": 0, "to": 5, "prefix": "₹", "suffix": "L", "tone": "bad"}}`
     - Law / Timestamp callout example: `{{"label": "LAW #3", "value_text": "CONCEAL INTENTIONS", "tone": "gold"}}` or `{{"label": "TIME STAMP", "value_text": "09:02 AM", "tone": "info"}}`
     - Allowed `tone` values: `"good"`, `"bad"`, `"gold"`, `"info"`. Always ground `hud_badge` directly in that scene's text.
+
+3D PROPS PLACEMENT (`props`):
+14. Optionally include a `props` array (0 to 3 items max per shot from catalog `props`) to enrich the frame without clutter:
+    - `indian_street_view` beats: e.g. `["scooter", "auto_rickshaw", "chai_cup"]`
+    - `office_interior` beats: e.g. `["laptop", "coffee_mug", "stack_of_files"]` or `["briefcase"]`
 """
     raw, model, provider, tokens = call_json_llm(
         layer="director",

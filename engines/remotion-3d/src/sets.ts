@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { twoTone, untone } from "./shade";
 import { NOINK } from "./ink";
 import { LIGHTS, LOOK } from "./lights";
@@ -592,4 +593,264 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
 export function applyLightPreset(scene: THREE.Scene, light: "day" | "golden") {
   const L = LIGHTS[light];
   scene.fog = new THREE.Fog(untone(L.fog), L.fogNear, L.fogFar);
+}
+
+export const PROP_KEYS = [
+  "car",
+  "scooter",
+  "auto_rickshaw",
+  "laptop",
+  "smartphone",
+  "chai_cup",
+  "coffee_mug",
+  "briefcase",
+  "stack_of_files",
+] as const;
+
+export type PropKey = (typeof PROP_KEYS)[number] | string;
+
+export const VEHICLE_PROPS = new Set(["car", "scooter", "auto_rickshaw"]);
+export const TABLETOP_PROPS = new Set(["laptop", "smartphone", "chai_cup", "coffee_mug", "stack_of_files"]);
+
+function addCrateStand(g: THREE.Group, h = 0.72) {
+  const top = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.75), lam(null, "#8d6241"));
+  top.position.y = h - 0.04;
+  top.castShadow = true;
+  top.receiveShadow = true;
+  g.add(top);
+  const legMat = lam(null, "#334155");
+  for (const sx of [-0.36, 0.36]) {
+    for (const sz of [-0.26, 0.26]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, h - 0.06, 8), legMat);
+      leg.position.set(sx, (h - 0.06) / 2, sz);
+      leg.castShadow = true;
+      g.add(leg);
+    }
+  }
+}
+
+function addWheel(g: THREE.Group, x: number, y: number, z: number, r = 0.32, width = 0.2) {
+  const tire = new THREE.Mesh(new THREE.CylinderGeometry(r, r, width, 14), lam(null, "#18181b"));
+  tire.rotation.z = Math.PI / 2;
+  tire.position.set(x, y, z);
+  tire.castShadow = true;
+  g.add(tire);
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.56, r * 0.56, width + 0.02, 10), lam(null, "#cbd5e1"));
+  rim.rotation.z = Math.PI / 2;
+  rim.position.set(x, y, z);
+  g.add(rim);
+}
+
+export function buildProceduralProp(propKey: string, withStand = false): THREE.Group {
+  const key = (propKey || "").trim().toLowerCase();
+  const root = new THREE.Group();
+  const yOff = withStand && TABLETOP_PROPS.has(key) ? 0.72 : 0;
+  if (yOff > 0) {
+    addCrateStand(root, yOff);
+  }
+  const g = new THREE.Group();
+  g.position.y = yOff;
+  root.add(g);
+
+  if (key === "car") {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.62, 3.2), lam(null, "#3b82f6"));
+    body.position.y = 0.56;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.52, 1.65), lam(null, "#60a5fa"));
+    cabin.position.set(0, 1.08, -0.1);
+    cabin.castShadow = true;
+    g.add(cabin);
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.38, 0.4, 1.72),
+      new THREE.MeshBasicMaterial({ color: "#bae6fd" }),
+    );
+    glass.position.set(0, 1.07, -0.1);
+    glass.layers.set(NOINK);
+    g.add(glass);
+    for (const sx of [-0.62, 0.62]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.08), new THREE.MeshBasicMaterial({ color: "#fef08a" }));
+      lamp.position.set(sx, 0.6, 1.61);
+      lamp.layers.set(NOINK);
+      g.add(lamp);
+    }
+    addWheel(g, -0.84, 0.32, 1.0, 0.32, 0.22);
+    addWheel(g, 0.84, 0.32, 1.0, 0.32, 0.22);
+    addWheel(g, -0.84, 0.32, -1.0, 0.32, 0.22);
+    addWheel(g, 0.84, 0.32, -1.0, 0.32, 0.22);
+  } else if (key === "scooter") {
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 1.35), lam(null, "#f97316"));
+    deck.position.set(0, 0.34, 0);
+    deck.castShadow = true;
+    g.add(deck);
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.86, 0.24), lam(null, "#fb923c"));
+    apron.position.set(0, 0.72, 0.55);
+    apron.rotation.x = -0.18;
+    apron.castShadow = true;
+    g.add(apron);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.08, 0.12), lam(null, "#1e293b"));
+    handle.position.set(0, 1.16, 0.45);
+    g.add(handle);
+    const headlight = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: "#fef08a" }));
+    headlight.position.set(0, 1.08, 0.56);
+    headlight.layers.set(NOINK);
+    g.add(headlight);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.72), lam(null, "#1f2937"));
+    seat.position.set(0, 0.74, -0.22);
+    seat.castShadow = true;
+    g.add(seat);
+    const rear = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.38, 0.75), lam(null, "#f97316"));
+    rear.position.set(0, 0.5, -0.24);
+    rear.castShadow = true;
+    g.add(rear);
+    addWheel(g, 0, 0.24, 0.62, 0.24, 0.14);
+    addWheel(g, 0, 0.24, -0.58, 0.24, 0.14);
+  } else if (key === "auto_rickshaw") {
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.64, 2.05), lam(null, "#15803d"));
+    lower.position.set(0, 0.56, -0.08);
+    lower.castShadow = true;
+    lower.receiveShadow = true;
+    g.add(lower);
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.88, 1.85), lam(null, "#facc15"));
+    canopy.position.set(0, 1.3, -0.14);
+    canopy.castShadow = true;
+    g.add(canopy);
+    const windshield = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.12, 0.62),
+      new THREE.MeshBasicMaterial({ color: "#e0f2fe", side: THREE.DoubleSide }),
+    );
+    windshield.position.set(0, 1.24, 0.79);
+    windshield.layers.set(NOINK);
+    g.add(windshield);
+    const headlight = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), new THREE.MeshBasicMaterial({ color: "#fef08a" }));
+    headlight.position.set(0, 0.62, 0.98);
+    headlight.layers.set(NOINK);
+    g.add(headlight);
+    addWheel(g, 0, 0.25, 0.85, 0.25, 0.16);
+    addWheel(g, -0.68, 0.25, -0.78, 0.25, 0.18);
+    addWheel(g, 0.68, 0.25, -0.78, 0.25, 0.18);
+  } else if (key === "laptop") {
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.44), lam(null, "#cbd5e1"));
+    base.position.set(0, 0.025, 0);
+    base.castShadow = true;
+    g.add(base);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.04), lam(null, "#94a3b8"));
+    lid.position.set(0, 0.23, -0.2);
+    lid.rotation.x = -0.22;
+    lid.castShadow = true;
+    g.add(lid);
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.34), new THREE.MeshBasicMaterial({ color: "#38bdf8" }));
+    screen.position.set(0, 0.23, -0.175);
+    screen.rotation.x = -0.22;
+    screen.layers.set(NOINK);
+    g.add(screen);
+  } else if (key === "smartphone") {
+    const phone = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.44, 0.045), lam(null, "#0f172a"));
+    phone.position.set(0, 0.24, 0);
+    phone.rotation.x = -0.18;
+    phone.castShadow = true;
+    g.add(phone);
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.37), new THREE.MeshBasicMaterial({ color: "#60a5fa" }));
+    glow.position.set(0, 0.24, 0.026);
+    glow.rotation.x = -0.18;
+    glow.layers.set(NOINK);
+    g.add(glow);
+  } else if (key === "chai_cup") {
+    const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.14, 0.03, 12), lam(null, "#e2e8f0"));
+    saucer.position.y = 0.015;
+    g.add(saucer);
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.09, 0.22, 12), lam(null, "#c2784a"));
+    cup.position.y = 0.13;
+    cup.castShadow = true;
+    g.add(cup);
+    const tea = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.02, 12), new THREE.MeshBasicMaterial({ color: "#b45309" }));
+    tea.position.y = 0.235;
+    tea.layers.set(NOINK);
+    g.add(tea);
+  } else if (key === "coffee_mug") {
+    const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.26, 12), lam(null, "#f8fafc"));
+    mug.position.y = 0.13;
+    mug.castShadow = true;
+    g.add(mug);
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.022, 8, 12), lam(null, "#e2e8f0"));
+    handle.position.set(0.14, 0.14, 0);
+    g.add(handle);
+    const brew = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.125, 0.02, 12), new THREE.MeshBasicMaterial({ color: "#451a03" }));
+    brew.position.y = 0.255;
+    brew.layers.set(NOINK);
+    g.add(brew);
+  } else if (key === "briefcase") {
+    const caseMesh = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.46, 0.2), lam(null, "#5c3a21"));
+    caseMesh.position.y = 0.23;
+    caseMesh.castShadow = true;
+    g.add(caseMesh);
+    const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.07, 0.22), lam(null, "#fbbf24"));
+    clasp.position.y = 0.36;
+    g.add(clasp);
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.025, 8, 10, Math.PI), lam(null, "#292524"));
+    handle.position.y = 0.46;
+    g.add(handle);
+  } else if (key === "stack_of_files") {
+    const colors = ["#ef4444", "#3b82f6", "#f59e0b", "#10b981"];
+    colors.forEach((col, i) => {
+      const folder = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.07, 0.34), lam(null, col));
+      folder.position.set((i % 2 === 0 ? 1 : -1) * 0.02, 0.04 + i * 0.075, 0);
+      folder.rotation.y = (i - 1.5) * 0.14;
+      folder.castShadow = true;
+      g.add(folder);
+    });
+  } else {
+    // Unknown custom prop without a .glb asset: clean labeled box placeholder
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), lam(null, "#a855f7"));
+    crate.position.y = 0.25;
+    crate.castShadow = true;
+    g.add(crate);
+  }
+
+  return root;
+}
+
+const _glbCache = new Map<string, THREE.Group | null>();
+
+export function buildPropWithOptionalGlb(propKey: string, withStand: boolean, glbUrl?: string): THREE.Group {
+  const container = buildProceduralProp(propKey, withStand);
+  if (!glbUrl || typeof window === "undefined") {
+    return container;
+  }
+  const cached = _glbCache.get(glbUrl);
+  if (cached) {
+    const clone = cached.clone();
+    container.clear();
+    container.add(clone);
+    return container;
+  }
+  if (cached === null) {
+    return container;
+  }
+  try {
+    const loader = new GLTFLoader();
+    loader.load(
+      glbUrl,
+      (gltf) => {
+        const scene = gltf.scene;
+        scene.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+          }
+        });
+        _glbCache.set(glbUrl, scene);
+        container.clear();
+        container.add(scene.clone());
+      },
+      undefined,
+      () => {
+        _glbCache.set(glbUrl, null);
+      },
+    );
+  } catch {
+    _glbCache.set(glbUrl, null);
+  }
+  return container;
 }

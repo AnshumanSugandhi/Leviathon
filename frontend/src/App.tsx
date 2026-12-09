@@ -5,6 +5,7 @@ import { ChannelProvider } from "./context/ChannelContext";
 import { StudioProvider } from "./context/StudioContext";
 import { DashboardPage } from "./pages/DashboardPage";
 import { InsightsPage } from "./pages/InsightsPage";
+import { SeriesPage } from "./pages/SeriesPage";
 import { StudioPage } from "./pages/StudioPage";
 import { CastPage } from "./pages/CastPage";
 import { ClipperPage } from "./pages/ClipperPage";
@@ -24,6 +25,7 @@ export const App: React.FC = () => (
             <Route path="/" element={<DashboardPage />} />
             <Route path="/insights" element={<InsightsPage />} />
             <Route path="/studio" element={<StudioPage />} />
+            <Route path="/series" element={<SeriesPage />} />
             <Route path="/cast" element={<CastPage />} />
             <Route path="/clipper" element={<ClipperPage />} />
             <Route path="/editor" element={<FrameEditorPage />} />

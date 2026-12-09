@@ -101,7 +101,7 @@ def generate_hooks(
     count: int = 8,
     notes: str = "",
 ) -> dict[str, Any]:
-    skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short", "hook_writer"], layer="story")
+    skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short", "hook_writer", "ig_reel"], layer="story")
     prompt = f"""You are a short-form retention scriptwriter.
 Generate {count} scroll-stopping opening hooks for a {aspect} vertical short in {_lang_label(lang)}.
 Topic: {topic}
@@ -133,7 +133,7 @@ def generate_storyboard(
     cast: list[dict[str, Any]] | None = None,
     notes: str = "",
 ) -> tuple[dict[str, Any], str, str, int]:
-    skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short"], layer="story")
+    skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short", "hook_writer", "ig_reel"], layer="story")
     cast_lines = ""
     if cast:
         cast_lines = "CAST ROSTER:\n" + "\n".join(
@@ -442,7 +442,7 @@ def parse_raw_script_to_storyboard(
     if not raw_clean:
         raise ValueError("Paste your script first.")
 
-    skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short"], layer="story")
+    skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short", "hook_writer", "ig_reel"], layer="story")
     cast_lines = ""
     if cast:
         cast_lines = "CAST ROSTER:\n" + "\n".join(

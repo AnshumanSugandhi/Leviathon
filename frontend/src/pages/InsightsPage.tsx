@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, type ChannelId, type InsightsSnapshot, type JobMetrics, type StudioJob } from "../api/client";
+import {
+  api,
+  type ChannelId,
+  type InsightsSnapshot,
+  type JobMetrics,
+  type LiveInsightsSnapshot,
+  type StudioJob,
+} from "../api/client";
 import { Bar, Btn, Card, Empty, Pill, Spinner, fmtAgo, fmtTime } from "../components/ui";
 import { useChannel } from "../context/ChannelContext";
 import { useStudio } from "../context/StudioContext";
@@ -150,6 +157,9 @@ export const InsightsPage: React.FC = () => {
   const { jobs, setActiveJobId, refreshJobs, notify } = useStudio();
 
   const [snapshot, setSnapshot] = useState<InsightsSnapshot | null>(null);
+  const [liveData, setLiveData] = useState<LiveInsightsSnapshot | null>(null);
+  const [liveDays, setLiveDays] = useState<number>(28);
+  const [liveLoading, setLiveLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [editingId, setEditingId] = useState<string>("");
   const [metricsDraft, setMetricsDraft] = useState<JobMetrics>({
@@ -174,9 +184,29 @@ export const InsightsPage: React.FC = () => {
     }
   }, [activeChannel, jobs, channelPresets]);
 
+  const loadLiveInsights = useCallback(
+    async (refresh = false) => {
+      setLiveLoading(true);
+      try {
+        const ch = activeChannel || "all";
+        const res = await api.liveInsights(ch, liveDays, refresh);
+        setLiveData(res);
+      } catch {
+        // Keep existing or fallback silently
+      } finally {
+        setLiveLoading(false);
+      }
+    },
+    [activeChannel, liveDays],
+  );
+
   useEffect(() => {
     loadInsights();
   }, [loadInsights]);
+
+  useEffect(() => {
+    loadLiveInsights(false);
+  }, [loadLiveInsights]);
 
   const data = useMemo(
     () => snapshot || computeFallbackInsights(jobs, activeChannel, channelPresets),
@@ -230,6 +260,154 @@ export const InsightsPage: React.FC = () => {
 
   return (
     <div>
+      {/* Live YouTube Analytics & Instagram Insights Card */}
+      <Card
+        title="Live Channel Analytics (YouTube & Instagram)"
+        sub={
+          liveData
+            ? `Source: ${liveData.source.toUpperCase()} · Last ${liveData.days}d${
+                liveData.totals.best_posting_hour_ist
+                  ? ` · Best IST Window: ${liveData.totals.best_posting_hour_ist}`
+                  : ""
+              }`
+            : "Real-time views, retention, engagement, and top videos from connected accounts."
+        }
+        right={
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <select
+              value={liveDays}
+              onChange={(e) => setLiveDays(Number(e.target.value))}
+              style={{ width: 96 }}
+            >
+              <option value={7}>Last 7d</option>
+              <option value={28}>Last 28d</option>
+              <option value={90}>Last 90d</option>
+            </select>
+            <Btn variant="ghost" sm onClick={() => loadLiveInsights(true)} disabled={liveLoading}>
+              {liveLoading ? (
+                <>
+                  <Spinner /> Syncing…
+                </>
+              ) : (
+                "Refresh Live"
+              )}
+            </Btn>
+          </div>
+        }
+        style={{ marginBottom: 14 }}
+      >
+        {liveData?.needs_reauth && (
+          <div
+            style={{
+              padding: "10px 14px",
+              marginBottom: 12,
+              borderRadius: 10,
+              border: "1px solid var(--warn)",
+              background: "rgba(245, 158, 11, 0.12)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ fontSize: 12.5 }}>
+              <strong>Reconnect {liveData.reauth_platforms.join(" & ")} to enable Analytics</strong> — your current token
+              lacks Analytics / Insights read scopes.
+            </div>
+            <Btn variant="primary" sm onClick={() => navigate("/settings")}>
+              Open Settings →
+            </Btn>
+          </div>
+        )}
+
+        <div className="stat-grid" style={{ marginBottom: 12 }}>
+          <div className="stat-card">
+            <div className="stat-val" style={{ color: "var(--brand)" }}>
+              {(liveData?.totals.views ?? 0).toLocaleString()}
+            </div>
+            <div className="stat-lbl">
+              Live Views / Plays
+              {liveData?.platforms.youtube.account_name ? ` · YT: ${liveData.platforms.youtube.account_name}` : ""}
+            </div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-val" style={{ color: "var(--good)" }}>
+              {liveData?.totals.avg_view_percentage ? `${liveData.totals.avg_view_percentage}%` : "—"}
+            </div>
+            <div className="stat-lbl">
+              Avg Retention ({liveData?.totals.avg_view_duration_sec ?? 0}s avg duration)
+            </div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-val">
+              {(liveData?.totals.likes ?? 0).toLocaleString()} / {(liveData?.totals.shares ?? 0).toLocaleString()}
+            </div>
+            <div className="stat-lbl">
+              Likes / Shares ({(liveData?.totals.saves ?? 0).toLocaleString()} saves ·{" "}
+              {(liveData?.totals.comments ?? 0).toLocaleString()} comments)
+            </div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-val" style={{ color: "var(--accent)" }}>
+              +{(liveData?.totals.subscribers_gained ?? 0).toLocaleString()}
+            </div>
+            <div className="stat-lbl">
+              Subscribers Gained · Best Time: {liveData?.totals.best_posting_hour_ist || "13:00 IST"}
+            </div>
+          </div>
+        </div>
+
+        {liveData && liveData.top_videos.length > 0 ? (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+              <thead>
+                <tr style={{ textAlign: "left", borderBottom: "1px solid var(--border)", color: "var(--muted-fg)" }}>
+                  <th style={{ padding: "6px 8px" }}>Episode / Reel</th>
+                  <th style={{ padding: "6px 8px" }}>Platform</th>
+                  <th style={{ padding: "6px 8px" }}>Views</th>
+                  <th style={{ padding: "6px 8px" }}>Retention</th>
+                  <th style={{ padding: "6px 8px" }}>Likes</th>
+                  <th style={{ padding: "6px 8px" }}>Shares</th>
+                  <th style={{ padding: "6px 8px" }}>Saves</th>
+                </tr>
+              </thead>
+              <tbody>
+                {liveData.top_videos.slice(0, 8).map((v) => (
+                  <tr key={`${v.platform}-${v.id}`} style={{ borderBottom: "1px solid var(--border)" }}>
+                    <td style={{ padding: "8px" }}>
+                      {v.url ? (
+                        <a href={v.url} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>
+                          {v.title}
+                        </a>
+                      ) : (
+                        <span style={{ fontWeight: 600 }}>{v.title}</span>
+                      )}
+                    </td>
+                    <td style={{ padding: "8px" }}>
+                      <Pill tone={v.platform === "youtube" ? "err" : "accent"}>{v.platform}</Pill>
+                    </td>
+                    <td style={{ padding: "8px", fontWeight: 700 }}>{v.views.toLocaleString()}</td>
+                    <td style={{ padding: "8px" }}>
+                      {v.avg_view_percentage ? `${v.avg_view_percentage}% (${v.avg_view_duration_sec}s)` : "—"}
+                    </td>
+                    <td style={{ padding: "8px" }}>{v.likes.toLocaleString()}</td>
+                    <td style={{ padding: "8px" }}>{v.shares.toLocaleString()}</td>
+                    <td style={{ padding: "8px" }}>{v.saves.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty>
+            {liveData?.source === "disconnected"
+              ? "No YouTube or Instagram account mapped to this channel yet. Connect accounts in Settings to pull live analytics."
+              : "No recent video analytics returned for this window yet."}
+          </Empty>
+        )}
+      </Card>
+
       {/* Top KPI Row */}
       <div className="stat-grid">
         <div className="stat-card">

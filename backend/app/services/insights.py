@@ -1,0 +1,465 @@
+"""Live Channel Insights service (YouTube Analytics API + Instagram Graph Insights API)."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from ..core.config import ALLOWED_CHANNELS, settings
+from ..core.social_accounts import _ig_host, _ig_token, _yt_token, account_for_channel
+
+CACHE_TTL_SEC = 15 * 60
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+_cache_lock = threading.RLock()
+
+
+def _cache_file() -> Path:
+    return settings.social_dir / "insights_cache.json"
+
+
+def _read_cache() -> dict[str, Any]:
+    path = _cache_file()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_cache(data: dict[str, Any]) -> None:
+    path = _cache_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def _extract_ist_hour(ts_str: str) -> int | None:
+    raw = str(ts_str or "").strip()
+    if not raw:
+        return None
+    try:
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(IST_TZ).hour
+    except Exception:
+        return None
+
+
+def _compute_best_hour_ist(videos: list[dict[str, Any]]) -> str:
+    buckets: dict[int, float] = {}
+    for v in videos:
+        hr = _extract_ist_hour(str(v.get("published_at") or ""))
+        if hr is None:
+            continue
+        score = float(v.get("views") or 0) + float(v.get("likes") or 0) * 5.0 + 1.0
+        buckets[hr] = buckets.get(hr, 0.0) + score
+    if not buckets:
+        return ""
+    best_hr = max(buckets.items(), key=lambda kv: kv[1])[0]
+    return f"{best_hr:02d}:00 IST"
+
+
+def _fetch_youtube_insights(acc: dict[str, Any], days: int) -> dict[str, Any]:
+    try:
+        token = _yt_token(acc)
+    except Exception as exc:
+        return {"source": "needs_reauth", "needs_reauth": True, "error": str(exc), "account_name": acc.get("name", ""), "videos": []}
+
+    headers = {"Authorization": f"Bearer {token}"}
+    end_d = datetime.now(timezone.utc).date()
+    start_d = end_d - timedelta(days=max(1, days))
+
+    totals_url = "https://youtubeanalytics.googleapis.com/v2/reports"
+    r_tot = httpx.get(
+        totals_url,
+        params={
+            "ids": "channel==MINE",
+            "startDate": start_d.isoformat(),
+            "endDate": end_d.isoformat(),
+            "metrics": "views,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained",
+        },
+        headers=headers,
+        timeout=25,
+    )
+    if r_tot.status_code in (401, 403):
+        return {
+            "source": "needs_reauth",
+            "needs_reauth": True,
+            "error": "YouTube Analytics scope missing. Reconnect YouTube to grant yt-analytics.readonly.",
+            "account_name": acc.get("name", ""),
+            "videos": [],
+        }
+    if r_tot.status_code >= 400:
+        return {
+            "source": "error",
+            "needs_reauth": False,
+            "error": f"YouTube Analytics HTTP {r_tot.status_code}",
+            "account_name": acc.get("name", ""),
+            "videos": [],
+        }
+
+    tot_json = r_tot.json() or {}
+    rows = tot_json.get("rows") or []
+    row0 = rows[0] if rows else [0, 0.0, 0.0, 0, 0, 0, 0]
+
+    # Top videos
+    r_top = httpx.get(
+        totals_url,
+        params={
+            "ids": "channel==MINE",
+            "startDate": start_d.isoformat(),
+            "endDate": end_d.isoformat(),
+            "dimensions": "video",
+            "metrics": "views,averageViewDuration,averageViewPercentage,likes,comments,shares",
+            "sort": "-views",
+            "maxResults": 10,
+        },
+        headers=headers,
+        timeout=25,
+    )
+    video_rows = (r_top.json() or {}).get("rows") or [] if r_top.status_code < 400 else []
+    vid_ids = [str(r[0]) for r in video_rows if r and r[0]]
+    snippets: dict[str, dict[str, str]] = {}
+    if vid_ids:
+        r_meta = httpx.get(
+            "https://www.googleapis.com/youtube/v3/videos",
+            params={"part": "snippet", "id": ",".join(vid_ids[:10])},
+            headers=headers,
+            timeout=20,
+        )
+        if r_meta.status_code < 400:
+            for item in (r_meta.json() or {}).get("items") or []:
+                sn = item.get("snippet") or {}
+                snippets[str(item.get("id"))] = {
+                    "title": str(sn.get("title") or item.get("id")),
+                    "published_at": str(sn.get("publishedAt") or ""),
+                }
+
+    videos: list[dict[str, Any]] = []
+    for r in video_rows:
+        vid = str(r[0])
+        meta = snippets.get(vid, {})
+        videos.append({
+            "id": vid,
+            "platform": "youtube",
+            "title": meta.get("title") or f"YouTube Video {vid}",
+            "url": f"https://www.youtube.com/shorts/{vid}",
+            "published_at": meta.get("published_at") or "",
+            "views": int(r[1] or 0) if len(r) > 1 else 0,
+            "avg_view_duration_sec": round(float(r[2] or 0.0), 1) if len(r) > 2 else 0.0,
+            "avg_view_percentage": round(float(r[3] or 0.0), 1) if len(r) > 3 else 0.0,
+            "likes": int(r[4] or 0) if len(r) > 4 else 0,
+            "comments": int(r[5] or 0) if len(r) > 5 else 0,
+            "shares": int(r[6] or 0) if len(r) > 6 else 0,
+            "saves": 0,
+        })
+
+    return {
+        "source": "live",
+        "needs_reauth": False,
+        "account_name": acc.get("name", ""),
+        "views": int(row0[0] or 0) if len(row0) > 0 else 0,
+        "avg_view_duration_sec": round(float(row0[1] or 0.0), 1) if len(row0) > 1 else 0.0,
+        "avg_view_percentage": round(float(row0[2] or 0.0), 1) if len(row0) > 2 else 0.0,
+        "likes": int(row0[3] or 0) if len(row0) > 3 else 0,
+        "comments": int(row0[4] or 0) if len(row0) > 4 else 0,
+        "shares": int(row0[5] or 0) if len(row0) > 5 else 0,
+        "subscribers_gained": int(row0[6] or 0) if len(row0) > 6 else 0,
+        "saves": 0,
+        "videos": videos,
+    }
+
+
+def _fetch_instagram_insights(acc: dict[str, Any], days: int) -> dict[str, Any]:
+    try:
+        token = _ig_token(acc)
+    except Exception as exc:
+        return {"source": "needs_reauth", "needs_reauth": True, "error": str(exc), "account_name": acc.get("name", ""), "videos": []}
+
+    uid = str(acc.get("user_id") or "")
+    host = _ig_host(acc)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    r_media = httpx.get(
+        f"{host}/{uid}/media",
+        params={
+            "fields": "id,caption,media_type,media_product_type,permalink,timestamp,like_count,comments_count",
+            "limit": 12,
+        },
+        headers=headers,
+        timeout=25,
+    )
+    if r_media.status_code in (401, 403):
+        return {
+            "source": "needs_reauth",
+            "needs_reauth": True,
+            "error": "Instagram Insights scope missing. Reconnect Instagram with instagram_manage_insights.",
+            "account_name": acc.get("name", ""),
+            "videos": [],
+        }
+    if r_media.status_code == 400:
+        try:
+            err_msg = str((r_media.json().get("error") or {}).get("message") or "")
+        except Exception:
+            err_msg = ""
+        if "permission" in err_msg.lower() or "oauth" in err_msg.lower() or "scope" in err_msg.lower():
+            return {
+                "source": "needs_reauth",
+                "needs_reauth": True,
+                "error": err_msg or "Instagram permissions expired. Reconnect Instagram.",
+                "account_name": acc.get("name", ""),
+                "videos": [],
+            }
+    if r_media.status_code >= 400:
+        return {
+            "source": "error",
+            "needs_reauth": False,
+            "error": f"Instagram API HTTP {r_media.status_code}",
+            "account_name": acc.get("name", ""),
+            "videos": [],
+        }
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, days))
+    media_items = (r_media.json() or {}).get("data") or []
+
+    total_plays = 0
+    total_likes = 0
+    total_comments = 0
+    total_shares = 0
+    total_saves = 0
+    videos: list[dict[str, Any]] = []
+    needs_reauth = False
+
+    for item in media_items[:10]:
+        ts = str(item.get("timestamp") or "")
+        try:
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if dt < cutoff:
+                continue
+        except Exception:
+            pass
+
+        mid = str(item.get("id") or "")
+        likes = int(item.get("like_count") or 0)
+        comments = int(item.get("comments_count") or 0)
+        plays = 0
+        shares = 0
+        saves = 0
+
+        r_ins = httpx.get(
+            f"{host}/{mid}/insights",
+            params={"metric": "plays,reach,likes,comments,shares,saved"},
+            headers=headers,
+            timeout=20,
+        )
+        if r_ins.status_code in (401, 403):
+            needs_reauth = True
+            break
+        if r_ins.status_code < 400:
+            for m in (r_ins.json() or {}).get("data") or []:
+                mname = str(m.get("name") or "")
+                vals = m.get("values") or []
+                mval = int((vals[0] or {}).get("value") or 0) if vals else 0
+                if mname in ("plays", "views"):
+                    plays = max(plays, mval)
+                elif mname == "likes":
+                    likes = max(likes, mval)
+                elif mname == "comments":
+                    comments = max(comments, mval)
+                elif mname == "shares":
+                    shares = mval
+                elif mname == "saved":
+                    saves = mval
+
+        total_plays += plays
+        total_likes += likes
+        total_comments += comments
+        total_shares += shares
+        total_saves += saves
+        cap_text = str(item.get("caption") or "").strip().splitlines()[0] if item.get("caption") else ""
+        videos.append({
+            "id": mid,
+            "platform": "instagram",
+            "title": (cap_text or f"Instagram Reel {mid}")[:80],
+            "url": str(item.get("permalink") or ""),
+            "published_at": ts,
+            "views": plays,
+            "avg_view_duration_sec": 0.0,
+            "avg_view_percentage": 0.0,
+            "likes": likes,
+            "comments": comments,
+            "shares": shares,
+            "saves": saves,
+        })
+
+    if needs_reauth:
+        return {
+            "source": "needs_reauth",
+            "needs_reauth": True,
+            "error": "Instagram Insights scope missing. Reconnect Instagram to grant instagram_manage_insights.",
+            "account_name": acc.get("name", ""),
+            "videos": [],
+        }
+
+    return {
+        "source": "live",
+        "needs_reauth": False,
+        "account_name": acc.get("name", ""),
+        "views": total_plays,
+        "avg_view_duration_sec": 0.0,
+        "avg_view_percentage": 0.0,
+        "likes": total_likes,
+        "comments": total_comments,
+        "shares": total_shares,
+        "saves": total_saves,
+        "subscribers_gained": 0,
+        "videos": videos,
+    }
+
+
+def get_live_insights(channel_id: str = "chupchaap", days: int = 28, refresh: bool = False) -> dict[str, Any]:
+    """Fetch normalized YouTube Analytics + Instagram Insights with 15-min TTL file cache."""
+    cid = str(channel_id or "chupchaap").strip().lower() or "chupchaap"
+    days_clamped = max(1, min(90, int(days or 28)))
+    cache_key = f"{cid}:{days_clamped}"
+    now = time.time()
+
+    if not refresh:
+        with _cache_lock:
+            cache = _read_cache()
+            entry = cache.get(cache_key)
+            if isinstance(entry, dict) and (now - float(entry.get("cached_at") or 0)) < CACHE_TTL_SEC:
+                payload = dict(entry.get("data") or {})
+                if payload:
+                    if payload.get("source") == "live":
+                        payload["source"] = "cached"
+                    return payload
+
+    target_channels = list(ALLOWED_CHANNELS) if cid == "all" else [cid]
+    yt_results: list[dict[str, Any]] = []
+    ig_results: list[dict[str, Any]] = []
+    seen_yt_ids: set[str] = set()
+    seen_ig_ids: set[str] = set()
+
+    for ch in target_channels:
+        yt_acc = account_for_channel(ch, "youtube")
+        if yt_acc and str(yt_acc.get("id")) not in seen_yt_ids:
+            seen_yt_ids.add(str(yt_acc.get("id")))
+            yt_results.append(_fetch_youtube_insights(yt_acc, days_clamped))
+
+        ig_acc = account_for_channel(ch, "instagram")
+        if ig_acc and str(ig_acc.get("id")) not in seen_ig_ids:
+            seen_ig_ids.add(str(ig_acc.get("id")))
+            ig_results.append(_fetch_instagram_insights(ig_acc, days_clamped))
+
+    def _merge_platform(items: list[dict[str, Any]]) -> dict[str, Any]:
+        if not items:
+            return {
+                "source": "disconnected",
+                "needs_reauth": False,
+                "account_name": "",
+                "views": 0,
+                "avg_view_duration_sec": 0.0,
+                "avg_view_percentage": 0.0,
+                "likes": 0,
+                "comments": 0,
+                "shares": 0,
+                "saves": 0,
+                "subscribers_gained": 0,
+                "videos": [],
+            }
+        if any(x.get("needs_reauth") for x in items):
+            first_re = next(x for x in items if x.get("needs_reauth"))
+            return first_re
+        live_items = [x for x in items if x.get("source") == "live"]
+        if not live_items:
+            return items[0]
+        vids: list[dict[str, Any]] = []
+        for x in live_items:
+            vids.extend(x.get("videos") or [])
+        n = len(live_items)
+        return {
+            "source": "live",
+            "needs_reauth": False,
+            "account_name": ", ".join(filter(None, (x.get("account_name") for x in live_items))),
+            "views": sum(int(x.get("views") or 0) for x in live_items),
+            "avg_view_duration_sec": round(sum(float(x.get("avg_view_duration_sec") or 0) for x in live_items) / n, 1),
+            "avg_view_percentage": round(sum(float(x.get("avg_view_percentage") or 0) for x in live_items) / n, 1),
+            "likes": sum(int(x.get("likes") or 0) for x in live_items),
+            "comments": sum(int(x.get("comments") or 0) for x in live_items),
+            "shares": sum(int(x.get("shares") or 0) for x in live_items),
+            "saves": sum(int(x.get("saves") or 0) for x in live_items),
+            "subscribers_gained": sum(int(x.get("subscribers_gained") or 0) for x in live_items),
+            "videos": vids,
+        }
+
+    yt = _merge_platform(yt_results)
+    ig = _merge_platform(ig_results)
+
+    reauth_platforms: list[str] = []
+    if yt.get("needs_reauth"):
+        reauth_platforms.append("youtube")
+    if ig.get("needs_reauth"):
+        reauth_platforms.append("instagram")
+    needs_reauth = bool(reauth_platforms)
+
+    all_videos = sorted(
+        [*(yt.get("videos") or []), *(ig.get("videos") or [])],
+        key=lambda v: int(v.get("views") or 0),
+        reverse=True,
+    )
+
+    if yt.get("source") == "live" or ig.get("source") == "live":
+        overall_source = "live"
+    elif needs_reauth:
+        overall_source = "needs_reauth"
+    elif yt.get("source") == "disconnected" and ig.get("source") == "disconnected":
+        overall_source = "disconnected"
+    else:
+        overall_source = str(yt.get("source") or ig.get("source") or "disconnected")
+
+    durs = [x for x in (yt.get("avg_view_duration_sec"), ig.get("avg_view_duration_sec")) if x and float(x) > 0]
+    pcts = [x for x in (yt.get("avg_view_percentage"), ig.get("avg_view_percentage")) if x and float(x) > 0]
+
+    result = {
+        "channel_id": cid,
+        "days": days_clamped,
+        "source": overall_source,
+        "needs_reauth": needs_reauth,
+        "reauth_platforms": reauth_platforms,
+        "cached_at": now,
+        "totals": {
+            "views": int(yt.get("views") or 0) + int(ig.get("views") or 0),
+            "avg_view_duration_sec": round(sum(float(x) for x in durs) / len(durs), 1) if durs else 0.0,
+            "avg_view_percentage": round(sum(float(x) for x in pcts) / len(pcts), 1) if pcts else 0.0,
+            "likes": int(yt.get("likes") or 0) + int(ig.get("likes") or 0),
+            "comments": int(yt.get("comments") or 0) + int(ig.get("comments") or 0),
+            "shares": int(yt.get("shares") or 0) + int(ig.get("shares") or 0),
+            "saves": int(yt.get("saves") or 0) + int(ig.get("saves") or 0),
+            "subscribers_gained": int(yt.get("subscribers_gained") or 0),
+            "best_posting_hour_ist": _compute_best_hour_ist(all_videos),
+        },
+        "platforms": {
+            "youtube": {k: v for k, v in yt.items() if k != "videos"},
+            "instagram": {k: v for k, v in ig.items() if k != "videos"},
+        },
+        "top_videos": all_videos[:15],
+    }
+
+    with _cache_lock:
+        cache = _read_cache()
+        cache[cache_key] = {"cached_at": now, "data": result}
+        _write_cache(cache)
+
+    return result

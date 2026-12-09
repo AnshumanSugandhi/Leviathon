@@ -63,6 +63,7 @@ export interface ShotSpec {
   flash_at_start: boolean;
   impact_kick: boolean;
   foreground_prop: string;
+  props?: string[];
   crowd_mode: string;
   actors: ShotActor[];
   sfx: string[];

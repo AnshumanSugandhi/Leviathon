@@ -14,6 +14,7 @@ export interface ShotPreviewProps {
   light: "day" | "golden";
   style: string;
   dialogue: string;
+  props?: string[];
   captionFont?: string;
   highlightColor?: string;
   director_score?: DirectorScore;
@@ -44,6 +45,7 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
   light,
   style,
   dialogue,
+  props = [],
   captionFont = "Poppins ExtraBold",
   highlightColor = "#FACC15",
   director_score,
@@ -255,6 +257,75 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
         ctx.closePath();
         ctx.fill();
 
+        // 3b. Contextual 3D Props preview silhouettes
+        const activeProps = (props || []).slice(0, 3);
+        activeProps.forEach((pk, pi) => {
+          const px = pi === 0 ? 48 : pi === 1 ? W - 92 : W / 2 - 22;
+          const py = floorY - 2;
+          ctx.save();
+          if (pk === "car") {
+            ctx.fillStyle = "#3B82F6";
+            ctx.fillRect(px - 10, py - 24, 64, 18);
+            ctx.fillStyle = "#60A5FA";
+            ctx.fillRect(px + 2, py - 38, 40, 16);
+            ctx.fillStyle = "#18181B";
+            ctx.beginPath();
+            ctx.arc(px + 4, py - 4, 6, 0, Math.PI * 2);
+            ctx.arc(px + 40, py - 4, 6, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (pk === "scooter") {
+            ctx.fillStyle = "#F97316";
+            ctx.fillRect(px, py - 18, 34, 10);
+            ctx.fillRect(px + 24, py - 34, 8, 22);
+            ctx.fillStyle = "#18181B";
+            ctx.beginPath();
+            ctx.arc(px + 6, py - 4, 5, 0, Math.PI * 2);
+            ctx.arc(px + 28, py - 4, 5, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (pk === "auto_rickshaw") {
+            ctx.fillStyle = "#15803D";
+            ctx.fillRect(px - 4, py - 20, 48, 16);
+            ctx.fillStyle = "#FACC15";
+            ctx.fillRect(px - 2, py - 42, 44, 24);
+            ctx.fillStyle = "#18181B";
+            ctx.beginPath();
+            ctx.arc(px + 6, py - 3, 5, 0, Math.PI * 2);
+            ctx.arc(px + 34, py - 3, 5, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (pk === "laptop") {
+            ctx.fillStyle = "#94A3B8";
+            ctx.fillRect(px, py - 24, 34, 20);
+            ctx.fillStyle = "#38BDF8";
+            ctx.fillRect(px + 3, py - 21, 28, 14);
+          } else if (pk === "smartphone") {
+            ctx.fillStyle = "#0F172A";
+            ctx.fillRect(px + 8, py - 26, 16, 26);
+            ctx.fillStyle = "#60A5FA";
+            ctx.fillRect(px + 10, py - 23, 12, 19);
+          } else if (pk === "chai_cup" || pk === "coffee_mug") {
+            ctx.fillStyle = pk === "chai_cup" ? "#C2784A" : "#F8FAFC";
+            ctx.fillRect(px + 6, py - 20, 18, 18);
+            ctx.fillStyle = pk === "chai_cup" ? "#B45309" : "#451A03";
+            ctx.fillRect(px + 8, py - 22, 14, 4);
+          } else if (pk === "briefcase") {
+            ctx.fillStyle = "#5C3A21";
+            ctx.fillRect(px, py - 22, 32, 20);
+            ctx.fillStyle = "#FBBF24";
+            ctx.fillRect(px + 13, py - 15, 6, 4);
+          } else if (pk === "stack_of_files") {
+            ctx.fillStyle = "#EF4444";
+            ctx.fillRect(px, py - 6, 28, 5);
+            ctx.fillStyle = "#3B82F6";
+            ctx.fillRect(px + 2, py - 12, 26, 5);
+            ctx.fillStyle = "#10B981";
+            ctx.fillRect(px - 1, py - 18, 28, 5);
+          } else {
+            ctx.fillStyle = "#A855F7";
+            ctx.fillRect(px, py - 18, 24, 18);
+          }
+          ctx.restore();
+        });
+
         // 4. Character + Action animation (Cue: MOTION)
         const charColor = activeMember.outfit_color || CHAR_PALETTE[character_id]?.color || "#E05A36";
         const speed = action === "panic" ? 12 : action === "walk" ? 5.5 : 3.2;
@@ -385,7 +456,7 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
 
     raf = requestAnimationFrame(renderFrame);
     return () => cancelAnimationFrame(raf);
-  }, [set_id, character_id, characterLabel, activeMember, bossMember, action, camera_preset, light, style, playing]);
+  }, [set_id, character_id, characterLabel, activeMember, bossMember, action, camera_preset, light, style, playing, props]);
 
   const handleRenderStill = async () => {
     setRenderingStill(true);
@@ -421,6 +492,7 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
         caption_text: dialogue,
         font: captionFont,
         scale: 0.6,
+        props: (props || []).slice(0, 3),
         director_score,
       });
       setStillUrl(`${res.still_url}?t=${Date.now()}`);

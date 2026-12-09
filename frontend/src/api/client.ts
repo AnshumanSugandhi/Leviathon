@@ -116,6 +116,7 @@ export interface BlueprintShot {
   flash_at_start?: boolean;
   impact_kick?: boolean;
   foreground_prop?: string;
+  props?: string[];
   crowd_mode?: string;
   actors: BlueprintActor[];
   sfx?: string[];
@@ -245,6 +246,7 @@ export interface AssetCatalog {
   actions: string[];
   camera_presets: string[];
   sfx_cues: string[];
+  props?: string[];
 }
 
 export interface PublishPack {
@@ -330,6 +332,61 @@ export interface InsightsSnapshot {
     metrics: JobMetrics;
     video_url: string;
   }>;
+}
+
+export interface LiveInsightVideo {
+  id: string;
+  platform: "youtube" | "instagram";
+  title: string;
+  url: string;
+  published_at: string;
+  views: number;
+  avg_view_duration_sec: number;
+  avg_view_percentage: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saves: number;
+}
+
+export interface LivePlatformInsight {
+  source: string;
+  needs_reauth?: boolean;
+  error?: string;
+  account_name?: string;
+  views?: number;
+  avg_view_duration_sec?: number;
+  avg_view_percentage?: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
+  saves?: number;
+  subscribers_gained?: number;
+}
+
+export interface LiveInsightsSnapshot {
+  channel_id: string;
+  days: number;
+  source: "live" | "cached" | "needs_reauth" | "disconnected" | string;
+  needs_reauth: boolean;
+  reauth_platforms: string[];
+  cached_at: number;
+  totals: {
+    views: number;
+    avg_view_duration_sec: number;
+    avg_view_percentage: number;
+    likes: number;
+    comments: number;
+    shares: number;
+    saves: number;
+    subscribers_gained: number;
+    best_posting_hour_ist: string;
+  };
+  platforms: {
+    youtube: LivePlatformInsight;
+    instagram: LivePlatformInsight;
+  };
+  top_videos: LiveInsightVideo[];
 }
 
 export type SocialPlatform = "youtube" | "instagram";
@@ -796,6 +853,14 @@ export const api = {
     const qs = channel_id && channel_id !== "all" ? `?channel_id=${encodeURIComponent(channel_id)}` : "";
     return req<InsightsSnapshot>(`/api/insights${qs}`);
   },
+  liveInsights: (channel_id = "chupchaap", days = 28, refresh = false) => {
+    const params = new URLSearchParams({
+      channel_id,
+      days: String(days),
+      refresh: refresh ? "true" : "false",
+    });
+    return req<LiveInsightsSnapshot>(`/api/insights/live?${params.toString()}`);
+  },
   saveJobMetrics: (jobId: string, payload: JobMetrics) =>
     req<{ ok: boolean; job_id: string; metrics: JobMetrics }>(`/api/jobs/${jobId}/metrics`, {
       method: "PUT",
@@ -975,6 +1040,7 @@ export const api = {
     caption_text?: string;
     font?: string;
     scale?: number;
+    props?: string[];
     director_score?: DirectorScore;
   }) =>
     req<{ ok: boolean; still_url: string; frame: number; elapsed_s: number }>("/api/render/still", jsonInit(payload)),
@@ -1178,4 +1244,119 @@ export const api = {
       }>;
     },
   ) => req<ClipperSession>(`/api/clipper/sessions/${sessionId}/render`, jsonInit(payload)),
+
+  // --- v3.1: autonomous series pipeline + review gate
+  getSeries: (channelId: string) =>
+    req<SeriesConfig>(`/api/series/${encodeURIComponent(channelId)}`),
+  updateSeries: (
+    channelId: string,
+    payload: {
+      series_name?: string;
+      theme_prompt?: string;
+      default_cast?: string[];
+      preferred_time_ist?: string;
+      daily_cap?: number;
+      quality?: string;
+      render_mode?: string;
+    },
+  ) =>
+    req<SeriesConfig>(`/api/series/${encodeURIComponent(channelId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  generateSeriesScripts: (channelId: string, payload: { count?: number; theme_override?: string }) =>
+    req<{ ok: boolean; generated_episode_ids: string[]; model: string; series: SeriesConfig }>(
+      `/api/series/${encodeURIComponent(channelId)}/generate-scripts`,
+      jsonInit(payload),
+    ),
+  uploadSeriesScripts: (
+    channelId: string,
+    payload: {
+      scripts: Array<{ title?: string; premise?: string; script_text: string } | string>;
+      queue_immediately?: boolean;
+    },
+  ) =>
+    req<{ ok: boolean; added_episode_ids: string[]; series: SeriesConfig }>(
+      `/api/series/${encodeURIComponent(channelId)}/upload-scripts`,
+      jsonInit(payload),
+    ),
+  runSeriesQueue: (
+    channelId: string,
+    payload: { episode_ids?: string[]; quality?: string; render_mode?: string },
+  ) =>
+    req<{ ok: boolean; queued_jobs: Array<{ episode_id: string; job_id: string }>; series: SeriesConfig }>(
+      `/api/series/${encodeURIComponent(channelId)}/run-queue`,
+      jsonInit(payload),
+    ),
+  approveSeriesEpisode: (
+    channelId: string,
+    episodeId: string,
+    payload: {
+      platforms?: SocialPlatform[];
+      preferred_time_ist?: string;
+      use_native_schedule?: boolean;
+    },
+  ) =>
+    req<{
+      ok: boolean;
+      episode_id: string;
+      scheduled_at: string;
+      schedule_items: ScheduledUploadItem[];
+      series: SeriesConfig;
+    }>(`/api/series/${encodeURIComponent(channelId)}/episodes/${encodeURIComponent(episodeId)}/approve`, jsonInit(payload)),
+  rejectSeriesEpisode: (
+    channelId: string,
+    episodeId: string,
+    payload: { note: string; requeue?: boolean },
+  ) =>
+    req<{ ok: boolean; episode_id: string; status: string; series: SeriesConfig }>(
+      `/api/series/${encodeURIComponent(channelId)}/episodes/${encodeURIComponent(episodeId)}/reject`,
+      jsonInit(payload),
+    ),
 };
+
+export interface SeriesEpisode {
+  episode_id: string;
+  number: number;
+  title: string;
+  premise: string;
+  script_text: string;
+  job_id?: string | null;
+  status:
+    | "todo"
+    | "scripted"
+    | "queued"
+    | "rendering"
+    | "needs_review"
+    | "approved"
+    | "rejected"
+    | "published";
+  qa_summary?: Record<string, unknown>;
+  director_score?: DirectorScore | null;
+  seo?: PublishPack | null;
+  review_note?: string;
+  schedule_item_ids?: string[];
+  created_at?: number;
+  updated_at?: number;
+  has_video?: boolean;
+  video_url?: string | null;
+  thumbnail_url?: string | null;
+  job_stage?: string | null;
+  job_progress?: number | null;
+}
+
+export interface SeriesConfig {
+  channel_id: string;
+  series_name: string;
+  theme_prompt: string;
+  default_cast: string[];
+  preferred_time_ist: string;
+  daily_cap: number;
+  quality: string;
+  render_mode: string;
+  episodes: SeriesEpisode[];
+  needs_review_count: number;
+  queued_count: number;
+  updated_at?: number;
+}
