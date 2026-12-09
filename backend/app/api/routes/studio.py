@@ -81,6 +81,7 @@ class Layer2Request(BaseModel):
     cast_voices: dict[str, str] | None = None
     scenes: list[dict[str, Any]] | None = None
     script: dict[str, Any] | None = None
+    force: bool = False
 
 
 class Layer2SceneRequest(BaseModel):
@@ -803,6 +804,15 @@ def api_layer2_voice(job_id: str, req: Layer2Request):
     if not job:
         raise HTTPException(404, "Draft job not found.")
     _guard_idle(job)
+    if (
+        not req.force
+        and (job.get("options") or {}).get("tts_engine") == "custom_vo"
+        and (Path(job["dir"]) / "assets" / "voice_master.wav").is_file()
+    ):
+        raise HTTPException(
+            409,
+            "Custom VO is active on this job. Use 'Replace Custom VO' to upload a new recording.",
+        )
     jdir = Path(job["dir"])
 
     if req.script is not None and isinstance(req.script, dict) and req.script.get("scenes"):
@@ -868,6 +878,15 @@ def api_layer2_scene(job_id: str, scene_idx: int, req: Layer2SceneRequest):
     if not job:
         raise HTTPException(404, "Draft job not found.")
     _guard_idle(job)
+    if (
+        not req.force
+        and (job.get("options") or {}).get("tts_engine") == "custom_vo"
+        and (Path(job["dir"]) / "assets" / "voice_master.wav").is_file()
+    ):
+        raise HTTPException(
+            409,
+            "Custom VO is active on this job. Use 'Replace Custom VO' to upload a new recording.",
+        )
     jdir = Path(job["dir"])
     script = _read_script(job)
     scenes = script.get("scenes") or []
@@ -1052,6 +1071,15 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
     if not job:
         raise HTTPException(404, "Draft job not found.")
     _guard_idle(job)
+    if (
+        not req.force
+        and (job.get("options") or {}).get("tts_engine") == "custom_vo"
+        and (Path(job["dir"]) / "assets" / "voice_master.wav").is_file()
+    ):
+        raise HTTPException(
+            409,
+            "Custom VO is active on this job. Use 'Replace Custom VO' to upload a new recording.",
+        )
     jdir = Path(job["dir"])
     script = _read_script(job)
     skill_ids = list(job["options"].get("skill_ids") or ["cartoon_3d_short"])
@@ -1135,6 +1163,15 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
     if not job:
         raise HTTPException(404, "Draft job not found.")
     _guard_idle(job)
+    if (
+        not req.force
+        and (job.get("options") or {}).get("tts_engine") == "custom_vo"
+        and (Path(job["dir"]) / "assets" / "voice_master.wav").is_file()
+    ):
+        raise HTTPException(
+            409,
+            "Custom VO is active on this job. Use 'Replace Custom VO' to upload a new recording.",
+        )
     jdir = Path(job["dir"])
     script = _read_script(job)
 
@@ -1250,6 +1287,15 @@ def api_layer4_thumbnail(job_id: str, req: Layer4Request):
     if not job:
         raise HTTPException(404, "Draft job not found.")
     _guard_idle(job)
+    if (
+        not req.force
+        and (job.get("options") or {}).get("tts_engine") == "custom_vo"
+        and (Path(job["dir"]) / "assets" / "voice_master.wav").is_file()
+    ):
+        raise HTTPException(
+            409,
+            "Custom VO is active on this job. Use 'Replace Custom VO' to upload a new recording.",
+        )
     jdir = Path(job["dir"])
     final_mp4 = jdir / "clips" / "final.mp4"
     if not final_mp4.is_file():

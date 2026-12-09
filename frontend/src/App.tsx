@@ -9,6 +9,7 @@ import { StudioPage } from "./pages/StudioPage";
 import { ClipperPage } from "./pages/ClipperPage";
 import { FrameEditorPage } from "./pages/FrameEditorPage";
 import { LibraryPage } from "./pages/LibraryPage";
+import { UploadsPage } from "./pages/UploadsPage";
 import { SkillsPage } from "./pages/SkillsPage";
 import { ToolsPage } from "./pages/ToolsPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -26,6 +27,7 @@ export const App: React.FC = () => (
             <Route path="/editor" element={<FrameEditorPage />} />
             <Route path="/editor/:jobId" element={<FrameEditorPage />} />
             <Route path="/library" element={<LibraryPage />} />
+            <Route path="/uploads" element={<UploadsPage />} />
             <Route path="/skills" element={<SkillsPage />} />
             <Route path="/tools/watermark" element={<ToolsPage />} />
             <Route path="/settings" element={<SettingsPage />} />

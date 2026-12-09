@@ -558,9 +558,21 @@ def youtube_upload(
     tags: list[str],
     privacy: str = "unlisted",
     is_short: bool = True,
+    publish_at_iso: str | None = None,
 ) -> tuple[str, str]:
     token = _yt_token(acc)
-    priv = privacy if privacy in ("public", "unlisted", "private") else "unlisted"
+    clean_publish_at = str(publish_at_iso or "").strip()
+    priv = "private" if clean_publish_at else (privacy if privacy in ("public", "unlisted", "private") else "unlisted")
+    status_meta: dict[str, Any] = {
+        "privacyStatus": priv,
+        "selfDeclaredMadeForKids": False,
+        "embeddable": True,
+        "publicStatsViewable": True,
+        "license": "youtube",
+        "containsSyntheticMedia": False,
+    }
+    if clean_publish_at:
+        status_meta["publishAt"] = clean_publish_at
     meta = {
         "snippet": {
             "title": re.sub(r"[<>]", "", title)[:100] or "Leviathon Short",
@@ -568,14 +580,7 @@ def youtube_upload(
             "tags": [str(t).strip() for t in (tags or []) if str(t).strip()][:15],
             "categoryId": "22",
         },
-        "status": {
-            "privacyStatus": priv,
-            "selfDeclaredMadeForKids": False,
-            "embeddable": True,
-            "publicStatsViewable": True,
-            "license": "youtube",
-            "containsSyntheticMedia": False,
-        },
+        "status": status_meta,
     }
     size = path.stat().st_size
     start = _check(
@@ -626,6 +631,27 @@ def youtube_set_thumbnail(acc: dict[str, Any], video_id: str, thumb_path: Path) 
         return False, f"HTTP {r.status_code}"
     except Exception as e:
         return False, str(e)[:120]
+
+
+def youtube_publish_now(acc: dict[str, Any], video_id: str, privacy: str = "public") -> tuple[bool, str]:
+    """Attempt to transition a scheduled private YouTube video to public/unlisted immediately."""
+    if not video_id:
+        return False, "Missing video ID"
+    priv = privacy if privacy in ("public", "unlisted") else "public"
+    try:
+        token = _yt_token(acc)
+        r = httpx.put(
+            "https://www.googleapis.com/upload/youtube/v3/videos",
+            params={"part": "status"},
+            json={"id": video_id, "status": {"privacyStatus": priv, "selfDeclaredMadeForKids": False}},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=60,
+        )
+        if r.status_code in (200, 204):
+            return True, ""
+        return False, f"HTTP {r.status_code}: {r.text[:160]}"
+    except Exception as e:
+        return False, str(e)[:160]
 
 
 # ------------------------------------------------------------------ Instagram OAuth & Reels Upload

@@ -63,6 +63,12 @@ const icons = {
       <circle cx="18.5" cy="16.5" r="2.2" />
     </svg>
   ),
+  uploads: (
+    <svg viewBox="0 0 24 24" {...S}>
+      <rect x="3" y="5" width="18" height="16" rx="2.5" />
+      <path d="M8 3v4M16 3v4M3 10h18M12 13v5M9.5 15.5 12 13l2.5 2.5" />
+    </svg>
+  ),
   skills: (
     <svg viewBox="0 0 24 24" {...S}>
       <path d="M12 3.2 14.6 9l6.2.6-4.7 4.1 1.4 6.1L12 16.7 6.5 19.8l1.4-6.1L3.2 9.6 9.4 9z" />
@@ -95,7 +101,7 @@ export const Sidebar: React.FC<{
   onTheme: (theme: ThemeId) => void;
 }> = ({ version = "3.0", theme, onTheme }) => {
   const { activeChannel, setActiveChannel } = useChannel();
-  const { activeJobId, activeJobsCount } = useStudio();
+  const { activeJobId, activeJobsCount, scheduledUploadsCount } = useStudio();
   const location = useLocation();
 
   const editorPath = activeJobId ? `/editor/${activeJobId}` : "/editor";
@@ -118,6 +124,13 @@ export const Sidebar: React.FC<{
       icon: icons.library,
       group: "create",
       badge: activeJobsCount > 0 ? activeJobsCount : undefined,
+    },
+    {
+      to: "/uploads",
+      label: "Uploads",
+      icon: icons.uploads,
+      group: "create",
+      badge: scheduledUploadsCount > 0 ? scheduledUploadsCount : undefined,
     },
     { to: "/skills", label: "Skills & Styles", icon: icons.skills, group: "tools" },
     { to: "/tools/watermark", label: "Tools", icon: icons.tools, group: "tools" },

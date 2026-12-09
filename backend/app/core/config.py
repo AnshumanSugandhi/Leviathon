@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     app_version: str = "3.0.0"
     host: str = "127.0.0.1"
     port: int = 8765
+    frontend_url: str = ""
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8765"
 
     # Storage directories

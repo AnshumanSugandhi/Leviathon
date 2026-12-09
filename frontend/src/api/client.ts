@@ -378,6 +378,46 @@ export interface PublishResultItem {
   error: string;
   privacy?: string;
   thumbnail_attached?: boolean;
+  publish_at?: string;
+  scheduled_native?: boolean;
+  studio_url?: string;
+}
+
+export type ScheduledUploadMode = "youtube_native" | "local_queue";
+export type ScheduledUploadStatus = "scheduled" | "uploading" | "published" | "failed" | "cancelled";
+
+export interface ScheduledUploadItem {
+  id: string;
+  job_id: string;
+  channel_id: ChannelId;
+  platform: SocialPlatform;
+  account_id: string;
+  account_name: string;
+  title: string;
+  description: string;
+  caption: string;
+  tags: string[];
+  privacy: "public" | "unlisted" | "private" | string;
+  scheduled_at: string;
+  scheduled_unix: number;
+  mode: ScheduledUploadMode;
+  status: ScheduledUploadStatus;
+  post_id: string;
+  post_url: string;
+  studio_url?: string;
+  error: string;
+  created_at: number;
+  published_at: number | null;
+  has_video?: boolean;
+  thumbnail_url?: string | null;
+  video_url?: string | null;
+}
+
+export interface ScheduleCounts {
+  scheduled: number;
+  published_today: number;
+  failed: number;
+  total: number;
 }
 
 export interface StudioJob {
@@ -1044,6 +1084,55 @@ export const api = {
       metrics: JobMetrics;
       publish_history: PublishResultItem[];
     }>(`/api/publish/jobs/${jobId}`, jsonInit(payload)),
+  listScheduledUploads: (params?: { channel_id?: string; status?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.channel_id) q.set("channel_id", params.channel_id);
+    if (params?.status) q.set("status", params.status);
+    const qs = q.toString();
+    return req<{ items: ScheduledUploadItem[]; counts: ScheduleCounts }>(
+      `/api/publish/schedule${qs ? `?${qs}` : ""}`,
+    );
+  },
+  createScheduledUpload: (payload: {
+    job_id: string;
+    platforms: SocialPlatform[];
+    account_ids?: string[];
+    youtube_title?: string;
+    youtube_description?: string;
+    youtube_tags?: string[];
+    youtube_privacy?: "public" | "unlisted" | "private";
+    instagram_caption?: string;
+    scheduled_at?: string;
+    auto_space?: boolean;
+    gap_minutes?: number;
+    use_native_schedule?: boolean;
+  }) =>
+    req<{ ok: boolean; items: ScheduledUploadItem[] }>("/api/publish/schedule", jsonInit(payload)),
+  updateScheduledUpload: (
+    itemId: string,
+    payload: {
+      scheduled_at?: string;
+      title?: string;
+      description?: string;
+      caption?: string;
+      tags?: string[];
+      privacy?: string;
+    },
+  ) =>
+    req<{ ok: boolean; item: ScheduledUploadItem }>(`/api/publish/schedule/${encodeURIComponent(itemId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  publishScheduledNow: (itemId: string) =>
+    req<{ ok: boolean; item: ScheduledUploadItem }>(
+      `/api/publish/schedule/${encodeURIComponent(itemId)}/publish-now`,
+      { method: "POST" },
+    ),
+  deleteScheduledUpload: (itemId: string) =>
+    req<{ deleted: boolean; id: string }>(`/api/publish/schedule/${encodeURIComponent(itemId)}`, {
+      method: "DELETE",
+    }),
 
   // --- feature #5: viral clipper
   clipperLayouts: () => req<{ layouts: ClipperLayoutSpec[] }>("/api/clipper/layouts"),

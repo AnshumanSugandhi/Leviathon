@@ -6,10 +6,12 @@ import {
   type ChannelId,
   type PublishPack,
   type PublishResultItem,
+  type ScheduledUploadItem,
   type SocialAccount,
   type SocialPlatform,
   type StudioJob,
 } from "../api/client";
+import { istInputToUtcIso, presetIstInput, formatIstDisplay } from "../utils/scheduleTime";
 import { Btn, Field, Pill, Spinner } from "./ui";
 
 interface Props {
@@ -55,6 +57,11 @@ export const PublishModal: React.FC<Props> = ({ job, seoOverride, onClose, onPub
 
   const [publishing, setPublishing] = useState(false);
   const [results, setResults] = useState<PublishResultItem[] | null>(null);
+  const [publishMode, setPublishMode] = useState<"now" | "schedule">("now");
+  const [autoSpace, setAutoSpace] = useState(false);
+  const [scheduledTime, setScheduledTime] = useState(() => presetIstInput(13, 0, false));
+  const [useNativeYt, setUseNativeYt] = useState(true);
+  const [scheduledItems, setScheduledItems] = useState<ScheduledUploadItem[] | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -105,7 +112,41 @@ export const PublishModal: React.FC<Props> = ({ job, seoOverride, onClose, onPub
 
     setPublishing(true);
     setResults(null);
+    setScheduledItems(null);
     try {
+      if (publishMode === "schedule") {
+        const res = await api.createScheduledUpload({
+          job_id: job.id,
+          platforms,
+          account_ids: accountIds,
+          youtube_title: ytTitle.trim(),
+          youtube_description: ytDesc.trim(),
+          youtube_tags: ytTags
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean),
+          youtube_privacy: ytPrivacy,
+          instagram_caption: igCaption.trim(),
+          scheduled_at: autoSpace ? "auto_space" : istInputToUtcIso(scheduledTime),
+          auto_space: autoSpace,
+          gap_minutes: 240,
+          use_native_schedule: useNativeYt,
+        });
+        setScheduledItems(res.items || []);
+        window.dispatchEvent(new Event("leviation:schedule-updated"));
+        const okCount = (res.items || []).filter((x) => x.status !== "failed").length;
+        const failCount = (res.items || []).filter((x) => x.status === "failed").length;
+        if (okCount > 0 && failCount === 0) {
+          notify(`Scheduled ${okCount} upload(s) cleanly!`, "ok");
+        } else if (okCount > 0) {
+          notify(`Scheduled ${okCount}, failed ${failCount}.`, "info");
+        } else {
+          notify(res.items?.[0]?.error || "Schedule failed.", "err");
+        }
+        onPublished?.();
+        return;
+      }
+
       const res = await api.publishJob(job.id, {
         platforms,
         account_ids: accountIds,
@@ -284,7 +325,141 @@ export const PublishModal: React.FC<Props> = ({ job, seoOverride, onClose, onPub
                 <textarea rows={3} value={igCaption} onChange={(e) => setIgCaption(e.target.value)} />
               </Field>
             )}
+
+            <div
+              style={{
+                marginTop: 12,
+                padding: 12,
+                borderRadius: 10,
+                border: "1px solid var(--line)",
+                background: "var(--bg)",
+              }}
+            >
+              <div className="row-between" style={{ marginBottom: publishMode === "schedule" ? 10 : 0, gap: 8, flexWrap: "wrap" }}>
+                <span className="tiny" style={{ fontWeight: 650 }}>Release Timing</span>
+                <div className="toggle">
+                  <button
+                    type="button"
+                    className={publishMode === "now" ? "active" : ""}
+                    onClick={() => setPublishMode("now")}
+                  >
+                    Publish Now
+                  </button>
+                  <button
+                    type="button"
+                    className={publishMode === "schedule" ? "active" : ""}
+                    onClick={() => setPublishMode("schedule")}
+                  >
+                    Schedule for Later
+                  </button>
+                </div>
+              </div>
+
+              {publishMode === "schedule" && (
+                <div style={{ display: "grid", gap: 10 }}>
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="chip"
+                      onClick={() => {
+                        setAutoSpace(false);
+                        setScheduledTime(presetIstInput(13, 0, false));
+                      }}
+                    >
+                      1:00 PM IST
+                    </button>
+                    <button
+                      type="button"
+                      className="chip"
+                      onClick={() => {
+                        setAutoSpace(false);
+                        setScheduledTime(presetIstInput(19, 0, false));
+                      }}
+                    >
+                      7:00 PM IST
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip ${autoSpace ? "active" : ""}`}
+                      onClick={() => setAutoSpace((v) => !v)}
+                    >
+                      Auto-Space +4h
+                    </button>
+                  </div>
+
+                  {!autoSpace ? (
+                    <Field label="Scheduled Date & Time (IST · Asia/Kolkata)">
+                      <input
+                        type="datetime-local"
+                        value={scheduledTime}
+                        onChange={(e) => setScheduledTime(e.target.value)}
+                      />
+                    </Field>
+                  ) : (
+                    <div className="tiny">
+                      Will automatically pick the next free slot (+4h gap, max 3 posts/day per account).
+                    </div>
+                  )}
+
+                  {useYt && ytAccounts.length > 0 && (
+                    <label className="row" style={{ gap: 8, cursor: "pointer", fontSize: 12.5 }}>
+                      <input
+                        type="checkbox"
+                        style={{ width: "auto" }}
+                        checked={useNativeYt}
+                        onChange={(e) => setUseNativeYt(e.target.checked)}
+                      />
+                      <span>Use YouTube Native Schedule (publishes even when PC is off)</span>
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
           </>
+        )}
+
+        {scheduledItems && (
+          <div style={{ marginTop: 12, marginBottom: 12 }}>
+            {scheduledItems.map((it) => (
+              <div
+                key={it.id}
+                className="row-between"
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--line)",
+                  background: "var(--bg)",
+                  marginBottom: 6,
+                }}
+              >
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <Pill tone={it.status === "failed" ? "err" : "ok"}>{it.platform}</Pill>
+                  <span style={{ fontSize: 12.5 }}>{it.account_name}</span>
+                  <span className="tiny">
+                    {it.mode === "youtube_native" ? "Native Scheduled" : "Local Queue"} · {formatIstDisplay(it.scheduled_at)}
+                  </span>
+                  {it.error && <span className="tiny" style={{ color: "var(--bad)" }}>{it.error}</span>}
+                </div>
+                <div className="row" style={{ gap: 6 }}>
+                  {it.post_url && (
+                    <a className="btn btn-ok btn-sm" href={it.post_url} target="_blank" rel="noreferrer">
+                      YouTube ↗
+                    </a>
+                  )}
+                  <Btn
+                    variant="ghost"
+                    sm
+                    onClick={() => {
+                      onClose();
+                      navigate("/uploads");
+                    }}
+                  >
+                    Queue →
+                  </Btn>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
 
         {/* Upload Results */}
@@ -344,8 +519,10 @@ export const PublishModal: React.FC<Props> = ({ job, seoOverride, onClose, onPub
               >
                 {publishing ? (
                   <>
-                    <Spinner /> Uploading…
+                    <Spinner /> {publishMode === "schedule" ? "Scheduling…" : "Uploading…"}
                   </>
+                ) : publishMode === "schedule" ? (
+                  "Confirm Schedule"
                 ) : (
                   "Publish Now"
                 )}

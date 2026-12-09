@@ -294,6 +294,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [words, setWords] = useState<Array<{ w: string; s: number; e: number; speaker?: string }>>([]);
   const [audioBust, setAudioBust] = useState(() => Date.now());
   const [retakingIdx, setRetakingIdx] = useState<number | null>(null);
+  const [isCustomVo, setIsCustomVo] = useState(false);
   const customVoInputRef = useRef<HTMLInputElement | null>(null);
   const [directorScore, setDirectorScore] = useState<DirectorScore>({ ...DEFAULT_SCORE });
   const [scoreDirty, setScoreDirty] = useState(false);
@@ -497,6 +498,12 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (o.tts_engine === "edge" || o.tts_engine === "elevenlabs") {
       setTtsEngine(o.tts_engine);
     }
+    const jobVoiceEngine = String(activeJob.layers?.voice?.engine || "");
+    if (o.tts_engine === "custom_vo" || jobVoiceEngine.startsWith("custom-vo")) {
+      setIsCustomVo(true);
+    } else if (o.tts_engine === "edge" || o.tts_engine === "elevenlabs") {
+      setIsCustomVo(false);
+    }
     if (
       o.render_mode === "auto" ||
       o.render_mode === "local" ||
@@ -560,6 +567,10 @@ export const StudioWorkspace: React.FC<Props> = ({
     setMasterAudioUrl(job.has_master ? `/api/jobs/${job.id}/assets/voice_master.wav` : "");
     setVoiceEngine(String(job.layers?.voice?.engine || ""));
     setVoiceDuration(Number(job.layers?.voice?.duration || 0));
+    setIsCustomVo(
+      job.options?.tts_engine === "custom_vo" ||
+        String(job.layers?.voice?.engine || "").startsWith("custom-vo"),
+    );
     setBlueprint(job.blueprint || null);
     setBlueprintDirty(false);
     setSelectedShotIdx(0);
@@ -600,6 +611,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setMasterAudioUrl("");
     setVoiceEngine("");
     setVoiceDuration(0);
+    setIsCustomVo(false);
     setWordsCount(0);
     setWords([]);
     setBlueprint(null);
@@ -872,6 +884,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       setVoiceDuration(res.duration || 0);
       setWords(res.words || []);
       setWordsCount((res.words || []).length);
+      setIsCustomVo(true);
       setAudioBust(Date.now());
       onRefreshJobs?.();
       notify(`Synthesized ${res.scenes} scenes (${fmtTime(res.duration)}) via ${res.engine}.`, "ok");
@@ -902,6 +915,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       setVoiceDuration(res.duration || 0);
       setWords(res.words || []);
       setWordsCount((res.words || []).length);
+      setIsCustomVo(true);
       setAudioBust(Date.now());
       onRefreshJobs?.();
       notify(`Scene ${idx + 1} retaken (${res.engine}) · master re-stitched.`, "ok");
@@ -931,6 +945,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       setVoiceDuration(res.duration || 0);
       setWords(res.words || []);
       setWordsCount((res.words || []).length);
+      setIsCustomVo(true);
       setAudioBust(Date.now());
       onRefreshJobs?.();
       notify(`Custom VO loaded (${fmtTime(res.duration)}) · ${(res.words || []).length} words (${res.engine}).`, "ok");
@@ -2133,32 +2148,31 @@ export const StudioWorkspace: React.FC<Props> = ({
             <div className="row" style={{ flexWrap: "wrap", gap: 12 }}>
               <div>
                 <label className="field">Voice Engine</label>
-                <div className="row" style={{ flexWrap: "wrap", gap: 7 }}>
-                  {(
-                    [
-                      { id: "elevenlabs", label: "ElevenLabs API" },
-                      { id: "edge", label: "Edge-TTS (Fast Draft)" },
-                    ] as const
-                  ).map((eng) => (
-                    <button
-                      key={eng.id}
-                      type="button"
-                      className={`chip ${ttsEngine === eng.id ? "active" : ""}`}
-                      onClick={() => setTtsEngine(eng.id)}
-                    >
-                      {eng.label}
-                    </button>
-                  ))}
-                </div>
+                {isCustomVo ? (
+                  <div className="row" style={{ gap: 8, alignItems: "center", minHeight: 34 }}>
+                    <Pill tone="ok">Custom VO Active (Groq Whisper Synced)</Pill>
+                  </div>
+                ) : (
+                  <div className="row" style={{ flexWrap: "wrap", gap: 7 }}>
+                    {(
+                      [
+                        { id: "elevenlabs", label: "ElevenLabs API" },
+                        { id: "edge", label: "Edge-TTS (Fast Draft)" },
+                      ] as const
+                    ).map((eng) => (
+                      <button
+                        key={eng.id}
+                        type="button"
+                        className={`chip ${ttsEngine === eng.id ? "active" : ""}`}
+                        onClick={() => setTtsEngine(eng.id)}
+                      >
+                        {eng.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="row" style={{ alignSelf: "flex-end", gap: 8, flexWrap: "wrap" }}>
-                <Btn
-                  variant="primary"
-                  onClick={handleSynthesizeAll}
-                  disabled={busyAction !== "" || isRunning || scenes.length === 0}
-                >
-                  {busyAction === "voice_all" ? <Spinner /> : "Synthesize All Scenes"}
-                </Btn>
                 <input
                   ref={customVoInputRef}
                   type="file"
@@ -2166,14 +2180,34 @@ export const StudioWorkspace: React.FC<Props> = ({
                   style={{ display: "none" }}
                   onChange={handleUploadCustomVo}
                 />
-                <Btn
-                  variant="ghost"
-                  onClick={() => customVoInputRef.current?.click()}
-                  disabled={busyAction !== "" || isRunning || scenes.length === 0}
-                  title="Upload your own ElevenLabs / mic recording and auto-align words with Groq Whisper"
-                >
-                  {busyAction === "upload_vo" ? <Spinner /> : "Upload Custom VO (.mp3/.wav)"}
-                </Btn>
+                {!isCustomVo ? (
+                  <>
+                    <Btn
+                      variant="primary"
+                      onClick={handleSynthesizeAll}
+                      disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                    >
+                      {busyAction === "voice_all" ? <Spinner /> : "Synthesize All Scenes"}
+                    </Btn>
+                    <Btn
+                      variant="ghost"
+                      onClick={() => customVoInputRef.current?.click()}
+                      disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                      title="Upload your own ElevenLabs / mic recording and auto-align words with Groq Whisper"
+                    >
+                      {busyAction === "upload_vo" ? <Spinner /> : "Upload Custom VO (.mp3/.wav)"}
+                    </Btn>
+                  </>
+                ) : (
+                  <Btn
+                    variant="primary"
+                    onClick={() => customVoInputRef.current?.click()}
+                    disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                    title="Upload a replacement .mp3/.wav recording without overwriting with Edge-TTS"
+                  >
+                    {busyAction === "upload_vo" ? <Spinner /> : "Replace Custom VO"}
+                  </Btn>
+                )}
               </div>
               {masterAudioUrl && (
                 <div className="row" style={{ marginLeft: "auto", gap: 10 }}>

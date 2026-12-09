@@ -28,6 +28,8 @@ interface StudioContextValue {
   activeJobId: string;
   setActiveJobId: (id: string) => void;
   activeJobsCount: number;
+  scheduledUploadsCount: number;
+  refreshScheduleCount: () => Promise<void>;
   theme: ThemeId;
   setTheme: (theme: ThemeId) => void;
   showRemoteGpu: boolean;
@@ -47,6 +49,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeJobId, setActiveJobId] = useState<string>(() => localStorage.getItem("leviathon.job") || "");
   const [theme, setTheme] = useState<ThemeId>(() => readStoredTheme());
   const [showRemoteGpu, setShowRemoteGpuState] = useState<boolean>(() => readShowRemoteGpu());
+  const [scheduledUploadsCount, setScheduledUploadsCount] = useState<number>(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
 
@@ -83,12 +86,29 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
+  const refreshScheduleCount = useCallback(async () => {
+    try {
+      const res = await api.listScheduledUploads();
+      setScheduledUploadsCount(res.counts?.scheduled || 0);
+    } catch {
+      /* backend offline */
+    }
+  }, []);
+
   useEffect(() => {
     refreshSkills();
     refreshJobs();
+    refreshScheduleCount();
     const jobTimer = setInterval(refreshJobs, 3000);
-    return () => clearInterval(jobTimer);
-  }, [refreshJobs, refreshSkills]);
+    const schedTimer = setInterval(refreshScheduleCount, 15000);
+    const onSchedUpdated = () => refreshScheduleCount();
+    window.addEventListener("leviation:schedule-updated", onSchedUpdated);
+    return () => {
+      clearInterval(jobTimer);
+      clearInterval(schedTimer);
+      window.removeEventListener("leviation:schedule-updated", onSchedUpdated);
+    };
+  }, [refreshJobs, refreshSkills, refreshScheduleCount]);
 
   useEffect(() => {
     try {
@@ -142,6 +162,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeJobId,
         setActiveJobId,
         activeJobsCount,
+        scheduledUploadsCount,
+        refreshScheduleCount,
         theme,
         setTheme,
         showRemoteGpu,

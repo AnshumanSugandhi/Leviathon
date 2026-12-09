@@ -1,6 +1,8 @@
 """Leviathon Studio v3.0 — Clean Modular FastAPI Application Entrypoint."""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,11 +10,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from .api.routes import assets, clipper, colab, editor, publish, settings as settings_routes, skills, studio, watermark, worker
 from .core.config import active_worker_kind, get_worker_url, settings
 from .core.jobs import job_store
+from .core.upload_scheduler import start_scheduler
 from .engines.remotion_3d.renderer import QUALITY_SCALES
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    start_scheduler()
+    yield
+
 
 app = FastAPI(
     title="Leviathon Studio v3.0",
     version=settings.app_version,
+    lifespan=lifespan,
     description=(
         "Multi-Channel 5-Layer AI Short-Form Studio: Composable Skills, Kaggle/Colab GPU rendering, "
         "Watermark Remover, and post-render Frame Editor."

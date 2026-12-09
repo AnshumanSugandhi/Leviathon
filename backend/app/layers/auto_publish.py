@@ -36,6 +36,7 @@ def publish_job(
     youtube_privacy: str = "unlisted",
     instagram_caption: str | None = None,
     request_origin: str = "",
+    publish_at_iso: str | None = None,
 ) -> dict[str, Any]:
     """Upload a rendered job to selected YouTube and/or Instagram accounts and persist results."""
     job = job_store.get(job_id)
@@ -85,6 +86,8 @@ def publish_job(
         or {"views": 0, "likes": 0, "comments": 0, "shares": 0, "youtube_url": "", "instagram_url": ""}
     )
 
+    clean_publish_at = str(publish_at_iso or "").strip() or None
+
     for acc in targets:
         plat = acc["platform"]
         entry: dict[str, Any] = {
@@ -100,16 +103,22 @@ def publish_job(
         }
         try:
             if plat == "youtube":
+                eff_privacy = "private" if clean_publish_at else privacy
                 post_id, url = social_accounts.youtube_upload(
                     acc=acc,
                     path=mp4,
                     title=title,
                     description=desc,
                     tags=tags,
-                    privacy=privacy,
+                    privacy=eff_privacy,
                     is_short=True,
+                    publish_at_iso=clean_publish_at,
                 )
-                entry["privacy"] = privacy
+                entry["privacy"] = eff_privacy
+                if clean_publish_at:
+                    entry["publish_at"] = clean_publish_at
+                    entry["scheduled_native"] = True
+                    entry["studio_url"] = f"https://studio.youtube.com/video/{post_id}/edit"
                 if thumb is not None:
                     ok_thumb, thumb_err = social_accounts.youtube_set_thumbnail(acc, post_id, thumb)
                     entry["thumbnail_attached"] = ok_thumb
