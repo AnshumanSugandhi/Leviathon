@@ -26,6 +26,7 @@ from ...core.media import (
 )
 from .. import worker_client
 from . import director
+from .schema import merge_cast_roster
 
 QUALITY_SCALES = {"draft": settings.draft_scale, "hd": settings.hd_scale}
 
@@ -51,6 +52,16 @@ DEFAULT_FX_CONFIG: dict[str, Any] = {
     "flashOnCuts": False,
     "impactShake": True,
 }
+
+
+def _with_persisted_cast(blueprint: dict[str, Any]) -> dict[str, Any]:
+    """Overlay the saved Cast Roster before any full render so custom wardrobe actually ships."""
+    try:
+        from ...api.routes.assets import get_persisted_cast_map
+
+        return merge_cast_roster(blueprint, get_persisted_cast_map())
+    except Exception:
+        return blueprint
 
 
 def scale_for(quality: str) -> float:
@@ -264,6 +275,7 @@ def _write_props(
     bgm_wav: Path | None = None,
 ) -> Path:
     """Write remotion_props.json + mix.wav from a validated blueprint and word timeline."""
+    blueprint = _with_persisted_cast(blueprint)
     job_dir = Path(job_dir)
     props_file = job_dir / "remotion_props.json"
     caption = dict(DEFAULT_CAPTION_CONFIG)
@@ -433,6 +445,7 @@ def render_blueprint(
         blueprint = sync_episode_to_voiceovers(
             blueprint, list(voiceovers or []), probed_dur, aligner=aligner,
         )
+    blueprint = _with_persisted_cast(blueprint)
     fps = max(1, int(blueprint.get("fps") or 30))
     dur_for_audio = max(probed_dur, float(blueprint.get("total_frames") or 900) / float(fps))
     bgm_wav = _ensure_bgm_wav(job_dir, dur_for_audio, bgm_path)
@@ -475,6 +488,11 @@ def render_from_props(
         raise RuntimeError("remotion_props.json is missing for this job; run Layer 3 once first.")
     props = json.loads(props_file.read_text(encoding="utf-8"))
     blueprint = props.get("blueprint") or {}
+    merged_blueprint = _with_persisted_cast(blueprint)
+    if merged_blueprint is not blueprint:
+        blueprint = merged_blueprint
+        props["blueprint"] = blueprint
+        props_file.write_text(json.dumps(props, indent=2, ensure_ascii=False), encoding="utf-8")
     raw_mp4 = job_dir / "remotion_raw.mp4"
     final_mp4 = clips_dir / "final.mp4"
     has_mix = (job_dir / "mix.wav").is_file()
@@ -614,6 +632,7 @@ def render_episode(
     blueprint = sync_episode_to_voiceovers(
         blueprint, list(voiceovers or []), total_dur, aligner=aligner,
     )
+    blueprint = _with_persisted_cast(blueprint)
     bgm_wav = _ensure_bgm_wav(job_dir, total_dur, bgm_path)
     if snap_to_beat and bgm_wav and bgm_wav.is_file():
         beats = detect_music_beats(bgm_wav)
@@ -660,6 +679,7 @@ def render_still_frame(
     scale: float = 0.6,
 ) -> Path:
     """Render a single frame PNG of any episode/shot blueprint via `npx remotion still`."""
+    blueprint = _with_persisted_cast(blueprint)
     proj_dir = settings.remotion_dir.resolve()
     if not (proj_dir / "node_modules").is_dir():
         raise RuntimeError(

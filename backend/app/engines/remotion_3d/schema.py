@@ -6,9 +6,9 @@ models only need to output a validated JSON EpisodeBlueprint.
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from ...core.config import REPO_ROOT
@@ -26,9 +26,18 @@ BUILTIN_PROPS: list[str] = [
     "stack_of_files",
 ]
 
+VISUAL_STYLES = (
+    "roundfolk_3d", "deadlock_2d", "chat_story", "versus_split", "evidence_board", "creator_motion",
+    "card_3d", "pov_toon_3d",
+)
+LIGHTING_MODES = ("normal", "dim_amber", "blackout_flashlight", "red_alert")
+POV_ACTIONS = ("none", "hold_flashlight", "hold_phone", "hold_radio", "grab_handle", "reach_out")
+SPEAKER_ROLES = ("partner", "protagonist", "radio", "narrator")
+HUD_TONES = ("red", "amber", "cyan")
+
 
 def get_available_props() -> list[str]:
-    """Return built-in procedural prop keys plus any custom .glb filenames in public/props/."""
+    """Return built-in procedural keys plus custom GLBs and 2D sprites in public/props/."""
     seen: list[str] = list(BUILTIN_PROPS)
     seen_set = set(seen)
     props_dir = REPO_ROOT / "engines" / "remotion-3d" / "public" / "props"
@@ -38,6 +47,14 @@ def get_available_props() -> list[str]:
             if stem and stem not in seen_set:
                 seen.append(stem)
                 seen_set.add(stem)
+        sprites_dir = props_dir / "sprites"
+        if sprites_dir.is_dir():
+            for pattern in ("*.png", "*.svg"):
+                for p in sorted(sprites_dir.glob(pattern)):
+                    key = p.name.strip().lower()
+                    if key and key not in seen_set:
+                        seen.append(key)
+                        seen_set.add(key)
     return seen
 
 
@@ -87,6 +104,16 @@ ASSET_CATALOG = {
             "anchors": ["workbench", "chalkboard", "window_side", "doorway"],
             "default_light": "golden",
         },
+        "bunker_room": {
+            "desc": "Compact survival bunker with a sealed steel door, supply shelves, a radio table, and an illuminated exit sign.",
+            "anchors": ["room_center", "steel_door", "supply_shelves", "radio_table", "exit_sign"],
+            "default_light": "day",
+        },
+        "dark_apartment": {
+            "desc": "Dark residential apartment with a living room, narrow hallway, front door, window side, and a small side table.",
+            "anchors": ["living_room", "hallway", "front_door", "window_side", "side_table"],
+            "default_light": "golden",
+        },
         "stage_plaza": {
             "desc": "Open cobblestone town plaza with stone steps, flagpole, and crowd gathering space.",
             "anchors": ["plaza_center", "steps_top", "crowd_front", "flagpole"],
@@ -94,6 +121,11 @@ ASSET_CATALOG = {
         },
     },
     "lighting_presets": ["day", "golden"],
+    "visual_styles": list(VISUAL_STYLES),
+    "lighting_modes": list(LIGHTING_MODES),
+    "pov_actions": list(POV_ACTIONS),
+    "speaker_roles": list(SPEAKER_ROLES),
+    "hud_tones": list(HUD_TONES),
     "expressions": [
         "neutral", "smug", "proud", "curious", "worried", "nervous", "scared",
         "shocked", "panicked", "deadpan", "happy", "angry", "stern",
@@ -123,7 +155,6 @@ DEFAULT_DIRECTOR_SCORE: dict[str, str] = {
 }
 
 DIRECTOR_SCORE_KEYS = ("light", "texture", "depth", "motion", "effects", "sound")
-VISUAL_STYLES = ("roundfolk_3d", "deadlock_2d", "chat_story", "versus_split", "evidence_board", "creator_motion")
 
 
 def normalize_director_score(raw_score: Any) -> dict[str, str]:
@@ -272,32 +303,93 @@ _ALLOWED_ACCESSORIES = {"glasses", "sunglasses", "tie", "lanyard", "headphones",
 
 def _clean_cast_member(c: dict[str, Any]) -> dict[str, Any]:
     cid = str(c.get("id") or "").strip().lower()
-    outfit_style = str(c.get("outfit_style") or "tshirt").strip().lower()
-    if outfit_style not in _ALLOWED_OUTFIT_STYLES:
-        outfit_style = "tshirt"
-    hair_style = str(c.get("hair_style") or "none").strip().lower()
-    if hair_style not in _ALLOWED_HAIR_STYLES:
-        hair_style = "none"
+    outfit_style = str(c.get("outfit_style") or "").strip().lower()
+    if outfit_style and outfit_style not in _ALLOWED_OUTFIT_STYLES:
+        outfit_style = ""
+    hair_style = str(c.get("hair_style") or "").strip().lower()
+    if hair_style and hair_style not in _ALLOWED_HAIR_STYLES:
+        hair_style = ""
+    raw_acc = c.get("accessories")
     accs = [
         str(a).strip().lower()
-        for a in (c.get("accessories") or [])
+        for a in (raw_acc if isinstance(raw_acc, list) else [])
         if str(a).strip().lower() in _ALLOWED_ACCESSORIES
     ]
-    out = {
+    out: dict[str, Any] = {
         "id": cid,
         "name": str(c.get("name") or _DEFAULT_CAST_NAMES.get(cid) or cid.replace("_", " ").title())[:40],
         "role": str(c.get("role") or "narrator")[:40],
-        "outfit_style": outfit_style,
-        "outfit_color": str(c.get("outfit_color") or "#C84B31")[:16],
-        "accent_color": str(c.get("accent_color") or "#FACC15")[:16],
-        "hair_style": hair_style,
-        "hair_color": str(c.get("hair_color") or "#1c1917")[:16],
-        "hat": str(c.get("hat") or hair_style or "none")[:24],
-        "accessories": list(dict.fromkeys(accs)),
         "voice_id": str(c.get("voice_id") or "")[:64],
         "scale": max(0.75, min(1.3, float(c.get("scale") or 1.0))),
     }
+    # Never stamp invented wardrobe defaults here. Missing outfit/hair keys are resolved later from
+    # the persisted Cast Roster first, then from the role-based Roundfolk fallbacks in the engine.
+    if outfit_style:
+        out["outfit_style"] = outfit_style
+    outfit_color = str(c.get("outfit_color") or "").strip()
+    if outfit_color:
+        out["outfit_color"] = outfit_color[:16]
+    accent_color = str(c.get("accent_color") or "").strip()
+    if accent_color:
+        out["accent_color"] = accent_color[:16]
+    if hair_style:
+        out["hair_style"] = hair_style
+    hair_color = str(c.get("hair_color") or "").strip()
+    if hair_color:
+        out["hair_color"] = hair_color[:16]
+    hat = str(c.get("hat") or "").strip().lower()
+    if hat:
+        out["hat"] = hat[:24]
+    if isinstance(raw_acc, list):
+        out["accessories"] = list(dict.fromkeys(accs))
     return out
+
+
+# Wardrobe/identity fields that the persisted Cast Roster owns. Engine role stays with the
+# director blueprint because roster roles are descriptive labels, not actor roles.
+CAST_ROSTER_MERGE_KEYS = (
+    "name",
+    "outfit_style",
+    "outfit_color",
+    "accent_color",
+    "hair_style",
+    "hair_color",
+    "hat",
+    "accessories",
+    "voice_id",
+    "scale",
+)
+
+
+def merge_cast_roster(blueprint: dict[str, Any], roster: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
+    """Overlay persisted Cast Roster wardrobe onto an episode blueprint's cast without mutating it."""
+    if not isinstance(blueprint, dict) or not roster:
+        return blueprint
+    cast = blueprint.get("cast")
+    if not isinstance(cast, list) or not cast:
+        return blueprint
+    merged_cast: list[Any] = []
+    changed = False
+    for member in cast:
+        if not isinstance(member, dict):
+            merged_cast.append(member)
+            continue
+        cid = str(member.get("id") or "").strip().lower()
+        saved = roster.get(cid)
+        if not saved:
+            merged_cast.append(member)
+            continue
+        merged = dict(member)
+        for key in CAST_ROSTER_MERGE_KEYS:
+            value = saved.get(key)
+            if value is None or value == "" or value == []:
+                continue
+            merged[key] = value
+            changed = True
+        merged_cast.append(merged)
+    if not changed:
+        return blueprint
+    return {**blueprint, "cast": merged_cast}
 
 
 DEFAULT_CONTRAST_CAST = [

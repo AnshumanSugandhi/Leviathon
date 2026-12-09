@@ -1532,6 +1532,10 @@ def api_render_still(req: RenderStillRequest):
             frame_idx = (a + b) // 2
 
         blueprint = dict(blueprint)
+        from .assets import get_persisted_cast_map
+        from ...engines.remotion_3d.schema import merge_cast_roster
+
+        blueprint = merge_cast_roster(blueprint, get_persisted_cast_map())
         chosen_vs = str(req.visual_style or req.style or blueprint.get("visual_style") or blueprint.get("style") or "roundfolk_3d")
         blueprint["visual_style"] = chosen_vs
         blueprint["set_id"] = _map_still_set(str(blueprint.get("set_id") or "office_interior"))
