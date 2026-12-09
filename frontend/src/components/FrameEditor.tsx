@@ -275,6 +275,7 @@ export const FrameEditor: React.FC<Props> = ({
       action: leadActor?.action || "talk",
       style: blueprintDraft?.style || "roundfolk_3d",
       camera_preset: bpShot?.camera_preset || "medium_two_shot",
+      props: bpShot?.props || [],
     });
     if (bpShot?.light === "golden") setStageLight("golden");
     else setStageLight("day");
@@ -654,6 +655,7 @@ export const FrameEditor: React.FC<Props> = ({
                       ...sh,
                       set_id: patch.set_id ?? sh.set_id,
                       camera_preset: patch.camera_preset ?? sh.camera_preset,
+                      props: patch.props ?? sh.props,
                       actors: sh.actors?.length
                         ? sh.actors.map((a, idx2) =>
                             idx2 === 0
@@ -683,6 +685,7 @@ export const FrameEditor: React.FC<Props> = ({
                 camera_preset={stageComp.camera_preset}
                 light={stageLight}
                 style={stageComp.style}
+                props={stageComp.props}
                 dialogue={job.script?.scenes?.[activeShotIdx]?.voiceover || job.title}
                 captionFont={caption.fontFamily}
                 highlightColor={caption.highlightColor}

@@ -1086,6 +1086,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         action: activeShotForStage.actors?.[0]?.action || previewComp.action,
         style: blueprint?.style || previewComp.style,
         camera_preset: activeShotForStage.camera_preset || previewComp.camera_preset,
+        props: activeShotForStage.props || previewComp.props,
       }
     : previewComp;
 
@@ -1150,7 +1151,7 @@ export const StudioWorkspace: React.FC<Props> = ({
               }
             : a,
         );
-        return { ...sh, set_id: nextSet, camera_preset: nextCam, actors };
+        return { ...sh, set_id: nextSet, camera_preset: nextCam, actors, props: patch.props ?? sh.props };
       });
       return { ...prev, style: nextStyle, shots };
     });
@@ -2906,7 +2907,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 }
                 captionFont={caption.fontFamily}
                 highlightColor={caption.highlightColor}
-                props={activeShotForStage?.props}
+                props={stageComposition.props}
                 director_score={directorScore}
                 jobId={activeJob?.blueprint?.shots?.length ? studioJobId : undefined}
                 shotIndex={selectedShotIdx}

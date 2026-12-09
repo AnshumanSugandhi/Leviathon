@@ -15,6 +15,8 @@ import * as THREE from "three";
 import {
   buildSet,
   buildPropWithOptionalGlb,
+  isSpritePropKey,
+  spritePropSrc,
   SET_ANCHORS,
   TABLETOP_PROPS,
   VEHICLE_PROPS,
@@ -33,6 +35,7 @@ import { LIGHTS, LOOK } from "./lights";
 import { resolveGradeParams } from "./grade";
 import { TONE, CHAR } from "./shade";
 import { RoundfolkActor } from "./roundfolk";
+import { SpriteProp } from "./SpriteProp";
 import type {
   EpisodeProps,
   ShotSpec,
@@ -1105,11 +1108,14 @@ const WorldStage: React.FC<WorldStageProps> = ({
   );
 
   const propPlacements = useMemo(() => {
+    type PropPlacement =
+      | { key: string; kind: "mesh"; meshGroup: THREE.Group }
+      | { key: string; kind: "sprite"; position: Vec3; rotationY: number; src: string };
     const keys = (shot.props || [])
       .map((p) => String(p || "").trim().toLowerCase())
       .filter(Boolean)
       .slice(0, 3);
-    if (keys.length === 0) return [];
+    if (keys.length === 0) return [] as PropPlacement[];
     const seen = new Set<string>();
     const uniqueKeys = keys.filter((k) => {
       if (seen.has(k)) return false;
@@ -1125,7 +1131,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       [1.18, 0.28, -0.28],
       [-1.55, -0.85, 0.45],
     ];
-    return uniqueKeys.map((key) => {
+    return uniqueKeys.map<PropPlacement>((key) => {
       if (key === "road") {
         let glbUrl: string | undefined;
         try {
@@ -1136,7 +1142,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
         const roadGroup = buildPropWithOptionalGlb(key, false, glbUrl);
         roadGroup.position.set(focus[0], Math.min(0.01, baseY), focus[2] - 1.6);
         roadGroup.rotation.y = 0;
-        return { key, meshGroup: roadGroup };
+        return { key, kind: "mesh", meshGroup: roadGroup };
       }
 
       const isVehicle = VEHICLE_PROPS.has(key);
@@ -1173,6 +1179,17 @@ const WorldStage: React.FC<WorldStageProps> = ({
           }
         }
       }
+      if (isSpritePropKey(key)) {
+        // Stand cutouts upright at ground level instead of floating like tabletop models.
+        const spriteX = focus[0] + (px - focus[0]) * 0.72;
+        return {
+          key,
+          kind: "sprite",
+          position: [spriteX, py + 0.56, pz] as Vec3,
+          rotationY: rotY,
+          src: spritePropSrc(key),
+        };
+      }
       let glbUrl: string | undefined;
       try {
         glbUrl = staticFile(`props/${key}.glb`);
@@ -1182,7 +1199,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       const meshGroup = buildPropWithOptionalGlb(key, TABLETOP_PROPS.has(key), glbUrl);
       meshGroup.position.set(px, py, pz);
       meshGroup.rotation.y = rotY;
-      return { key, meshGroup };
+      return { key, kind: "mesh", meshGroup };
     });
   }, [shot.props, actorPlacements, focus, setId]);
 
@@ -1250,9 +1267,18 @@ const WorldStage: React.FC<WorldStageProps> = ({
         color={light === "golden" ? "#a5b4fc" : "#bae6fd"}
       />
       <primitive object={setGroup} />
-      {propPlacements.map(({ key, meshGroup }) => (
-        <primitive key={`prop-${key}`} object={meshGroup} />
-      ))}
+      {propPlacements.map((placement) =>
+        placement.kind === "sprite" ? (
+          <SpriteProp
+            key={`prop-${placement.key}`}
+            src={placement.src}
+            position={placement.position}
+            rotationY={placement.rotationY}
+          />
+        ) : (
+          <primitive key={`prop-${placement.key}`} object={placement.meshGroup} />
+        ),
+      )}
       {actorPlacements.map(({ actor, member, position }, idx) => {
         const actorSpeaking =
           Boolean(activeSpeaker) &&

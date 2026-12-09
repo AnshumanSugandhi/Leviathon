@@ -103,6 +103,41 @@ export interface BlueprintHudBadge {
   tone?: "good" | "bad" | "gold" | "info";
 }
 
+/** New styles are explicit while existing/custom backend style IDs remain valid. */
+export type VisualStyle = "card_3d" | "pov_toon_3d" | (string & {});
+export type LightingMode = "normal" | "dim_amber" | "blackout_flashlight" | "red_alert";
+export type PovAction = "none" | "hold_flashlight" | "hold_phone" | "hold_radio" | "grab_handle" | "reach_out";
+export type SpeakerRole = "partner" | "protagonist" | "radio" | "narrator";
+export type EpisodeHudTone = "red" | "amber" | "cyan";
+
+export interface EpisodeHudStatusPill {
+  text: string;
+  tone: EpisodeHudTone;
+}
+
+export interface EpisodeOpeningVoteCard {
+  part_label: string;
+  winning_choice: string;
+  duration_sec: number;
+}
+
+export interface EpisodeEndingPollCard {
+  prompt: string;
+  option_a: string;
+  option_b: string;
+  footer: string;
+  duration_sec: number;
+}
+
+export interface EpisodeHudConfig {
+  enabled: boolean;
+  countdown_label: string;
+  countdown_start_seconds: number;
+  status_pill?: EpisodeHudStatusPill | null;
+  opening_vote_card?: EpisodeOpeningVoteCard | null;
+  ending_poll_card?: EpisodeEndingPollCard | null;
+}
+
 export interface BlueprintShot {
   id: string;
   a: number;
@@ -118,6 +153,13 @@ export interface BlueprintShot {
   foreground_prop?: string;
   props?: string[];
   crowd_mode?: string;
+  visual_style?: VisualStyle;
+  lighting_mode?: LightingMode;
+  pov_action?: PovAction;
+  /** Normalized handheld camera shake intensity (0–1). */
+  camera_shake?: number;
+  speaker_role?: SpeakerRole;
+  set_sign_text?: string;
   actors: BlueprintActor[];
   sfx?: string[];
   beat_note?: string;
@@ -215,6 +257,17 @@ export interface CatalogCameraItem {
   preview_url: string | null;
 }
 
+export type PropAssetType = "glb" | "sprite";
+
+/** A Remotion prop library entry: 3D `.glb` model or 2D `.png`/`.svg` cutout. */
+export interface PropAssetItem {
+  id: string;
+  name: string;
+  type: PropAssetType;
+  url: string;
+  defaultScale: number;
+}
+
 export interface VisualAssetCatalog {
   sets: CatalogSetItem[];
   characters: CatalogCharacterItem[];
@@ -229,7 +282,10 @@ export interface VisualAssetCatalog {
 export interface EpisodeBlueprint {
   title: string;
   set_id: string;
+  /** Legacy style ID retained for backwards compatibility. */
   style?: string;
+  visual_style?: VisualStyle;
+  hud_config?: EpisodeHudConfig;
   fps: number;
   total_frames: number;
   aspect?: string;
@@ -247,6 +303,46 @@ export interface AssetCatalog {
   camera_presets: string[];
   sfx_cues: string[];
   props?: string[];
+}
+
+export interface RenderStillShotOverrides {
+  set_id?: string;
+  camera_preset?: string;
+  light?: string;
+  props?: string[];
+  visual_style?: VisualStyle;
+  lighting_mode?: LightingMode;
+  pov_action?: PovAction;
+  camera_shake?: number;
+  speaker_role?: SpeakerRole;
+  set_sign_text?: string;
+  [key: string]: unknown;
+}
+
+export interface RenderStillRequest {
+  job_id?: string;
+  shot_index?: number;
+  frame?: number;
+  set_id?: string;
+  character_id?: string;
+  cast?: BlueprintCastMember[] | string;
+  action?: string;
+  camera_preset?: string;
+  light?: string;
+  style?: string;
+  visual_style?: VisualStyle;
+  caption_text?: string;
+  font?: string;
+  scale?: number;
+  props?: string[];
+  director_score?: DirectorScore;
+  lighting_mode?: LightingMode;
+  pov_action?: PovAction;
+  camera_shake?: number;
+  speaker_role?: SpeakerRole;
+  set_sign_text?: string;
+  hud_config?: EpisodeHudConfig;
+  shot_overrides?: RenderStillShotOverrides;
 }
 
 export interface PublishPack {
@@ -1025,24 +1121,20 @@ export const api = {
     req<{ deleted: boolean; id: string }>(`/api/assets/cast/${encodeURIComponent(charId)}`, {
       method: "DELETE",
     }),
-  renderStill: (payload: {
-    job_id?: string;
-    shot_index?: number;
-    frame?: number;
-    set_id?: string;
-    character_id?: string;
-    cast?: BlueprintCastMember[] | string;
-    action?: string;
-    camera_preset?: string;
-    light?: string;
-    style?: string;
-    visual_style?: string;
-    caption_text?: string;
-    font?: string;
-    scale?: number;
-    props?: string[];
-    director_score?: DirectorScore;
-  }) =>
+  listProps: () => req<{ props: PropAssetItem[]; count: number }>("/api/assets/props"),
+  uploadProp: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{ ok: boolean; prop: PropAssetItem }>("/api/assets/props/upload", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  deleteProp: (propId: string) =>
+    req<{ deleted: boolean; id: string }>(`/api/assets/props/${encodeURIComponent(propId)}`, {
+      method: "DELETE",
+    }),
+  renderStill: (payload: RenderStillRequest) =>
     req<{ ok: boolean; still_url: string; frame: number; elapsed_s: number }>("/api/render/still", jsonInit(payload)),
 
   // --- frame editor

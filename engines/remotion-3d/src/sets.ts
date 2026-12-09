@@ -634,6 +634,17 @@ export type PropKey = (typeof PROP_KEYS)[number] | string;
 export const VEHICLE_PROPS = new Set(["car", "scooter", "auto_rickshaw"]);
 export const TABLETOP_PROPS = new Set(["laptop", "smartphone", "chai_cup", "coffee_mug", "stack_of_files"]);
 
+/** Sprite-cutout keys carry their extension so the resolver can pick the 2D plane path. */
+export const SPRITE_PROP_RE = /\.(png|svg)$/i;
+
+export function isSpritePropKey(key: string): boolean {
+  return SPRITE_PROP_RE.test(String(key || "").trim());
+}
+
+export function spritePropSrc(key: string): string {
+  return `props/sprites/${String(key || "").trim()}`;
+}
+
 function addCrateStand(g: THREE.Group, h = 0.72) {
   const top = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.75), lam(null, "#8d6241"));
   top.position.y = h - 0.04;

@@ -144,6 +144,7 @@ export const Sidebar: React.FC<{
       badge: needsReviewCount > 0 ? needsReviewCount : undefined,
     },
     { to: "/cast", label: "Cast Studio", icon: icons.cast, group: "create" },
+    { to: "/props", label: "Props Library", icon: icons.library, group: "create" },
     { to: "/clipper", label: "Viral Clipper", icon: icons.clipper, group: "create" },
     {
       to: editorPath,

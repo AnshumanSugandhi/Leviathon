@@ -8,6 +8,7 @@ import { InsightsPage } from "./pages/InsightsPage";
 import { SeriesPage } from "./pages/SeriesPage";
 import { StudioPage } from "./pages/StudioPage";
 import { CastPage } from "./pages/CastPage";
+import { PropsPage } from "./pages/PropsPage";
 import { ClipperPage } from "./pages/ClipperPage";
 import { FrameEditorPage } from "./pages/FrameEditorPage";
 import { LibraryPage } from "./pages/LibraryPage";
@@ -27,6 +28,7 @@ export const App: React.FC = () => (
             <Route path="/studio" element={<StudioPage />} />
             <Route path="/series" element={<SeriesPage />} />
             <Route path="/cast" element={<CastPage />} />
+            <Route path="/props" element={<PropsPage />} />
             <Route path="/clipper" element={<ClipperPage />} />
             <Route path="/editor" element={<FrameEditorPage />} />
             <Route path="/editor/:jobId" element={<FrameEditorPage />} />

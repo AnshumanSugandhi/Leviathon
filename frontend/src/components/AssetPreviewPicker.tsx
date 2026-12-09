@@ -7,13 +7,14 @@ import {
   type CatalogCharacterItem,
   type CatalogSetItem,
   type CatalogStyleItem,
+  type PropAssetItem,
   type VisualAssetCatalog,
 } from "../api/client";
 import { Pill } from "./ui";
 import { drawRoundfolk2d, type Roundfolk2dMember } from "../utils/drawRoundfolk2d";
 import { CastEditorModal } from "./CastEditorModal";
 
-export type PickerTab = "sets" | "characters" | "actions" | "styles" | "cameras";
+export type PickerTab = "sets" | "characters" | "actions" | "styles" | "cameras" | "props";
 
 export interface ShotComposition {
   set_id: string;
@@ -21,6 +22,7 @@ export interface ShotComposition {
   action: string;
   style: string;
   camera_preset: string;
+  props?: string[];
 }
 
 interface Props {
@@ -103,6 +105,26 @@ export const FALLBACK_VISUAL_CATALOG: VisualAssetCatalog = {
       source: "builtin",
       preview_url: null,
     },
+    {
+      id: "bunker_room",
+      label: "Bunker Room",
+      desc: "Concrete survival bunker with a steel door, supplies & radio",
+      anchors: ["room_center", "steel_door", "supply_shelves", "radio_table", "exit_sign"],
+      default_light: "day",
+      palette: ["#111827", "#475569", "#F59E0B", "#DC2626"],
+      source: "builtin",
+      preview_url: null,
+    },
+    {
+      id: "dark_apartment",
+      label: "Dark Apartment",
+      desc: "Shadowy apartment with a hallway, front door & side window",
+      anchors: ["living_room", "hallway", "front_door", "window_side", "side_table"],
+      default_light: "day",
+      palette: ["#080D18", "#1E293B", "#38BDF8", "#F59E0B"],
+      source: "builtin",
+      preview_url: null,
+    },
   ],
   characters: [
     { id: "bunty", name: "Bunty", role: "Protagonist · loud orange", outfit_color: "#E05A36", accessory: "curly hair", hat: "curly", default_voice_id: "ibbx9zDYGvLgtYzRbqqG", preview_url: null },
@@ -127,6 +149,8 @@ export const FALLBACK_VISUAL_CATALOG: VisualAssetCatalog = {
     { id: "versus_split", label: "Versus Split", desc: "Dual-panel VS comparison", badge: "Split", preview_url: null },
     { id: "evidence_board", label: "Evidence Board", desc: "Pinned clues & red string", badge: "Mystery", preview_url: null },
     { id: "stream_clips", label: "Stream Clips", desc: "Facecam-top vertical split", badge: "Clipper", preview_url: null },
+    { id: "card_3d", label: "Card 3D", desc: "Classic layered 3D story cards", badge: "Story", preview_url: null },
+    { id: "pov_toon_3d", label: "POV Toon 3D", desc: "First-person toon suspense with handheld actions", badge: "POV", preview_url: null },
   ],
   cameras: [
     { id: "tracking_side", label: "Tracking Side", desc: "Lateral dolly follow", preview_url: null },
@@ -339,6 +363,7 @@ export const AssetPreviewPicker: React.FC<Props> = ({
 }) => {
   const [tab, setTab] = useState<PickerTab>("sets");
   const [fetched, setFetched] = useState<VisualAssetCatalog | null>(null);
+  const [propItems, setPropItems] = useState<PropAssetItem[]>([]);
   const [hovered, setHovered] = useState("");
   const [localNames, setLocalNames] = useState<Record<string, string>>({});
   const [modalOpen, setModalOpen] = useState(false);
@@ -354,10 +379,21 @@ export const AssetPreviewPicker: React.FC<Props> = ({
       .catch(() => undefined);
   }, []);
 
+  const loadProps = React.useCallback(() => {
+    api
+      .listProps()
+      .then((res) => setPropItems(res.props || []))
+      .catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     if (propCatalog && !fetched) return;
     loadCatalog();
   }, [propCatalog, loadCatalog]);
+
+  useEffect(() => {
+    loadProps();
+  }, [loadProps]);
 
   const cat = fetched || propCatalog || FALLBACK_VISUAL_CATALOG;
 
@@ -368,8 +404,9 @@ export const AssetPreviewPicker: React.FC<Props> = ({
       { id: "actions", label: "Actions", count: cat.actions.length },
       { id: "styles", label: "Styles", count: cat.styles.length },
       { id: "cameras", label: "Camera", count: cat.cameras.length },
+      { id: "props", label: "Props", count: propItems.length },
     ],
-    [cat],
+    [cat, propItems.length],
   );
 
   const renderThumb = (
@@ -433,6 +470,11 @@ export const AssetPreviewPicker: React.FC<Props> = ({
               + New Character
             </button>
           </div>
+        )}
+        {tab === "props" && (
+          <Link to="/props" className="btn btn-sm btn-ghost">
+            Manage Props Library →
+          </Link>
         )}
       </div>
 
@@ -616,6 +658,70 @@ export const AssetPreviewPicker: React.FC<Props> = ({
                 </div>
                 <span className="tiny" style={{ textAlign: "left" }}>
                   {cam.desc}
+                </span>
+              </button>
+            );
+          })}
+        {tab === "props" &&
+          propItems.map((p) => {
+            const selectedProps = value.props || [];
+            const sel = selectedProps.includes(p.id);
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className={`asset-card${sel ? " active" : ""}`}
+                title={p.id}
+                onClick={() => {
+                  const next = sel
+                    ? selectedProps.filter((x) => x !== p.id)
+                    : [...selectedProps, p.id].slice(0, 3);
+                  onChange({ props: next });
+                }}
+              >
+                {p.type === "sprite" ? (
+                  <div
+                    style={{
+                      width: "100%",
+                      height: 76,
+                      borderRadius: 7,
+                      display: "grid",
+                      placeItems: "center",
+                      overflow: "hidden",
+                      background:
+                        "repeating-conic-gradient(rgba(255,255,255,0.06) 0% 25%, rgba(255,255,255,0.02) 0% 50%) 50% / 14px 14px",
+                    }}
+                  >
+                    <img
+                      src={p.url}
+                      alt={p.name}
+                      style={{ maxWidth: "84%", maxHeight: "84%", objectFit: "contain", display: "block" }}
+                    />
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      width: "100%",
+                      height: 76,
+                      borderRadius: 7,
+                      display: "grid",
+                      placeItems: "center",
+                      background: "linear-gradient(135deg, #161B28, #2D3B55)",
+                      border: "1px solid rgba(255,255,255,0.08)",
+                      fontSize: 22,
+                    }}
+                  >
+                    ◈
+                  </div>
+                )}
+                <div className="row-between" style={{ width: "100%", marginTop: 6, gap: 6 }}>
+                  <strong style={{ fontSize: 12, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {p.name}
+                  </strong>
+                  <Pill tone={p.type === "sprite" ? "accent" : undefined}>{p.type.toUpperCase()}</Pill>
+                </div>
+                <span className="tiny" style={{ textAlign: "left", wordBreak: "break-all" }}>
+                  {selectedProps.length >= 3 && !sel ? "3-prop limit · remove one first" : p.id}
                 </span>
               </button>
             );

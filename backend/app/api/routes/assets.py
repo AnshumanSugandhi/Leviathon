@@ -6,12 +6,17 @@ import re
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ...core.config import get_channel_voices, settings
-from ...engines.remotion_3d.schema import ASSET_CATALOG, DEFAULT_DIRECTOR_SCORE, get_available_props
+from ...engines.remotion_3d.schema import (
+    ASSET_CATALOG,
+    BUILTIN_PROPS,
+    DEFAULT_DIRECTOR_SCORE,
+    get_available_props,
+)
 from ...skills import registry
 
 router = APIRouter(prefix="/api/assets", tags=["assets"])
@@ -196,6 +201,95 @@ def get_persisted_cast_map() -> dict[str, dict[str, Any]]:
     return {c["id"]: c for c in get_persisted_cast()}
 
 
+PROP_EXTENSIONS = {".glb": "glb", ".png": "sprite", ".svg": "sprite"}
+MAX_PROP_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+def _props_root() -> Path:
+    return settings.remotion_dir / "public" / "props"
+
+
+def _props_sprites_dir() -> Path:
+    return _props_root() / "sprites"
+
+
+def _prop_item(path: Path, prop_type: str | None = None) -> dict[str, Any]:
+    kind = prop_type or PROP_EXTENSIONS.get(path.suffix.lower(), "glb")
+    if kind == "sprite":
+        prop_id = path.name.lower()
+        name = path.stem.replace("_", " ").replace("-", " ").title()
+        default_scale = 0.9
+    else:
+        prop_id = path.stem.lower()
+        name = path.stem.replace("_", " ").replace("-", " ").title()
+        default_scale = 1.0
+    return {
+        "id": prop_id,
+        "name": name,
+        "type": kind,
+        "url": f"/api/assets/props/file/{prop_id}",
+        "defaultScale": default_scale,
+    }
+
+
+def _list_props() -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    root = _props_root()
+    if root.is_dir():
+        for p in sorted(root.glob("*.glb")):
+            if p.is_file():
+                items.append(_prop_item(p, "glb"))
+    sprites = _props_sprites_dir()
+    if sprites.is_dir():
+        for pattern in ("*.png", "*.svg"):
+            for p in sorted(sprites.glob(pattern)):
+                if p.is_file():
+                    items.append(_prop_item(p, "sprite"))
+    return items
+
+
+def _find_prop_file(prop_id: str) -> tuple[Path, str] | None:
+    raw = str(prop_id or "").strip()
+    if not raw or Path(raw).name != raw or ".." in raw:
+        return None
+    ext = Path(raw).suffix.lower()
+    if ext in (".png", ".svg"):
+        candidate = _props_sprites_dir() / raw
+        if candidate.is_file():
+            return candidate, "sprite"
+        return None
+    candidate = _props_root() / f"{Path(raw).stem}.glb"
+    if candidate.is_file():
+        return candidate, "glb"
+    return None
+
+
+def _prop_in_use(prop_id: str) -> bool:
+    """Block deleting a prop that any saved episode still references."""
+    jobs_root = settings.data_dir / "jobs"
+    if not jobs_root.is_dir():
+        return False
+    for ep in jobs_root.glob("*/*.json"):
+        if ep.name not in ("episode.json", "remotion_props.json"):
+            continue
+        try:
+            data = json.loads(ep.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        blueprint = data.get("blueprint") if isinstance(data, dict) else None
+        candidates = [blueprint] if isinstance(blueprint, dict) else []
+        candidates.append(data if isinstance(data, dict) else {})
+        for bp in candidates:
+            for shot in (bp.get("shots") or []):
+                if not isinstance(shot, dict):
+                    continue
+                if str(shot.get("foreground_prop") or "").strip().lower() == prop_id:
+                    return True
+                if prop_id in {str(p).strip().lower() for p in (shot.get("props") or [])}:
+                    return True
+    return False
+
+
 class CastMemberPayload(BaseModel):
     id: str | None = None
     name: str = Field(..., min_length=1, max_length=40)
@@ -222,6 +316,8 @@ ACTION_CATALOG: list[dict[str, Any]] = [
 
 STYLE_CATALOG: list[dict[str, Any]] = [
     {"id": "roundfolk_3d", "label": "Roundfolk 3D", "desc": "Sculpted 3D characters, ink outlines & two-tone cel shade", "badge": "ChupChaap"},
+    {"id": "card_3d", "label": "Card 3D", "desc": "Layered 3D story cards with the classic actor-card presentation", "badge": "Story"},
+    {"id": "pov_toon_3d", "label": "POV Toon 3D", "desc": "First-person toon suspense with handheld actions and HUD overlays", "badge": "POV"},
     {"id": "deadlock_2d", "label": "Deadlock 2D", "desc": "High-contrast 2D suspense frames & bold Anton typography", "badge": "Deadlock.2D"},
     {"id": "chat_story", "label": "Chat Story", "desc": "Stylized message bubbles over atmospheric motion backdrop", "badge": "Social"},
     {"id": "versus_split", "label": "Versus Split", "desc": "Dual-panel comparison with dramatic divider & score HUD", "badge": "Split"},
@@ -397,3 +493,67 @@ def api_delete_cast_member(char_id: str):
         raise HTTPException(404, f"Character '{char_id}' not found.")
     _save_cast_list(remaining)
     return {"deleted": True, "id": target_id}
+
+
+@router.get("/props")
+def api_list_props():
+    """List 3D GLB models and 2D PNG/SVG cutouts available to Remotion shots."""
+    items = _list_props()
+    return {"props": items, "count": len(items)}
+
+
+@router.post("/props/upload")
+async def api_upload_prop(file: UploadFile = File(...)):
+    """Upload a .glb model or a .png/.svg cutout into the Remotion public props folders."""
+    original = Path(file.filename or "").name
+    ext = Path(original).suffix.lower()
+    if ext not in PROP_EXTENSIONS:
+        raise HTTPException(400, "Only .png, .svg, or .glb prop files are supported.")
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "Uploaded prop file is empty.")
+    if len(data) > MAX_PROP_UPLOAD_BYTES:
+        raise HTTPException(413, "Prop file exceeds the 25 MB limit.")
+
+    is_sprite = PROP_EXTENSIONS[ext] == "sprite"
+    dest_dir = _props_sprites_dir() if is_sprite else _props_root()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    stem = re.sub(r"[^a-z0-9_-]+", "_", Path(original).stem.lower()).strip("_") or "prop"
+    candidate = dest_dir / f"{stem}{ext}"
+    idx = 2
+    while candidate.exists():
+        candidate = dest_dir / f"{stem}_{idx}{ext}"
+        idx += 1
+    candidate.write_bytes(data)
+    return {"ok": True, "prop": _prop_item(candidate, "sprite" if is_sprite else "glb")}
+
+
+@router.get("/props/file/{prop_id}")
+def api_get_prop_file(prop_id: str):
+    found = _find_prop_file(prop_id)
+    if not found:
+        raise HTTPException(404, "Prop not found.")
+    path, kind = found
+    media = {
+        ".glb": "model/gltf-binary",
+        ".png": "image/png",
+        ".svg": "image/svg+xml",
+    }.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "public, max-age=3600"})
+
+
+@router.delete("/props/{prop_id}")
+def api_delete_prop(prop_id: str):
+    target_id = str(prop_id or "").strip().lower()
+    found = _find_prop_file(target_id)
+    if not found:
+        raise HTTPException(404, f"Prop '{prop_id}' not found.")
+    path, kind = found
+    normalized_id = path.name.lower() if kind == "sprite" else path.stem.lower()
+    if normalized_id in BUILTIN_PROPS:
+        raise HTTPException(400, "Built-in procedural props cannot be deleted.")
+    if _prop_in_use(normalized_id):
+        raise HTTPException(409, "Prop is still used by a saved episode. Remove it from those shots first.")
+    path.unlink()
+    return {"deleted": True, "id": normalized_id}

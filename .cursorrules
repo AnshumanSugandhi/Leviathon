@@ -1,0 +1,5 @@
+Read `.context/architecture.md`, `.context/remotion-3d.md`, and `.context/current-state.md` before scanning the repo.
+
+Ignore `node_modules/`, `output/`, `remotion/out/`, `public/assets/`, and lockfiles. Do not read full bundle files.
+
+Stay on `feat/leviathon-studio-v3` unless the user says otherwise. Do not revert or overwrite the dirty/untracked `pov_toon_3d` files listed in `.context/current-state.md`.
