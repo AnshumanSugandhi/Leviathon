@@ -161,7 +161,7 @@ function addPottedPlant(root: THREE.Group, x: number, z: number, scale = 1.0) {
   root.add(g);
 }
 
-function addStreetLamp(root: THREE.Group, x: number, z: number, light: "day" | "golden") {
+function addStreetLamp(root: THREE.Group, x: number, z: number, light: "day" | "golden" | "night") {
   const g = new THREE.Group();
   g.position.set(x, 0.2, z);
   const poleMat = lam(null, "#2c3340");
@@ -227,7 +227,7 @@ function addShopBuilding(
 }
 
 /** Build a stylized 5-stop sky dome on the NOINK layer using untone() so Neutral tone-mapping hits exact target colours. */
-export function buildSkyDome(light: "day" | "golden"): THREE.Mesh {
+export function buildSkyDome(light: "day" | "golden" | "night"): THREE.Mesh {
   const look = LOOK[light];
   const cols = look.sky.c.map((hex) => untone(hex));
   const elev = look.sky.e;
@@ -259,7 +259,7 @@ export function buildSkyDome(light: "day" | "golden"): THREE.Mesh {
   return dome;
 }
 
-function addClouds(root: THREE.Group, light: "day" | "golden") {
+function addClouds(root: THREE.Group, light: "day" | "golden" | "night") {
   const pal = light === "golden" ? CLOUD_GOLD : CLOUD_DAY;
   const positions: [number, number, number, number][] = [
     [-60, 48, -140, 42], [45, 58, -165, 50], [110, 42, -130, 38], [-115, 52, -120, 44],
@@ -275,7 +275,7 @@ function addClouds(root: THREE.Group, light: "day" | "golden") {
 }
 
 /** Build one of the 7 modular Cartoon 3D sets with painted textures and two-tone shading. */
-export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
+export function buildSet(setId: string, light: "day" | "golden" | "night"): THREE.Group {
   const root = new THREE.Group();
   root.add(buildSkyDome(light));
   addClouds(root, light);
@@ -611,7 +611,7 @@ export function buildSet(setId: string, light: "day" | "golden"): THREE.Group {
   return root;
 }
 
-export function applyLightPreset(scene: THREE.Scene, light: "day" | "golden") {
+export function applyLightPreset(scene: THREE.Scene, light: "day" | "golden" | "night" ) {
   const L = LIGHTS[light];
   scene.fog = new THREE.Fog(untone(L.fog), L.fogNear, L.fogFar);
 }

@@ -367,7 +367,7 @@ const DEFAULT_CATALOG: AssetCatalog = {
       default_light: "golden",
     },
   },
-  lighting_presets: ["day", "golden"],
+  lighting_presets: ["day", "golden", "night"],
   expressions: [
     "neutral", "smug", "proud", "curious", "worried", "shocked", "panicked",
     "deadpan", "happy", "angry", "confused", "determined", "relieved", "awkward",
@@ -451,6 +451,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [retakingIdx, setRetakingIdx] = useState<number | null>(null);
   const [isCustomVo, setIsCustomVo] = useState(false);
   const customVoInputRef = useRef<HTMLInputElement | null>(null);
+  const customVideoInputRef = useRef<HTMLInputElement | null>(null);
   const [directorScore, setDirectorScore] = useState<DirectorScore>({ ...DEFAULT_SCORE });
   const [scoreDirty, setScoreDirty] = useState(false);
 
@@ -466,7 +467,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     style: "roundfolk_3d",
     camera_preset: "tracking_side",
   });
-  const [previewLight, setPreviewLight] = useState<"day" | "golden">("day");
+  const [previewLight, setPreviewLight] = useState<"day" | "golden" | "night">("day");
   const [defaultSet, setDefaultSet] = useState<string>("");
   const [defaultLight, setDefaultLight] = useState<string>("");
   const [bulkSet, setBulkSet] = useState<string>("office_interior");
@@ -651,6 +652,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setActivePlaylist(preset.id);
     selectEngine(preset.engineId);
     setDuration(preset.duration);
+    if (preset.id === "deadlock-survival") setChannelId("deadlock");
     if (!notes.trim()) setNotes(preset.notes);
     if (preset.defaultSetId) {
       setDefaultSet(preset.defaultSetId);
@@ -1316,10 +1318,12 @@ export const StudioWorkspace: React.FC<Props> = ({
       }
     : previewComp;
 
-  const stageLight: "day" | "golden" =
-    activeShotForStage?.light === "golden" || (!activeShotForStage && previewLight === "golden")
-      ? "golden"
-      : "day";
+  const stageLight: "day" | "golden" | "night" =
+    activeShotForStage?.light === "night" || (!activeShotForStage && previewLight === "night")
+      ? "night"
+      : activeShotForStage?.light === "golden" || (!activeShotForStage && previewLight === "golden")
+        ? "golden"
+        : "day";
 
   const castNames = useMemo(() => {
     const out: Record<string, string> = {};
@@ -1613,7 +1617,23 @@ export const StudioWorkspace: React.FC<Props> = ({
       setBusyAction("");
     }
   };
-
+  const handleUploadCustomVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusyAction("upload_video");
+    try {
+      const jid = await ensureDraftJob();
+      await api.uploadJobVideo(jid, file);
+      setVideoBust(Date.now());
+      onRefreshJobs?.();
+      notify(`Uploaded "${file.name}" to active job. Ready to publish!`, "ok");
+    } catch (err) {
+      notify(String(err), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
   const handleInstagramPublish = async () => {
     if (!activeJob?.has_video) {
       notify("Render the video in Layer 03 before publishing an Instagram Reel.", "err");
@@ -3293,7 +3313,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 highlightColor={caption.highlightColor}
                 props={stageComposition.props}
                 director_score={directorScore}
-                jobId={activeJob?.blueprint?.shots?.length ? studioJobId : undefined}
+                jobId={blueprint?.shots?.length || activeJob?.blueprint?.shots?.length ? studioJobId : undefined}
                 shotIndex={selectedShotIdx}
                 onToggleLight={(next) => {
                   setPreviewLight(next);
@@ -3506,6 +3526,30 @@ export const StudioWorkspace: React.FC<Props> = ({
                 >
                   {busyAction === "seo" ? <Spinner /> : "Generate SEO & Captions"}
                 </Btn>
+                {activeJob?.id && (
+                  <>
+                    <input
+                      ref={customVideoInputRef}
+                      type="file"
+                      accept=".mp4,.mov,video/mp4,video/quicktime"
+                      style={{ display: "none" }}
+                      onChange={handleUploadCustomVideo}
+                    />
+                    <Btn
+                      variant="ghost"
+                      onClick={() => customVideoInputRef.current?.click()}
+                      disabled={busyAction !== "" || isRunning}
+                    >
+                      {busyAction === "upload_video" ? (
+                        <Spinner />
+                      ) : activeJob.has_video ? (
+                        "Replace Video (.mp4)"
+                      ) : (
+                        "Upload Custom Video (.mp4)"
+                      )}
+                    </Btn>
+                  </>
+                )}
                 {activeJob?.has_video && (
                   <Btn
                     variant="ok"

@@ -150,7 +150,7 @@ export function createActorMaterial(tex: THREE.CanvasTexture, renderHeight: numb
   return cardShade(mat);
 }
 
-export function createContactBlobMaterial(light: "day" | "golden"): THREE.MeshBasicMaterial {
+export function createContactBlobMaterial(light: "day" | "golden" | "night"): THREE.MeshBasicMaterial {
   const [r, g, b] = LIGHTS[light].blob;
   const hex =
     "#" +

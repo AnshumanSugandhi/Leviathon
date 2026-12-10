@@ -172,12 +172,29 @@ export const GRADE_DEADLOCK: GradeParams = {
   tintS: [0.025, 0.028], tintM: [0.01, 0.004], tintH: [-0.01, 0.015],
   vig: [0.34, 0.32],
 };
-export const GRADES: Record<"day" | "golden", GradeParams> = { day: GRADE_DAY2, golden: GRADE_GOLDEN2 };
-export const GRADE_STRENGTH: Record<"day" | "golden", number> = { day: 1, golden: 1 };
+
+
+
+export const GRADE_NIGHT: GradeParams = {
+  ky: [0, 0.06, 0.2, 0.48, 0.78, 0.92, 1],
+  sat: [0.85, 0.95, 1.08],
+  tintS: [0.03, -0.008], tintM: [0.015, -0.004], tintH: [0.008, 0],
+  vig: [0.28, 0.36],
+};
+export const GRADES: Record<"day" | "golden" | "night", GradeParams> = {
+  day: GRADE_DAY2,
+  golden: GRADE_GOLDEN2,
+  night: GRADE_NIGHT,
+};
+export const GRADE_STRENGTH: Record<"day" | "golden" | "night", number> = {
+  day: 1,
+  golden: 1,
+  night: 1,
+};
 
 /** Compute a shot grade modulated by Director's Score cues and active visual style. */
 export function resolveGradeParams(
-  light: "day" | "golden",
+  light: "day" | "golden" | "night",
   visualStyle?: string,
   score?: { light?: string; effects?: string; depth?: string } | null,
 ): GradeParams {
@@ -191,7 +208,7 @@ export function resolveGradeParams(
 }
 
 /** Apply the preset of a light to the effect (only touches uniforms when the light changes). */
-export function gradeFor(fx: GradeEffect, light: "day" | "golden") {
+export function gradeFor(fx: GradeEffect, light: "day" | "golden" | "night") {
   const tag = fx as unknown as { _light?: string };
   if (tag._light !== light) { fx.set(GRADES[light]); tag._light = light; }
   fx.amount = GRADE_STRENGTH[light];

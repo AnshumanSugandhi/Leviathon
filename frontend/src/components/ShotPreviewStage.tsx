@@ -13,7 +13,7 @@ export interface ShotPreviewProps {
   characterMember?: Roundfolk2dMember;
   action: string;
   camera_preset: string;
-  light: "day" | "golden";
+  light: "day" | "golden" | "night";
   style: string;
   dialogue: string;
   props?: string[];
@@ -24,7 +24,7 @@ export interface ShotPreviewProps {
   shotIndex?: number;
   frame?: number;
   showSafeZones?: boolean;
-  onToggleLight?: (next: "day" | "golden") => void;
+  onToggleLight?: (next: "day" | "golden" | "night") => void;
   notify?: (msg: string, kind?: "ok" | "err" | "info") => void;
 }
 

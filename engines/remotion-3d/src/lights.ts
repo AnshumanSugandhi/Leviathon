@@ -12,7 +12,7 @@ export type LightPreset = {
   sunCol: string; sunI: number; sky: string; ground: string; hemiI: number;         // three lights (unpatched mats only)
   bias: number; normalBias: number;
 };
-export const LIGHTS: Record<"day" | "golden", LightPreset> = {
+export const LIGHTS: Record<"day" | "golden" | "night", LightPreset> = {
   day: {
     az: 75, el: 48,
     lit: [1.62, 1.50, 1.30], shade: [0.27, 0.30, 0.42], lift: [0.04, 0.06, 0.13], lambert: 0.36, sideK: 0.84, term: 0.2,
@@ -31,6 +31,15 @@ export const LIGHTS: Record<"day" | "golden", LightPreset> = {
     sunCol: "#ffab5e", sunI: 5.6, sky: "#d8b0b8", ground: "#8a6a60", hemiI: 0.5,
     bias: -0.0006, normalBias: 0.03,
   },
+  night: {
+    az: 35, el: 42,
+    lit: [0.58, 0.68, 0.92], shade: [0.10, 0.14, 0.28], lift: [0.04, 0.06, 0.14], lambert: 0.72, sideK: 0.45, term: 0.12,
+    charTint: [0.78, 0.85, 1.0], charShade: 0.55, charGrad: 0.45, bodyGrad: 0.5, sideTint: [0.35, 0.45, 0.85],
+    blob: [0.22, 0.25, 0.42], actorShadow: true,
+    top: "#060913", hor: "#111b33", skyCurve: [0.0, 0.45, 0.9], fog: "#0b1224", fogNear: 18, fogFar: 220, sunDisc: "#000000",
+    sunCol: "#93C5FD", sunI: 1.15, sky: "#0F172A", ground: "#090D16", hemiI: 0.55,
+    bias: -0.0004, normalBias: 0.02,
+  },
 };
 
 /** world-only look per light (sky stops by elevation in degrees, river colours, cloud palette). All colours are
@@ -42,7 +51,7 @@ export type WorldLook = {
   sat: number;                                                // shade.ts uSat: world albedo saturation (1 = as painted)
   cloud: { lit: string; mid: string; shade: string };
 };
-export const LOOK: Record<"day" | "golden", WorldLook> = {
+export const LOOK: Record<"day" | "golden" | "night" , WorldLook> = {
   day: {
     // depth.md 2.2: horizon #9fb6e6 just above the skyline, upper sky #5e93d9 at ~20 deg (grade: frame top #5997e2)
     sky: { c: ["#b8d0ec", "#9cbfea", "#6a9fe0", "#4f8cdb", "#3373cc"], e: [0, 3, 8, 16, 40] },
@@ -59,5 +68,12 @@ export const LOOK: Record<"day" | "golden", WorldLook> = {
     cloud: { lit: "#ffd2a8", mid: "#f2a08f", shade: "#a98fc4" },
     bounce: [0.04, 0.02, 0.0],
     sat: 1.1,
+  },
+  night: {
+    sky: { c: ["#111b33", "#0e172c", "#0a1122", "#070c18", "#04070f"], e: [0, 4, 10, 20, 40] },
+    water: { near: "#0c1b33", mid: "#0a1529", far: "#081020", crest: "#2a4365", trough: "#050a14", glint: "#93c5fd", shade: [0.18, 0.22, 0.36] },
+    cloud: { lit: "#2b3a55", mid: "#1b263b", shade: "#0f172a" },
+    bounce: [0.08, 0.12, 0.24],
+    sat: 0.92,
   },
 };

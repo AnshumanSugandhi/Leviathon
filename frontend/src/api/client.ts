@@ -1436,6 +1436,16 @@ export const api = {
       `/api/series/${encodeURIComponent(channelId)}/episodes/${encodeURIComponent(episodeId)}/reject`,
       jsonInit(payload),
     ),
+  async uploadJobVideo(jobId: string, file: File): Promise<{ ok: boolean; video_url: string }> {
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`/api/jobs/${jobId}/upload-video`, {
+      method: "POST",
+      body: fd,
+    });
+    if (!res.ok) throw new Error((await res.text()) || `Upload failed (${res.status})`);
+    return res.json();
+  },
 };
 
 export interface SeriesEpisode {

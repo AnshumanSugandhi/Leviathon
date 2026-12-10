@@ -76,7 +76,7 @@ function hashSeed(str: string): number {
   return Math.abs(h) % 997;
 }
 
-function syncLightingUniforms(light: "day" | "golden") {
+function syncLightingUniforms(light: "day" | "golden" | "night") {
   const L = LIGHTS[light] || LIGHTS.day;
   const W = LOOK[light] || LOOK.day;
   TONE.uLitCol.value.set(L.lit[0], L.lit[1], L.lit[2]);
@@ -184,7 +184,7 @@ interface ActorCardProps {
   actor: ShotActor;
   member: CastMember | undefined;
   position: Vec3;
-  light: "day" | "golden";
+  light: "day" | "golden" | "night";
   frame: number;
   localFrame: number;
   t: number;
@@ -1088,7 +1088,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
   renderHeight,
 }) => {
   const { scene, camera, gl } = useThree();
-  const light = shot.light === "golden" ? "golden" : "day";
+  const light: "day" | "golden" | "night" = shot.light === "night" ? "night" : shot.light === "golden" ? "golden" : "day";
   const setId = shot.set_id || "office_interior";
 
   useEffect(() => {
@@ -1342,7 +1342,62 @@ const WorldStage: React.FC<WorldStageProps> = ({
     </>
   );
 };
+const WhatsAppPhoneInsert: React.FC<{ localFrame: number; fps: number }> = ({ localFrame, fps }) => {
+  // Show for 2.2 seconds (66 frames at 30fps), then slide away to reveal Rohan
+  if (localFrame > Math.round(fps * 2.2)) return null;
 
+  const enter = spring({ frame: localFrame, fps, config: { damping: 14, stiffness: 220 } });
+  const exit =
+    localFrame > Math.round(fps * 1.9)
+      ? 1 - Math.min(1, (localFrame - Math.round(fps * 1.9)) / 8)
+      : 1;
+  const scale = (0.75 + 0.25 * enter) * (0.9 + 0.1 * exit);
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: "14%",
+        left: "50%",
+        transform: `translate(-50%, 0) scale(${scale})`,
+        opacity: Math.min(1, localFrame / 4) * exit,
+        width: "78%",
+        borderRadius: 28,
+        background: "#0B141A",
+        border: "3px solid #2A3942",
+        boxShadow: "0 24px 60px rgba(0,0,0,0.75)",
+        overflow: "hidden",
+        pointerEvents: "none",
+        zIndex: 28,
+        fontFamily: "Inter, system-ui, sans-serif",
+      }}
+    >
+      {/* WhatsApp Header */}
+      <div style={{ background: "#202C33", padding: "14px 20px", display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ width: 38, height: 38, borderRadius: "50%", background: "#00A884", display: "grid", placeItems: "center", fontWeight: 900, color: "#0B141A", fontSize: 18 }}>
+          M
+        </div>
+        <div>
+          <div style={{ color: "#E9EDEF", fontWeight: 800, fontSize: 22 }}>Management Group</div>
+          <div style={{ color: "#8696A0", fontSize: 15 }}>Boss, Rohan, Bunty, +12</div>
+        </div>
+      </div>
+
+      {/* Rohan's 3-Line Bubble */}
+      <div style={{ padding: "18px 20px" }}>
+        <div style={{ background: "#005C4B", borderRadius: "16px 16px 16px 4px", padding: "14px 18px", color: "#E9EDEF" }}>
+          <div style={{ color: "#53BDEB", fontWeight: 800, fontSize: 18, marginBottom: 8 }}>Rohan</div>
+          <div style={{ fontSize: 24, fontWeight: 700, lineHeight: 1.45 }}>
+            <div>✅ Server live</div>
+            <div>⏱️ Zero downtime</div>
+            <div>📊 Client deck ready</div>
+          </div>
+          <div style={{ textAlign: "right", fontSize: 14, color: "#8696A0", marginTop: 6 }}>11:42 PM ✓✓</div>
+        </div>
+      </div>
+    </div>
+  );
+};
 export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captionConfig, fxConfig }) => {
   const frame = useCurrentFrame();
   const { width, height, fps } = useVideoConfig();
@@ -1420,7 +1475,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
   );
   const hasTopCard = hasHudBadge || hasTopStyleCard;
   const gradeTone = resolveGradeParams(
-    activeShot.light === "golden" ? "golden" : "day",
+    activeShot.light === "night" ? "night" : activeShot.light === "golden" ? "golden" : "day",
     activeVisualStyle,
     blueprint.director_score,
   );
@@ -1487,6 +1542,9 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
           height={height}
           hasTopCard={hasTopCard}
         />
+      )}
+      {activeShot.beat_note?.toLowerCase().includes("whatsapp") && (
+        <WhatsAppPhoneInsert localFrame={localFrame} fps={fpsSafe} />
       )}
       <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} />
       {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} />}

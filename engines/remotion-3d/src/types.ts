@@ -95,7 +95,7 @@ export interface ShotSpec {
   b: number;
   set_id: string;
   visual_style?: VisualStyle | string;
-  light: "day" | "golden";
+  light: "day" | "golden" | "night";
   camera_preset: string;
   camera_roll_deg: number;
   dof_blur_px: number;
