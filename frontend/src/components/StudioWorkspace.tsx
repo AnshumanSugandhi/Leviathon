@@ -466,13 +466,14 @@ export const StudioWorkspace: React.FC<Props> = ({
     style: "roundfolk_3d",
     camera_preset: "tracking_side",
   });
-  const [previewLight, setPreviewLight] = useState<"day" | "golden">("day");
+  const [previewLight, setPreviewLight] = useState<"day" | "golden" | "night">("day");
   const [defaultSet, setDefaultSet] = useState<string>("");
   const [defaultLight, setDefaultLight] = useState<string>("");
   const [bulkSet, setBulkSet] = useState<string>("office_interior");
   const [bulkLight, setBulkLight] = useState<string>("day");
   const [quality, setQuality] = useState<"draft" | "hd">("draft");
   const [renderMode, setRenderMode] = useState<"auto" | "local" | "kaggle" | "colab">("auto");
+  const [strictGpu, setStrictGpu] = useState(false);
   const [videoBust, setVideoBust] = useState(() => Date.now());
   const [caption, setCaption] = useState<CaptionConfig>({ ...DEFAULT_CAPTION });
 
@@ -725,6 +726,23 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChannel, channelPresets]);
+
+  // A configured GPU worker means strict GPU is the safe default: a stale tunnel should surface
+  // the exact remote error instead of silently dropping to a slow local CPU render.
+  useEffect(() => {
+    let alive = true;
+    api
+      .workerStatus()
+      .then((status) => {
+        if (!alive) return;
+        const hasWorker = Boolean(status.url || status.connected || status.slots?.active);
+        setStrictGpu(hasWorker);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // If no studioJobId yet, adopt an actively running job if one exists.
   useEffect(() => {
@@ -1316,10 +1334,12 @@ export const StudioWorkspace: React.FC<Props> = ({
       }
     : previewComp;
 
-  const stageLight: "day" | "golden" =
-    activeShotForStage?.light === "golden" || (!activeShotForStage && previewLight === "golden")
-      ? "golden"
-      : "day";
+  const stageLight: "day" | "golden" | "night" =
+    activeShotForStage?.light === "night" || (!activeShotForStage && previewLight === "night")
+      ? "night"
+      : activeShotForStage?.light === "golden" || (!activeShotForStage && previewLight === "golden")
+        ? "golden"
+        : "day";
 
   const castNames = useMemo(() => {
     const out: Record<string, string> = {};
@@ -1495,6 +1515,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         episode: blueprint || undefined,
         quality,
         render_mode: showRemoteGpu ? renderMode : "auto",
+        strict_gpu: showRemoteGpu ? strictGpu : undefined,
         caption_config: caption,
       });
       if (res.blueprint) setBlueprint(res.blueprint);
@@ -1614,6 +1635,56 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
   };
 
+  const handleAssignJobChannel = async (next: ChannelId) => {
+    if (!activeJob) return;
+    if (next === (activeJob.channel_id || channelId)) return;
+    if (activeJob.published || activeJob.status === "published") {
+      notify("Published jobs cannot be reassigned to another channel.", "err");
+      return;
+    }
+    setBusyAction("channel");
+    try {
+      const res = await api.updateJobChannel(activeJob.id, next, true);
+      setChannelId(next);
+      const moved = res.upload_schedule_updated + res.instagram_schedule_updated;
+      onRefreshJobs?.();
+      try {
+        const queue = await api.instagramQueue(next);
+        setInstagramQueue(queue.items);
+        setInstagramQueueError("");
+      } catch {
+        /* queue refresh is best-effort */
+      }
+      notify(
+        `Moved "${activeJob.title}" to ${channelPresets[next]?.label || next}${moved ? ` · ${moved} pending upload${moved === 1 ? "" : "s"} re-routed` : ""}.`,
+        "ok",
+      );
+    } catch (error) {
+      notify(String(error), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const jobChannelSelect = (
+    <select
+      aria-label="Job channel"
+      value={activeJob?.channel_id || channelId}
+      onChange={(e) => void handleAssignJobChannel(e.target.value as ChannelId)}
+      disabled={
+        !activeJob || Boolean(activeJob.published) || activeJob.status === "published" || busyAction !== ""
+      }
+      style={{ width: "auto", minWidth: 150 }}
+      title="Move this job and its pending uploads to another channel"
+    >
+      {(["chupchaap", "deadlock", "clipper"] as ChannelId[]).map((cid) => (
+        <option key={cid} value={cid}>
+          {channelPresets[cid]?.label || cid}
+        </option>
+      ))}
+    </select>
+  );
+
   const handleInstagramPublish = async () => {
     if (!activeJob?.has_video) {
       notify("Render the video in Layer 03 before publishing an Instagram Reel.", "err");
@@ -1692,6 +1763,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           chosen_hook: chosenHook,
           skill_ids: activeSkills,
           render_mode: showRemoteGpu ? renderMode : "auto",
+          strict_gpu: showRemoteGpu ? strictGpu : undefined,
           quality,
           tts_engine: ttsEngine,
           script: payloadScript,
@@ -1711,6 +1783,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           chosen_hook: chosenHook,
           skill_ids: activeSkills,
           render_mode: showRemoteGpu ? renderMode : "auto",
+          strict_gpu: showRemoteGpu ? strictGpu : undefined,
           quality,
           tts_engine: ttsEngine,
           script: payloadScript,
@@ -3388,6 +3461,16 @@ export const StudioWorkspace: React.FC<Props> = ({
                     <option value="local">Local CPU</option>
                   </select>
                 )}
+                {showRemoteGpu && (
+                  <label className="tiny row" style={{ gap: 6 }} title="Fail fast with the exact GPU error instead of silently rendering on CPU">
+                    <input
+                      type="checkbox"
+                      checked={strictGpu}
+                      onChange={(e) => setStrictGpu(e.target.checked)}
+                    />
+                    Strict GPU
+                  </label>
+                )}
               </div>
 
               <Btn
@@ -3518,6 +3601,15 @@ export const StudioWorkspace: React.FC<Props> = ({
               </div>
             }
           >
+            <div className="row" style={{ gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+              <span className="tiny">Job channel</span>
+              {jobChannelSelect}
+              <span className="tiny">
+                {activeJob?.published || activeJob?.status === "published"
+                  ? "Published · channel locked"
+                  : "Re-routes pending YouTube/Instagram schedule rows"}
+              </span>
+            </div>
             <div className="grid-2">
               <div>
                 <div className="copy-card-head">
@@ -3664,6 +3756,16 @@ export const StudioWorkspace: React.FC<Props> = ({
             title="Instagram Reels"
             sub={`Publish the rendered video for ${channelPresets[channelId]?.label || channelId}, or schedule it locally in IST.`}
           >
+            <div className="row-between" style={{ gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
+              {jobChannelSelect}
+              <span className="tiny">
+                {busyAction === "channel"
+                  ? "Re-routing pending uploads…"
+                  : activeJob?.published || activeJob?.status === "published"
+                    ? "Published · channel locked"
+                    : "Re-routes pending YouTube/Instagram schedule rows"}
+              </span>
+            </div>
             <div className="copy-card-head">
               <label className="field" style={{ margin: 0 }}>Reel Caption ({(igPublishCaption ?? fullIgCaption).length}/2,200)</label>
             </div>

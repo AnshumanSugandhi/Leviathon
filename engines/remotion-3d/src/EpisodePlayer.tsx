@@ -4,6 +4,7 @@ import {
   Sequence,
   continueRender,
   delayRender,
+  getStaticFiles,
   spring,
   staticFile,
   useCurrentFrame,
@@ -74,6 +75,55 @@ function hashSeed(str: string): number {
     h = Math.imul(h, 16777619);
   }
   return Math.abs(h) % 997;
+}
+
+// `staticFile()` never verifies that a file exists, so an optional .glb that was never bundled
+// still triggers a 404 network request (and a console error on every render). `getStaticFiles()`
+// gives the real public/ manifest; cache it once per render tab and fall back to procedural.
+let staticFileNames: Set<string> | null = null;
+function staticFileIfExists(name: string): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  if (!staticFileNames) {
+    try {
+      staticFileNames = new Set(getStaticFiles().map((file) => file.name.replace(/\\/g, "/")));
+    } catch {
+      staticFileNames = new Set();
+    }
+  }
+  return staticFileNames.has(name) ? staticFile(name) : undefined;
+}
+
+// Pre-baked monochrome film grain. The old inline SVG used feTurbulence, which forced Chromium to
+// recompute procedural Perlin noise for the full-screen overlay on every frame. One 220x220 PNG
+// baked at module load keeps the exact same look for nearly zero per-frame cost.
+let filmGrainUrl: string | null = null;
+function getFilmGrainUrl(): string {
+  if (filmGrainUrl !== null) return filmGrainUrl;
+  if (typeof document === "undefined") return "";
+  const size = 220;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    filmGrainUrl = "";
+    return filmGrainUrl;
+  }
+  const pixels = ctx.createImageData(size, size);
+  let state = 0x9e3779b9; // deterministic xorshift32: every tab bakes identical grain
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    const v = 90 + ((state >>> 0) % 140); // 90..229 around neutral gray for overlay blend
+    pixels.data[i] = v;
+    pixels.data[i + 1] = v;
+    pixels.data[i + 2] = v;
+    pixels.data[i + 3] = 153; // 60% alpha, matching the old SVG rect
+  }
+  ctx.putImageData(pixels, 0, 0);
+  filmGrainUrl = canvas.toDataURL("image/png");
+  return filmGrainUrl;
 }
 
 function syncLightingUniforms(light: "day" | "golden") {
@@ -223,6 +273,7 @@ const ActorCard: React.FC<ActorCardProps> = ({
       frame,
       seed,
       isSpeaking,
+      `card|${actor.cast_id}|${seed}|${renderHeight}`,
     );
     const m = createActorMaterial(tTex, renderHeight);
     return { cardMat: m, tex: tTex };
@@ -232,10 +283,10 @@ const ActorCard: React.FC<ActorCardProps> = ({
 
   useEffect(() => {
     return () => {
-      tex.dispose();
+      // The canvas texture is cached per actor (see actors.ts) — only the per-frame material dies.
       cardMat.dispose();
     };
-  }, [tex, cardMat]);
+  }, [cardMat]);
 
   useEffect(() => {
     return () => {
@@ -519,6 +570,9 @@ const FxLayer: React.FC<{
   const isDeadlock = visualStyle === "deadlock_2d";
   const wantGrain = fx.filmGrain || isDeadlock || scoreHints.includes("grain") || scoreHints.includes("paper");
   const wantVig = fx.vignette || isDeadlock || scoreHints.includes("vignette") || scoreHints.includes("haze");
+  // Baked once (data URL) instead of an inline feTurbulence SVG, which Chromium re-ran for every
+  // frame of the full-screen overlay.
+  const grainUrl = useMemo(() => (wantGrain ? getFilmGrainUrl() : ""), [wantGrain]);
   const flash =
     (fx.flashOnCuts || isDeadlock) && localFrame < 2
       ? isDeadlock
@@ -540,14 +594,13 @@ const FxLayer: React.FC<{
           }}
         />
       )}
-      {wantGrain && (
+      {wantGrain && grainUrl && (
         <AbsoluteFill
           style={{
             pointerEvents: "none",
             opacity: isDeadlock ? 0.08 : 0.045,
             mixBlendMode: "overlay",
-            backgroundImage:
-              "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='220' height='220' filter='url(%23n)' opacity='0.6'/></svg>\")",
+            backgroundImage: `url(${grainUrl})`,
             backgroundPosition: `${grainOffset}px ${grainOffsetY}px`,
           }}
         />
@@ -1073,6 +1126,7 @@ interface WorldStageProps {
   activeSpeaker: string;
   kickX: number;
   renderHeight: number;
+  draft: boolean;
 }
 
 const WorldStage: React.FC<WorldStageProps> = ({
@@ -1086,6 +1140,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
   activeSpeaker,
   kickX,
   renderHeight,
+  draft,
 }) => {
   const { scene, camera, gl } = useThree();
   const light = shot.light === "golden" ? "golden" : "day";
@@ -1139,13 +1194,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
     ];
     return uniqueKeys.map<PropPlacement>((key) => {
       if (key === "road") {
-        let glbUrl: string | undefined;
-        try {
-          glbUrl = staticFile(`props/${key}.glb`);
-        } catch {
-          glbUrl = undefined;
-        }
-        const roadGroup = buildPropWithOptionalGlb(key, false, glbUrl);
+        // Optional: no .glb is bundled for road in this repo, so skip the request entirely
+        // instead of firing a 404 on every render.
+        const roadGroup = buildPropWithOptionalGlb(key, false, staticFileIfExists(`props/${key}.glb`));
         roadGroup.position.set(focus[0], Math.min(0.01, baseY), focus[2] - 1.6);
         roadGroup.rotation.y = 0;
         return { key, kind: "mesh", meshGroup: roadGroup };
@@ -1196,13 +1247,11 @@ const WorldStage: React.FC<WorldStageProps> = ({
           src: spritePropSrc(key),
         };
       }
-      let glbUrl: string | undefined;
-      try {
-        glbUrl = staticFile(`props/${key}.glb`);
-      } catch {
-        glbUrl = undefined;
-      }
-      const meshGroup = buildPropWithOptionalGlb(key, TABLETOP_PROPS.has(key), glbUrl);
+      const meshGroup = buildPropWithOptionalGlb(
+        key,
+        TABLETOP_PROPS.has(key),
+        staticFileIfExists(`props/${key}.glb`),
+      );
       meshGroup.position.set(px, py, pz);
       meshGroup.rotation.y = rotY;
       return { key, kind: "mesh", meshGroup };
@@ -1243,6 +1292,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
   ];
 
   const useRoundfolk = style !== "flat_card";
+  // 4096² soft shadows cost 16M shadow-map texels per frame (SwiftShader rasterises them all on
+  // CPU). 2048² is visually identical at 1080p and draft renders can drop to 1024².
+  const shadowRes = draft ? 1024 : 2048;
 
   return (
     <>
@@ -1252,8 +1304,8 @@ const WorldStage: React.FC<WorldStageProps> = ({
         intensity={L.sunI}
         color={L.sunCol}
         castShadow
-        shadow-mapSize-width={4096}
-        shadow-mapSize-height={4096}
+        shadow-mapSize-width={shadowRes}
+        shadow-mapSize-height={shadowRes}
         shadow-bias={-0.0004}
         shadow-normalBias={0.03}
         shadow-camera-left={-12}
@@ -1343,13 +1395,20 @@ const WorldStage: React.FC<WorldStageProps> = ({
   );
 };
 
-export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captionConfig, fxConfig }) => {
+export const EpisodePlayer: React.FC<EpisodeProps> = ({
+  blueprint,
+  words,
+  captionConfig,
+  fxConfig,
+  render_quality,
+}) => {
   const frame = useCurrentFrame();
   const { width, height, fps } = useVideoConfig();
   const cap: CaptionConfig = { ...DEFAULT_CAPTION_CONFIG, ...(captionConfig || {}) };
   // Block frame 0 until the chosen PeakCut face is actually available in the render browser.
   useCaptionFont(cap.fontFamily);
   const fx: FxConfig = { ...DEFAULT_FX_CONFIG, ...(fxConfig || {}) };
+  const draft = String(render_quality || "").toLowerCase() === "draft";
 
   // Guarantee contiguous coverage across every frame so shots never drop out at boundaries.
   const orderedShots = useMemo(() => {
@@ -1441,7 +1500,12 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
           width={width}
           height={height}
           shadows
-          gl={{ antialias: true }}
+          // There is no <EffectComposer> mounted in this player, so the renderer's own MSAA is
+          // still what keeps the ink outlines crisp: keep it on, but pin the pixel ratio to 1
+          // (Remotion renders at composition size, never at a HiDPI ratio) and ask Chromium for
+          // the high-performance GPU path.
+          dpr={1}
+          gl={{ antialias: true, powerPreference: "high-performance", stencil: false }}
           camera={{ position: [0, 3, 10], fov: 42, near: 0.2, far: 900 }}
         >
           <WorldStage
@@ -1455,6 +1519,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
             activeSpeaker={activeSpeaker}
             kickX={kickX}
             renderHeight={height}
+            draft={draft}
           />
         </ThreeCanvas>
       </AbsoluteFill>

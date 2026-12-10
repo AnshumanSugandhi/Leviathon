@@ -278,8 +278,9 @@ def render_on_colab(
         )
 
     if start.status_code != 200:
-        detail = start.text[:500]
-        raise RuntimeError(f"Colab GPU render start failed (HTTP {start.status_code}): {detail}")
+        # Never truncate the remote error: the worker's 500 detail is the exact Remotion stderr
+        # tail the user needs to fix the GPU render.
+        raise RuntimeError(f"Colab GPU render start failed (HTTP {start.status_code}): {start.text}")
 
     payload = start.json()
     job_id = str(payload.get("job_id") or "").strip()
@@ -340,7 +341,7 @@ def render_on_colab(
         timeout=timeout_s,
     ) as resp:
         if resp.status_code != 200:
-            detail = resp.read().decode("utf-8", errors="ignore")[:400]
+            detail = resp.read().decode("utf-8", errors="ignore")
             raise RuntimeError(f"Colab GPU result download failed (HTTP {resp.status_code}): {detail}")
         with out_mp4.open("wb") as out:
             for chunk in resp.iter_bytes(chunk_size=1024 * 256):

@@ -187,6 +187,22 @@ def cancel_post(post_id: str) -> bool:
     return cursor.rowcount > 0
 
 
+def reassign_channel(job_id: str, channel_id: str) -> int:
+    """Move pending Reels for a job to another channel (the publisher reads channel credentials)."""
+    initialize()
+    new_channel = normalize_channel_id(channel_id)
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE ig_scheduled_posts
+            SET channel_id = ?
+            WHERE episode_id = ? AND status = 'SCHEDULED'
+            """,
+            (new_channel, job_id),
+        )
+    return int(cursor.rowcount)
+
+
 def media_path_for_token(media_token: str) -> Path | None:
     initialize()
     with _connection() as connection:

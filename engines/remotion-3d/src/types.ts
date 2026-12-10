@@ -198,4 +198,10 @@ export type EpisodeProps = {
   words: WordTiming[];
   captionConfig?: Partial<CaptionConfig>;
   fxConfig?: Partial<FxConfig>;
+  /**
+   * Render quality from the backend ("draft" | "hd"). `--scale` shrinks the output pixels but
+   * Remotion's `useVideoConfig()` still reports the composition size, so this prop is the only
+   * reliable signal that lets the player drop expensive shadow resolution for draft renders.
+   */
+  render_quality?: string;
 };

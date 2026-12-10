@@ -435,6 +435,7 @@ def render_blueprint(
     snap_to_beat: bool = False,
     add_sfx: bool = True,
     bgm_path: str = "",
+    strict_gpu: bool | None = None,
 ) -> dict[str, Any]:
     """Render an already-directed (optionally hand-edited) episode.json without re-running the LLM."""
     job_dir = Path(job_dir).resolve()
@@ -469,6 +470,7 @@ def render_blueprint(
         render_mode=render_mode,
         on_progress=on_progress,
         on_stage=on_stage,
+        strict_gpu=strict_gpu,
     )
 
 
@@ -478,6 +480,7 @@ def render_from_props(
     render_mode: str = "auto",
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
+    strict_gpu: bool | None = None,
 ) -> dict[str, Any]:
     """Render `remotion_props.json` + `mix.wav` in `job_dir`. Keeps Layer 1 script & Layer 2 voice."""
     job_dir = Path(job_dir).resolve()
@@ -488,9 +491,14 @@ def render_from_props(
     if not props_file.is_file():
         raise RuntimeError("remotion_props.json is missing for this job; run Layer 3 once first.")
     props = json.loads(props_file.read_text(encoding="utf-8"))
+    # `--scale` only changes the output pixel grid; Remotion still reports the composition size, so
+    # the player needs the quality label in props to dial shadow-map cost down for draft renders.
+    quality_tag = str(quality or "hd").lower()
+    quality_changed = props.get("render_quality") != quality_tag
+    props["render_quality"] = quality_tag
     blueprint = props.get("blueprint") or {}
     merged_blueprint = _with_persisted_cast(blueprint)
-    if merged_blueprint is not blueprint:
+    if merged_blueprint is not blueprint or quality_changed:
         blueprint = merged_blueprint
         props["blueprint"] = blueprint
         props_file.write_text(json.dumps(props, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -534,6 +542,9 @@ def render_from_props(
 
     worker_url = worker_client.resolve()["url"]
     use_worker = (render_mode == "colab") or (render_mode == "kaggle") or (render_mode == "auto" and bool(worker_url))
+    # A configured GPU worker means the user expects GPU-quality output. Fail fast with the exact
+    # remote error by default instead of silently dropping to a slow local CPU render.
+    fail_fast = bool(worker_url) if strict_gpu is None else bool(strict_gpu)
 
     if use_worker:
         if on_progress:
@@ -549,18 +560,18 @@ def render_from_props(
                 on_stage=on_stage,
             )
         except Exception as exc:
-            # `auto` means "GPU if it answers, otherwise this PC". A stale tunnel URL must never
-            # fail the job: drop the half-written MP4, log why, and render locally instead.
-            if render_mode != "auto":
-                raise
+            # Explicit colab/kaggle always surfaces the remote error. `auto` may fall back to this
+            # PC only when the caller opted out of strict GPU mode.
             final_mp4.unlink(missing_ok=True)
             (job_dir / "worker_fallback.log").write_text(
                 f"{datetime.now().isoformat(timespec='seconds')} worker={worker_url}\n"
                 f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
                 encoding="utf-8",
             )
+            if render_mode != "auto" or fail_fast:
+                raise
             if on_stage:
-                on_stage(f"GPU unreachable ({str(exc)[:80]}) — falling back to this PC")
+                on_stage(f"GPU unreachable ({exc}) — falling back to this PC")
             return _render_on_this_pc()
         if on_progress:
             on_progress(1.0)
@@ -594,6 +605,7 @@ def render_episode(
     snap_to_beat: bool = False,
     add_sfx: bool = True,
     bgm_path: str = "",
+    strict_gpu: bool | None = None,
 ) -> dict[str, Any]:
     job_dir = Path(job_dir).resolve()
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -667,6 +679,7 @@ def render_episode(
         render_mode=render_mode,
         on_progress=_scaled,
         on_stage=on_stage,
+        strict_gpu=strict_gpu,
     )
 
 

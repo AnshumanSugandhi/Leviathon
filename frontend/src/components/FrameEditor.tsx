@@ -91,7 +91,7 @@ export const FrameEditor: React.FC<Props> = ({
     style: "roundfolk_3d",
     camera_preset: "medium_two_shot",
   });
-  const [stageLight, setStageLight] = useState<"day" | "golden">("day");
+  const [stageLight, setStageLight] = useState<"day" | "golden" | "night">("day");
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const shotEditorRef = useRef<HTMLDivElement | null>(null);
@@ -277,7 +277,8 @@ export const FrameEditor: React.FC<Props> = ({
       camera_preset: bpShot?.camera_preset || "medium_two_shot",
       props: bpShot?.props || [],
     });
-    if (bpShot?.light === "golden") setStageLight("golden");
+    if (bpShot?.light === "night") setStageLight("night");
+    else if (bpShot?.light === "golden") setStageLight("golden");
     else setStageLight("day");
   }, [job?.id, blueprintDraft?.set_id, blueprintDraft?.style, timelineShots, activeShotIdx]);
 
@@ -572,14 +573,15 @@ export const FrameEditor: React.FC<Props> = ({
             variant="ghost"
             sm
             onClick={() => {
-              const next = stageLight === "day" ? "golden" : "day";
+              const order = ["day", "golden", "night"] as const;
+              const next = order[(order.indexOf(stageLight) + 1) % order.length];
               setStageLight(next);
               if (blueprintDraft && timelineShots[activeShotIdx]) {
                 patchShot(activeShotIdx, (sh) => ({ ...sh, light: next }));
               }
             }}
           >
-            Light: {stageLight === "day" ? "Day" : "Golden"}
+            Light: {stageLight === "day" ? "Day" : stageLight === "golden" ? "Golden" : "Night"}
           </Btn>
           {job.qa && (
             <Pill tone={job.qa.ok ? "ok" : "warn"}>

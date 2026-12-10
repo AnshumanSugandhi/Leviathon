@@ -13,7 +13,7 @@ export interface ShotPreviewProps {
   characterMember?: Roundfolk2dMember;
   action: string;
   camera_preset: string;
-  light: "day" | "golden";
+  light: "day" | "golden" | "night";
   style: string;
   dialogue: string;
   props?: string[];
@@ -24,7 +24,7 @@ export interface ShotPreviewProps {
   shotIndex?: number;
   frame?: number;
   showSafeZones?: boolean;
-  onToggleLight?: (next: "day" | "golden") => void;
+  onToggleLight?: (next: "day" | "golden" | "night") => void;
   notify?: (msg: string, kind?: "ok" | "err" | "info") => void;
 }
 
@@ -552,9 +552,11 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
             <Btn
               variant="ghost"
               sm
-              onClick={() => onToggleLight(light === "day" ? "golden" : "day")}
+              onClick={() =>
+                onToggleLight(light === "day" ? "golden" : light === "golden" ? "night" : "day")
+              }
             >
-              {light === "day" ? "☀ Day" : "🌅 Golden"}
+              {light === "day" ? "☀ Day" : light === "golden" ? "🌅 Golden" : "🌙 Night"}
             </Btn>
           )}
           <Btn variant="ghost" sm onClick={() => setSafeZones((s) => !s)}>

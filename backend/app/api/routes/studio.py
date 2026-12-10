@@ -20,6 +20,7 @@ from ...core.config import (
     settings,
     update_channel_config,
 )
+from ...core import upload_scheduler
 from ...core.jobs import job_store, normalize_channel_id
 from ...core.media import probe, run_ffmpeg
 from ...engines import worker_client
@@ -33,6 +34,7 @@ from ...engines.remotion_3d.schema import (
 )
 from ...layers import publish, story, thumbnail as thumbnail_layer, voice
 from ...pipeline import LAYER3_START, LAYER3_SPAN, _job_dir, _stage_writer, create_and_queue_job, run_pipeline
+from ...services import instagram_scheduler
 
 router = APIRouter(prefix="/api", tags=["studio"])
 
@@ -132,6 +134,7 @@ class RunJobRequest(BaseModel):
     script: dict[str, Any] | None = None
     notes: str | None = None
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
+    strict_gpu: bool | None = None  # fail fast on GPU errors instead of silently rendering on CPU
 
 
 class Layer3DirectRequest(BaseModel):
@@ -170,6 +173,7 @@ class Layer3RenderRequest(BaseModel):
     render_mode: str = "auto"  # auto | local | colab | kaggle
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
     force: bool = False
+    strict_gpu: bool | None = None  # fail fast on GPU errors instead of falling back to local CPU
 
 
 class Layer4Request(BaseModel):
@@ -225,6 +229,7 @@ class CreateJobRequest(BaseModel):
     script: dict[str, Any] | None = None
     notes: str = ""
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
+    strict_gpu: bool | None = None  # fail fast on GPU errors instead of silently rendering on CPU
     run: bool = True  # when false, create a draft job record without running the pipeline
 
 
@@ -262,6 +267,22 @@ def _enrich_voiceovers(job_id: str, voiceovers: list[dict[str, Any]], scenes: li
     return enriched
 
 
+def _is_published(job: dict[str, Any]) -> bool:
+    """True once any platform has actually accepted an upload for this job.
+
+    The pipeline status field only tracks local rendering (queued/running/done/error/draft), so
+    real publish state lives in `publish_history` and the Layer 5 publish layer.
+    """
+    if str(job.get("status") or "").lower() == "published":
+        return True
+    layers = job.get("layers")
+    publish_layer = layers.get("publish") if isinstance(layers, dict) else None
+    if isinstance(publish_layer, dict) and str(publish_layer.get("status") or "").lower() == "published":
+        return True
+    history = job.get("publish_history")
+    return any(str(h.get("status") or "").lower() == "posted" for h in history or [] if isinstance(h, dict))
+
+
 def _decorate(job: dict[str, Any]) -> dict[str, Any]:
     """Add the URLs/flags the UI needs without mutating the stored job."""
     jdir = Path(job.get("dir") or "")
@@ -273,6 +294,7 @@ def _decorate(job: dict[str, Any]) -> dict[str, Any]:
     return {
         **job,
         "channel_id": normalize_channel_id(job.get("channel_id")),
+        "published": _is_published(job),
         "has_video": has_video,
         "has_episode": (jdir / "episode.json").is_file(),
         "has_script": (jdir / "script.json").is_file(),
@@ -321,6 +343,11 @@ class ChannelUpdateRequest(BaseModel):
     default_font: str | None = None
     default_voices: dict[str, str] | None = None
     api_keys: dict[str, str] | None = None
+
+
+class JobChannelUpdateRequest(BaseModel):
+    channel_id: str
+    update_schedule: bool = True
 
 
 @router.get("/channels")
@@ -536,6 +563,51 @@ def api_delete_job(job_id: str):
     if not job_store.delete(job_id):
         raise HTTPException(404, "Job not found.")
     return {"deleted": True, "job_id": job_id}
+
+
+@router.patch("/jobs/{job_id}/channel")
+def api_update_job_channel(job_id: str, req: JobChannelUpdateRequest):
+    """Reassign a rendered/draft job to another channel without moving its audio/video files.
+
+    Pending YouTube/Instagram schedule rows are re-pointed at the new channel so the local
+    schedulers (JSON queue + the SQLite `ig_scheduled_posts` table) publish through the new
+    channel's bound social accounts.
+    """
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    channel_id = str(req.channel_id or "").strip().lower()
+    if channel_id not in get_channel_presets():
+        raise HTTPException(400, f"Unknown channel '{req.channel_id}'.")
+    if _is_published(job):
+        raise HTTPException(400, "This job is already published and cannot be reassigned.")
+
+    job["channel_id"] = channel_id
+    options = job.get("options")
+    if isinstance(options, dict):
+        options["channel_id"] = channel_id
+    job_store.save(job)
+
+    upload_updated = 0
+    instagram_updated = 0
+    if req.update_schedule:
+        try:
+            upload_updated = int(upload_scheduler.reassign_channel(job_id, channel_id).get("updated", 0))
+        except Exception:
+            pass
+        try:
+            instagram_updated = int(instagram_scheduler.reassign_channel(job_id, channel_id))
+        except Exception:
+            pass
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "channel_id": channel_id,
+        "job": _decorate(job),
+        "upload_schedule_updated": upload_updated,
+        "instagram_schedule_updated": instagram_updated,
+    }
 
 
 @router.post("/hooks")
@@ -781,6 +853,8 @@ def api_run_job(job_id: str, req: RunJobRequest):
     if req.caption_config is not None:
         o["caption_config"] = req.caption_config
         job["options"]["caption_config"] = req.caption_config
+    if req.strict_gpu is not None:
+        o["strict_gpu"] = req.strict_gpu
     if req.script is not None and isinstance(req.script, dict) and req.script.get("scenes"):
         sb = dict(req.script)
         sb["scenes"] = _normalize_scenes(sb["scenes"])
@@ -1209,6 +1283,9 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
     if req.caption_config is not None:
         # Persist the Layer 03 caption choice so a later "Run All" / re-render keeps it.
         job["options"]["caption_config"] = req.caption_config
+    if req.strict_gpu is not None:
+        # Persist so a later pipeline-run / rerender keeps the same fail-fast behavior.
+        job["options"]["strict_gpu"] = req.strict_gpu
     caption_config = job["options"].get("caption_config") or None
 
     words_file = jdir / "words.json"
@@ -1277,6 +1354,7 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
             voiceovers=voiceovers,
             aligner=str(job["layers"]["voice"].get("engine") or "custom-vo"),
             caption_config=caption_config,
+            strict_gpu=req.strict_gpu,
         )
         job["layers"]["visuals"].update(
             status="done",

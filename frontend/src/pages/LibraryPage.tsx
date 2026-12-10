@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, type StudioJob } from "../api/client";
+import { api, type ChannelId, type StudioJob } from "../api/client";
 import { PublishModal } from "../components/PublishModal";
 import { Bar, Btn, Card, Empty, Pill, Spinner, fmtAgo, statusClass } from "../components/ui";
 import { CHANNEL_LIST, useChannel } from "../context/ChannelContext";
@@ -33,7 +33,7 @@ function buildCaptionText(job: StudioJob): string {
 
 export const LibraryPage: React.FC = () => {
   const navigate = useNavigate();
-  const { activeChannel, channelLabel } = useChannel();
+  const { activeChannel, channelPresets } = useChannel();
   const { jobs: globalJobs, activeJobId, setActiveJobId, refreshJobs, notify } = useStudio();
 
   const [channelTab, setChannelTab] = useState<string>(activeChannel);
@@ -105,6 +105,25 @@ export const LibraryPage: React.FC = () => {
     try {
       await api.rerender(job.id, quality);
       notify(`${quality.toUpperCase()} re-render queued for "${job.title}".`, "ok");
+      await refreshJobs();
+      await fetchFiltered();
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const changeJobChannel = async (job: StudioJob, next: ChannelId) => {
+    if (next === (job.channel_id || "chupchaap")) return;
+    setBusy(`${job.id}:channel`);
+    try {
+      const res = await api.updateJobChannel(job.id, next, true);
+      const moved = res.upload_schedule_updated + res.instagram_schedule_updated;
+      notify(
+        `Moved "${job.title}" to ${channelPresets[next]?.label || next}${moved ? ` · ${moved} pending upload${moved === 1 ? "" : "s"} re-routed` : ""}.`,
+        "ok",
+      );
       await refreshJobs();
       await fetchFiltered();
     } catch (e) {
@@ -218,7 +237,24 @@ export const LibraryPage: React.FC = () => {
             <div style={{ minWidth: 0 }}>
               <div className="job-title">{job.title}</div>
               <div className="row" style={{ gap: 6, marginBottom: 4, flexWrap: "wrap" }}>
-                <Pill tone="accent">{channelLabel(job.channel_id)}</Pill>
+                <select
+                  aria-label={`Channel for ${job.title}`}
+                  title={
+                    job.published || job.status === "published"
+                      ? "Published jobs cannot be reassigned"
+                      : "Move this job to another channel"
+                  }
+                  value={job.channel_id || "chupchaap"}
+                  onChange={(e) => void changeJobChannel(job, e.target.value as ChannelId)}
+                  disabled={job.published || job.status === "published" || running || busy === `${job.id}:channel`}
+                  style={{ width: "auto", minWidth: 120, padding: "2px 6px", fontSize: 12 }}
+                >
+                  {(["chupchaap", "deadlock", "clipper"] as ChannelId[]).map((cid) => (
+                    <option key={cid} value={cid}>
+                      {channelPresets[cid]?.label || cid}
+                    </option>
+                  ))}
+                </select>
                 <Pill tone={statusClass(job.status)}>{job.status}</Pill>
                 <Pill>{quality}</Pill>
                 <span className="tiny">{fmtAgo(job.created)}</span>

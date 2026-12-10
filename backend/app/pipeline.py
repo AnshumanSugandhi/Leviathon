@@ -164,6 +164,7 @@ def run_pipeline(job: dict[str, Any]) -> None:
             snap_to_beat=bool(o.get("snap_to_beat", False)),
             add_sfx=bool(o.get("procedural_sfx", True)),
             bgm_path=str(o.get("bgm_path") or ""),
+            strict_gpu=o.get("strict_gpu"),
         )
         final_mp4 = Path(vis["final_mp4"])
         qa_report = qa.check_rendered_animation(final_mp4, vis["blueprint"])
@@ -245,6 +246,7 @@ def _rerender_worker(job: dict[str, Any], quality: str, label: str) -> None:
             render_mode=str(o.get("render_mode") or "auto"),
             on_progress=lambda f: _update(progress=LAYER3_START + 0.46 * f),
             on_stage=lambda s: _update(stage=f"{label} - {s}"),
+            strict_gpu=o.get("strict_gpu"),
         )
         qa_report = qa.check_rendered_animation(Path(vis["final_mp4"]), vis["blueprint"])
         job["layers"]["visuals"].update(
