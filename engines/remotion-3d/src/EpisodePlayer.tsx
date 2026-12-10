@@ -93,7 +93,7 @@ function staticFileIfExists(name: string): string | undefined {
   return staticFileNames.has(name) ? staticFile(name) : undefined;
 }
 
-// Pre-baked monochrome film grain. The old inline SVG used feTurbulence, which forced Chromium to
+// Pre-baked monochrome film grain. The old inline SVG noise filter forced Chromium to
 // recompute procedural Perlin noise for the full-screen overlay on every frame. One 220x220 PNG
 // baked at module load keeps the exact same look for nearly zero per-frame cost.
 let filmGrainUrl: string | null = null;
@@ -570,7 +570,7 @@ const FxLayer: React.FC<{
   const isDeadlock = visualStyle === "deadlock_2d";
   const wantGrain = fx.filmGrain || isDeadlock || scoreHints.includes("grain") || scoreHints.includes("paper");
   const wantVig = fx.vignette || isDeadlock || scoreHints.includes("vignette") || scoreHints.includes("haze");
-  // Baked once (data URL) instead of an inline feTurbulence SVG, which Chromium re-ran for every
+  // Baked once (data URL) instead of an inline SVG noise filter, which Chromium re-ran for every
   // frame of the full-screen overlay.
   const grainUrl = useMemo(() => (wantGrain ? getFilmGrainUrl() : ""), [wantGrain]);
   const flash =
@@ -1292,7 +1292,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
   ];
 
   const useRoundfolk = style !== "flat_card";
-  // 4096² soft shadows cost 16M shadow-map texels per frame (SwiftShader rasterises them all on
+  // Oversized soft-shadow maps cost millions of shadow-map texels per frame (SwiftShader rasterises them all on
   // CPU). 2048² is visually identical at 1080p and draft renders can drop to 1024².
   const shadowRes = draft ? 1024 : 2048;
 
@@ -1500,12 +1500,12 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
           width={width}
           height={height}
           shadows
-          // There is no <EffectComposer> mounted in this player, so the renderer's own MSAA is
-          // still what keeps the ink outlines crisp: keep it on, but pin the pixel ratio to 1
-          // (Remotion renders at composition size, never at a HiDPI ratio) and ask Chromium for
-          // the high-performance GPU path.
+          // Pin the pixel ratio to 1 (Remotion renders at composition size, never at a HiDPI
+          // ratio), disable renderer MSAA (SwiftShader software rasterisation is far cheaper
+          // without it; the ink/grade passes carry edge definition), and ask Chromium for the
+          // high-performance GPU path.
           dpr={1}
-          gl={{ antialias: true, powerPreference: "high-performance", stencil: false }}
+          gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
           camera={{ position: [0, 3, 10], fov: 42, near: 0.2, far: 900 }}
         >
           <WorldStage
