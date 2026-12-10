@@ -9,7 +9,7 @@
 - [ ] #3 sets.ts — guard missing laptop.glb & stack_of_files.glb before fetch
   - Target: engines/remotion-3d/src/sets.ts
   - DoD: GLB guards in place; tsc + npm run build pass; 5-frame Remotion render check passes.
-- [ ] #4 Render API worker — backend/app/api/routes/worker.py
+- [x] #4 Render API worker — backend/app/api/routes/worker.py
   - DoD: asyncio.Semaphore(2), RENDER_JOBS dict, /render/start (202), /render/status/{id}, /render/download/{id}; Ubuntu 24.04 GLVND packages + 10_nvidia.json.
 - [ ] #5 GPU client + studio poll — backend GPU client + frontend/src/components/StudioWorkspace.tsx
   - DoD: Poll /render/status every 3s, forward live Rendered X/Y, concurrent jobs, strict_gpu; pytest + frontend build pass.
