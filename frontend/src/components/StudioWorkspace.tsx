@@ -1507,7 +1507,6 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     requestDesktopNotificationPermission();
     const t0 = performance.now();
-    setBusyAction("render");
     try {
       const jid = await ensureDraftJob();
       await persistScriptIfNeeded(jid);
@@ -1538,8 +1537,6 @@ export const StudioWorkspace: React.FC<Props> = ({
       });
     } catch (e) {
       showJobPopup({ title: "3D Render Failed", msg: String(e), kind: "err", layerTag: "Layer 03 · Render" });
-    } finally {
-      setBusyAction("");
     }
   };
 
@@ -2114,9 +2111,11 @@ export const StudioWorkspace: React.FC<Props> = ({
         >
           <Bar
             value={activeJob.progress || 0}
-            label={`${Math.round((activeJob.progress || 0) * 100)}% · ${(activeJob.options?.quality || quality).toUpperCase()} · ${
-              activeJob.options?.render_mode || renderMode
-            }`}
+            label={activeJob.stage && activeJob.stage.includes("Rendered")
+              ? `${Math.round((activeJob.progress || 0) * 100)}% · ${activeJob.stage}`
+              : `${Math.round((activeJob.progress || 0) * 100)}% · ${(activeJob.options?.quality || quality).toUpperCase()} · ${
+                  activeJob.options?.render_mode || renderMode
+                }`}
           />
           <div style={{ marginTop: 12 }}>
             <LayerRail layers={activeJob.layers || {}} />
@@ -3310,7 +3309,7 @@ export const StudioWorkspace: React.FC<Props> = ({
             </Card>
 
             {/* Rendered MP4 Output Card (shown compactly once rendered) */}
-            {(activeJob?.has_video && activeJob.video_url) || busyAction === "render" || isRunning ? (
+            {(activeJob?.has_video && activeJob.video_url) || isRunning ? (
               <Card
                 title="Rendered 3D Video Output"
                 right={
@@ -3477,9 +3476,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                 variant="primary"
                 style={{ width: "100%" }}
                 onClick={handleRenderVideo}
-                disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                disabled={isRunning || scenes.length === 0}
               >
-                {busyAction === "render" ? <Spinner /> : `Render 3D Video · ${quality.toUpperCase()}`}
+                {isRunning ? <Spinner /> : `Render 3D Video · ${quality.toUpperCase()}`}
               </Btn>
             </Card>
           </div>
