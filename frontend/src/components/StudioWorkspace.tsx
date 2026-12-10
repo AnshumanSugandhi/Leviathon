@@ -7,9 +7,11 @@ import {
   type AssetCatalog,
   type BatchStatusResponse,
   type BlueprintActor,
+  type BlueprintCastMember,
   type BlueprintShot,
   type CaptionConfig,
   type CaptionStyle,
+  type CatalogCharacterItem,
   type ChannelId,
   type ChannelPresetsMap,
   type DirectorScore,
@@ -329,6 +331,30 @@ const CARTOON_3D_SET_OPTIONS = [
 
 const normKey = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
+/** Canonical cast identity: `narrator`/`rahul` are aliases of the Cast Studio `viraj` member. */
+const canonicalCastKey = (v: string) => {
+  const k = normKey(v || "");
+  return k === "narrator" || k === "rahul" ? "viraj" : k;
+};
+
+/** Map a global Cast Studio character onto the blueprint cast shape the Remotion render consumes. */
+function catalogToBlueprintCast(c: CatalogCharacterItem): BlueprintCastMember {
+  return {
+    id: c.id,
+    name: c.name,
+    role: c.role || c.id,
+    outfit_style: c.outfit_style,
+    outfit_color: c.outfit_color || "#E05A36",
+    accent_color: c.accent_color,
+    hair_style: c.hair_style || c.hat,
+    hair_color: c.hair_color,
+    hat: c.hat || c.hair_style,
+    accessories: c.accessories ? [...c.accessories] : [],
+    voice_id: c.voice_id || c.default_voice_id || undefined,
+    scale: c.scale ?? 1.0,
+  };
+}
+
 const DEFAULT_CATALOG: AssetCatalog = {
   sets: {
     office_interior: {
@@ -458,6 +484,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [catalog, setCatalog] = useState<AssetCatalog>(DEFAULT_CATALOG);
   const [blueprint, setBlueprint] = useState<EpisodeBlueprint | null>(null);
   const [blueprintDirty, setBlueprintDirty] = useState(false);
+  const [globalCast, setGlobalCast] = useState<CatalogCharacterItem[]>([]);
   const [selectedShotIdx, setSelectedShotIdx] = useState(0);
   const [previewComp, setPreviewComp] = useState<ShotComposition>({
     set_id: "office_interior",
@@ -741,6 +768,33 @@ export const StudioWorkspace: React.FC<Props> = ({
       .catch(() => undefined);
     return () => {
       alive = false;
+    };
+  }, []);
+
+  // Global Cast Studio roster (GET /api/assets/cast) merged into the shot CHARACTER dropdowns.
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      api
+        .listCast()
+        .then((res) => {
+          if (alive) setGlobalCast(res.characters || []);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<CatalogCharacterItem[] | undefined>).detail;
+      if (Array.isArray(detail) && detail.length) {
+        setGlobalCast(detail);
+      } else {
+        refresh();
+      }
+    };
+    window.addEventListener("leviation:cast-updated", onUpdated);
+    return () => {
+      alive = false;
+      window.removeEventListener("leviation:cast-updated", onUpdated);
     };
   }, []);
 
@@ -1341,14 +1395,86 @@ export const StudioWorkspace: React.FC<Props> = ({
         ? "golden"
         : "day";
 
+  // CHARACTER dropdown options: active job's cast first, then the global Cast Studio roster,
+  // deduplicated by canonical character id and by normalized name (job entry wins on conflict).
+  const mergedCharacterOptions = useMemo<BlueprintCastMember[]>(() => {
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
+    const out: BlueprintCastMember[] = [];
+    const add = (member: Partial<BlueprintCastMember> & { id?: string }) => {
+      if (!member?.id) return;
+      const idKey = canonicalCastKey(member.id);
+      const nameKey = normKey(member.name || "");
+      if (idKey && seenIds.has(idKey)) return;
+      if (nameKey && seenNames.has(nameKey)) return;
+      if (idKey) seenIds.add(idKey);
+      if (nameKey) seenNames.add(nameKey);
+      out.push({
+        id: member.id,
+        name: member.name,
+        role: member.role || member.id,
+        outfit_style: member.outfit_style,
+        outfit_color: member.outfit_color || "#E05A36",
+        accent_color: member.accent_color,
+        hair_style: member.hair_style || member.hat,
+        hair_color: member.hair_color,
+        hat: member.hat || member.hair_style,
+        accessories: member.accessories ? [...member.accessories] : undefined,
+        voice_id: member.voice_id,
+        scale: member.scale ?? 1.0,
+      });
+    };
+    (blueprint?.cast || []).forEach(add);
+    (activeJob?.blueprint?.cast || []).forEach(add);
+    const scriptCast =
+      (activeJob?.script as unknown as { cast?: Array<Partial<BlueprintCastMember> & { id?: string }> } | undefined)?.cast || [];
+    scriptCast.forEach(add);
+    globalCast.forEach((c) => add(catalogToBlueprintCast(c)));
+    // Keep any cast_id already staged in a shot selectable even if dedup/canonicalization hid it.
+    (blueprint?.shots || []).forEach((shot) => {
+      (shot.actors || []).forEach((actor) => {
+        if (!actor.cast_id || out.some((o) => o.id === actor.cast_id)) return;
+        const globalMember = globalCast.find(
+          (c) => normKey(c.id) === normKey(actor.cast_id) || canonicalCastKey(c.id) === canonicalCastKey(actor.cast_id),
+        );
+        out.push(
+          globalMember
+            ? { ...catalogToBlueprintCast(globalMember), id: actor.cast_id }
+            : {
+                id: actor.cast_id,
+                name: actor.cast_id,
+                role: actor.cast_id,
+                outfit_color: "#E05A36",
+                hat: "short",
+                scale: 1.0,
+              },
+        );
+      });
+    });
+    return out;
+  }, [blueprint?.cast, blueprint?.shots, activeJob?.blueprint?.cast, activeJob?.script, globalCast]);
+
+  /** Full wardrobe profile for a character id: global Cast Studio roster first, then merged job cast. */
+  const findCastProfile = (castId: string): BlueprintCastMember | null => {
+    const idKey = normKey(castId);
+    const canonical = canonicalCastKey(castId);
+    const globalMember =
+      globalCast.find((c) => normKey(c.id) === idKey) ||
+      globalCast.find((c) => canonicalCastKey(c.id) === canonical || normKey(c.name) === idKey);
+    if (globalMember) return catalogToBlueprintCast(globalMember);
+    const merged =
+      mergedCharacterOptions.find((c) => normKey(c.id) === idKey) ||
+      mergedCharacterOptions.find((c) => canonicalCastKey(c.id) === canonical);
+    return merged ? { ...merged, accessories: merged.accessories ? [...merged.accessories] : undefined } : null;
+  };
+
   const castNames = useMemo(() => {
     const out: Record<string, string> = {};
-    const rawList = blueprint?.cast || (activeJob?.script as { cast?: Array<{ id?: string; name?: string }> } | undefined)?.cast || [];
-    for (const c of rawList) {
+    for (const c of mergedCharacterOptions) {
       if (c?.id && c?.name) out[c.id] = c.name;
     }
     return out;
-  }, [blueprint?.cast, activeJob?.script]);
+  }, [mergedCharacterOptions]);
 
   const handleRenameCast = (cid: string, name: string) => {
     const targets = cid === "viraj" ? ["viraj", "narrator"] : [cid];
@@ -1360,14 +1486,19 @@ export const StudioWorkspace: React.FC<Props> = ({
         if (idx >= 0) {
           existing[idx] = { ...existing[idx], name };
         } else if (tid !== "narrator" || cid === "narrator") {
-          existing.push({
-            id: tid,
-            name,
-            role: tid,
-            outfit_color: tid === "boss" ? "#2B4C7E" : tid === "coworker" ? "#2E8B57" : tid === "bunty" ? "#E05A36" : "#D97706",
-            hat: tid === "bunty" ? "curly" : "short",
-            scale: 1.0,
-          });
+          const profile = findCastProfile(tid);
+          existing.push(
+            profile
+              ? { ...profile, id: tid, name }
+              : {
+                  id: tid,
+                  name,
+                  role: tid,
+                  outfit_color: tid === "boss" ? "#2B4C7E" : tid === "coworker" ? "#2E8B57" : tid === "bunty" ? "#E05A36" : "#D97706",
+                  hat: tid === "bunty" ? "curly" : "short",
+                  scale: 1.0,
+                },
+          );
         }
       });
       return { ...prev, cast: existing };
@@ -1381,6 +1512,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       setDefaultSet(patch.set_id);
     }
     if (!blueprint || !blueprint.shots[selectedShotIdx]) return;
+    const castProfile = patch.character_id ? findCastProfile(patch.character_id) : null;
     setBlueprint((prev) => {
       if (!prev) return prev;
       const nextStyle = patch.style ?? prev.style;
@@ -1399,7 +1531,15 @@ export const StudioWorkspace: React.FC<Props> = ({
         );
         return { ...sh, set_id: nextSet, camera_preset: nextCam, actors, props: patch.props ?? sh.props };
       });
-      return { ...prev, style: nextStyle, shots };
+      let cast = prev.cast;
+      if (
+        patch.character_id &&
+        castProfile &&
+        !(prev.cast || []).some((c) => normKey(c.id) === normKey(patch.character_id || ""))
+      ) {
+        cast = [...(prev.cast || []), { ...castProfile, id: patch.character_id }];
+      }
+      return { ...prev, style: nextStyle, shots, cast };
     });
     setBlueprintDirty(true);
   };
@@ -1453,6 +1593,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   };
 
   const updateShotActor = (shotIdx: number, actorIdx: number, patch: Partial<BlueprintActor>) => {
+    const castProfile = patch.cast_id ? findCastProfile(patch.cast_id) : null;
     setBlueprint((prev) => {
       if (!prev) return prev;
       const shots = prev.shots.map((s, i) => {
@@ -1460,15 +1601,25 @@ export const StudioWorkspace: React.FC<Props> = ({
         const actors = (s.actors || []).map((a, ai) => (ai === actorIdx ? { ...a, ...patch } : a));
         return { ...s, actors };
       });
-      return { ...prev, shots };
+      let cast = prev.cast;
+      if (
+        patch.cast_id &&
+        castProfile &&
+        !(prev.cast || []).some((c) => normKey(c.id) === normKey(patch.cast_id || ""))
+      ) {
+        cast = [...(prev.cast || []), { ...castProfile, id: patch.cast_id }];
+      }
+      return { ...prev, shots, cast };
     });
     setBlueprintDirty(true);
   };
 
   const addShotActor = (shotIdx: number) => {
+    const fallbackCastId = mergedCharacterOptions[0]?.id || "bunty";
+    const fallbackProfile = findCastProfile(fallbackCastId);
     setBlueprint((prev) => {
       if (!prev) return prev;
-      const castId = prev.cast?.[0]?.id || "bunty";
+      const castId = prev.cast?.[0]?.id || fallbackCastId;
       const shots = prev.shots.map((s, i) => {
         if (i !== shotIdx) return s;
         const sid = s.set_id || prev.set_id;
@@ -1483,7 +1634,11 @@ export const StudioWorkspace: React.FC<Props> = ({
           ],
         };
       });
-      return { ...prev, shots };
+      let cast = prev.cast;
+      if (fallbackProfile && !(prev.cast || []).some((c) => normKey(c.id) === normKey(castId))) {
+        cast = [...(prev.cast || []), { ...fallbackProfile, id: castId }];
+      }
+      return { ...prev, shots, cast };
     });
     setBlueprintDirty(true);
   };
@@ -3254,11 +3409,14 @@ export const StudioWorkspace: React.FC<Props> = ({
                               value={act.cast_id}
                               onChange={(e) => updateShotActor(sIdx, aIdx, { cast_id: e.target.value })}
                             >
-                              {(blueprint.cast || []).map((c) => (
+                              {mergedCharacterOptions.map((c) => (
                                 <option key={c.id} value={c.id}>
                                   {c.name || c.id}
                                 </option>
                               ))}
+                              {!mergedCharacterOptions.some((c) => c.id === act.cast_id) && (
+                                <option value={act.cast_id}>{act.cast_id}</option>
+                              )}
                             </select>
                             <select
                               value={act.anchor}
