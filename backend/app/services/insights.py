@@ -12,8 +12,12 @@ from typing import Any
 
 import httpx
 
+from dotenv import load_dotenv
+
 from ..core.config import ALLOWED_CHANNELS, settings
 from ..core.social_accounts import _ig_host, _ig_token, _yt_token, account_for_channel
+
+load_dotenv()
 
 CACHE_TTL_SEC = 15 * 60
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
@@ -28,7 +32,9 @@ def _meta_error(response: httpx.Response) -> tuple[int | None, str]:
     except Exception:
         body = {}
     err = body.get("error") if isinstance(body, dict) else {}
-    code = err.get("code") if isinstance(err, dict) else None
+    if not isinstance(err, dict):
+        err = {}
+    code = err.get("code")
     message = str(err.get("message") or response.text or "")[:300]
     return code, message
 
@@ -48,8 +54,14 @@ def _log_ig_failure(where: str, acc: dict[str, Any], response: httpx.Response) -
 def _ig_env_credentials(channel_id: str) -> tuple[str | None, str | None]:
     """(user_id, access_token) from per-channel env vars, then global IG env vars."""
     upper = str(channel_id or "").strip().upper()
+    token = (
+        os.environ.get(f"IG_TOKEN_{upper}")
+        or os.environ.get(f"IG_ACCESS_TOKEN_{upper}")
+        or os.environ.get("IG_TOKEN")
+        or os.environ.get("IG_ACCESS_TOKEN")
+        or None
+    )
     uid = os.environ.get(f"IG_USER_ID_{upper}") or os.environ.get("IG_USER_ID") or None
-    token = os.environ.get(f"IG_ACCESS_TOKEN_{upper}") or os.environ.get("IG_ACCESS_TOKEN") or None
     if not uid or not token:
         return None, None
     return uid, token
@@ -59,12 +71,14 @@ def _ig_account_for_channel(channel_id: str) -> dict[str, Any] | None:
     """Instagram account for a channel: per-channel env vars first, then connected-account store."""
     uid, token = _ig_env_credentials(channel_id)
     if uid and token:
+        token_s = str(token or "")
         return {
             "id": f"ig_env_{uid}",
             "platform": "instagram",
+            "api": "facebook" if token_s.startswith("EAA") else None,
             "name": f"@{uid}",
             "user_id": uid,
-            "token": token,
+            "token": token_s,
             "token_time": time.time(),
         }
     return account_for_channel(channel_id, "instagram")
@@ -494,14 +508,20 @@ def _fetch_instagram_insights(acc: dict[str, Any], days: int) -> dict[str, Any]:
             headers=headers,
             timeout=20,
         )
+        if r_ins.status_code == 400:
+            r_ins = httpx.get(
+                f"{host}/{mid}/insights",
+                params={"metric": "views,reach,likes,comments,shares,saved"},
+                headers=headers,
+                timeout=20,
+            )
         if r_ins.status_code in (401, 403):
             _log_ig_failure("insights", acc, r_ins)
             needs_reauth = True
             break
         if r_ins.status_code >= 400:
             _log_ig_failure("insights", acc, r_ins)
-            continue
-        if r_ins.status_code < 400:
+        else:
             for m in (r_ins.json() or {}).get("data") or []:
                 mname = str(m.get("name") or "")
                 vals = m.get("values") or []
