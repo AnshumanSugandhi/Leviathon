@@ -1070,10 +1070,9 @@ const CharacterLabelsLayer: React.FC<{
               gap: 8,
               padding: "6px 14px",
               borderRadius: 999,
-              background: "rgba(12, 14, 20, 0.82)",
+              background: "rgba(12, 14, 20, 0.90)",
               border: "1.5px solid rgba(255, 255, 255, 0.22)",
               boxShadow: "0 8px 20px rgba(0, 0, 0, 0.48)",
-              backdropFilter: "blur(6px)",
             }}
           >
             <span
@@ -1106,7 +1105,7 @@ const CharacterLabelsLayer: React.FC<{
               height: 0,
               borderLeft: "7px solid transparent",
               borderRight: "7px solid transparent",
-              borderTop: "7px solid rgba(12, 14, 20, 0.82)",
+              borderTop: "7px solid rgba(12, 14, 20, 0.90)",
             }}
           />
         </div>
@@ -1160,8 +1159,10 @@ const WorldStage: React.FC<WorldStageProps> = ({
     [RegistrySet, setId, light],
   );
 
-  syncLightingUniforms(light);
-  applyLightPreset(scene, light);
+  useEffect(() => {
+    syncLightingUniforms(light);
+    applyLightPreset(scene, light);
+  }, [scene, light]);
 
   const { actorPlacements, focus, rig } = useMemo(
     () => computeShotSceneState(shot, cast, kickX, t),
@@ -1172,6 +1173,12 @@ const WorldStage: React.FC<WorldStageProps> = ({
     type PropPlacement =
       | { key: string; kind: "mesh"; meshGroup: THREE.Group }
       | { key: string; kind: "sprite"; position: Vec3; rotationY: number; src: string };
+    const { actorPlacements: staticActorPlacements, focus: staticFocus } = computeShotSceneState(
+      shot,
+      cast,
+      0,
+      0,
+    );
     const keys = (shot.props || [])
       .map((p) => String(p || "").trim().toLowerCase())
       .filter(Boolean)
@@ -1183,7 +1190,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       seen.add(k);
       return true;
     });
-    const baseY = actorPlacements.length > 0 ? Math.min(...actorPlacements.map((p) => p.position[1])) : focus[1];
+    const baseY = staticActorPlacements.length > 0 ? Math.min(...staticActorPlacements.map((p) => p.position[1])) : staticFocus[1];
     const streetRoadY = setId === "indian_street_view" ? 0.01 : baseY;
     let vehicleIdx = 0;
     let smallIdx = 0;
@@ -1197,36 +1204,36 @@ const WorldStage: React.FC<WorldStageProps> = ({
         // Optional: no .glb is bundled for road in this repo, so skip the request entirely
         // instead of firing a 404 on every render.
         const roadGroup = buildPropWithOptionalGlb(key, false, staticFileIfExists(`props/${key}.glb`));
-        roadGroup.position.set(focus[0], Math.min(0.01, baseY), focus[2] - 1.6);
+        roadGroup.position.set(staticFocus[0], Math.min(0.01, baseY), staticFocus[2] - 1.6);
         roadGroup.rotation.y = 0;
         return { key, kind: "mesh", meshGroup: roadGroup };
       }
 
       const isVehicle = VEHICLE_PROPS.has(key);
-      let px = focus[0];
+      let px = staticFocus[0];
       let py = baseY;
-      let pz = focus[2];
+      let pz = staticFocus[2];
       let rotY = 0;
       if (isVehicle) {
         const side = vehicleIdx % 2 === 0 ? -1 : 1;
-        px = focus[0] + side * (2.15 + vehicleIdx * 0.65);
+        px = staticFocus[0] + side * (2.15 + vehicleIdx * 0.65);
         if (setId === "indian_street_view") {
           // Sit vehicles cleanly on the asphalt road lane (x in [-3.4 .. +3.4]) rather than on raised sidewalk tiles.
           px = Math.max(-3.4, Math.min(3.4, px));
           py = streetRoadY;
         }
-        pz = focus[2] - 2.05;
+        pz = staticFocus[2] - 2.05;
         rotY = side * -0.55;
         vehicleIdx += 1;
       } else {
         const slot = smallSlots[smallIdx % smallSlots.length];
-        px = focus[0] + slot[0];
-        pz = focus[2] + slot[1];
+        px = staticFocus[0] + slot[0];
+        pz = staticFocus[2] + slot[1];
         rotY = slot[2];
         smallIdx += 1;
       }
       // Nudge horizontally if too close to any actor
-      for (const ap of actorPlacements) {
+      for (const ap of staticActorPlacements) {
         const dx = px - ap.position[0];
         const dz = pz - ap.position[2];
         if (Math.hypot(dx, dz) < 0.85) {
@@ -1238,7 +1245,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       }
       if (isSpritePropKey(key)) {
         // Stand cutouts upright at ground level instead of floating like tabletop models.
-        const spriteX = focus[0] + (px - focus[0]) * 0.72;
+        const spriteX = staticFocus[0] + (px - staticFocus[0]) * 0.72;
         return {
           key,
           kind: "sprite",
@@ -1256,7 +1263,30 @@ const WorldStage: React.FC<WorldStageProps> = ({
       meshGroup.rotation.y = rotY;
       return { key, kind: "mesh", meshGroup };
     });
-  }, [shot.props, actorPlacements, focus, setId]);
+  }, [shot.id, setId, cast]);
+
+  useEffect(() => {
+    return () => {
+      const geometries = new Set<THREE.BufferGeometry>();
+      const materials = new Set<THREE.Material>();
+      for (const placement of propPlacements) {
+        if (placement.kind !== "mesh") continue;
+        placement.meshGroup.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            if (child.geometry) geometries.add(child.geometry);
+            const mat = child.material;
+            if (Array.isArray(mat)) {
+              mat.forEach((m) => materials.add(m));
+            } else if (mat) {
+              materials.add(mat);
+            }
+          }
+        });
+      }
+      geometries.forEach((geometry) => geometry.dispose());
+      materials.forEach((material) => material.dispose());
+    };
+  }, [propPlacements]);
 
   // Apply camera transform immediately (as well as in useEffect) so shot cuts never render a stale-camera frame.
   camera.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
@@ -1499,7 +1529,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
         <ThreeCanvas
           width={width}
           height={height}
-          shadows
+          shadows={draft ? "basic" : true}
           // Pin the pixel ratio to 1 (Remotion renders at composition size, never at a HiDPI
           // ratio), disable renderer MSAA (SwiftShader software rasterisation is far cheaper
           // without it; the ink/grade passes carry edge definition), and ask Chromium for the
