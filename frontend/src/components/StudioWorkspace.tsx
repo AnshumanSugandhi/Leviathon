@@ -2170,7 +2170,14 @@ export const StudioWorkspace: React.FC<Props> = ({
                     await new Promise((r) => setTimeout(r, 400));
                     const st = await api.celAnimeStatus(jid);
                     setCelStatus(st.stage || st.status);
-                    if (st.status === "done" || st.status === "error" || st.status === "unknown") { done = true; if (st.result) setCelResult(st.result); }
+                    if (st.status === "done" || st.status === "error" || st.status === "unknown") { 
+                      done = true; 
+                      if (st.video_url && st.thumbnail_url) {
+                        setCelResult({ final: st.video_url, thumbnail: st.thumbnail_url });
+                      } else if (st.result) {
+                        setCelResult(st.result);
+                      }
+                    }
                   }
                 } catch (e) {
                   setCelStatus(String(e));

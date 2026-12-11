@@ -1,7 +1,8 @@
 from __future__ import annotations
 import sys, os, threading
 from pathlib import Path
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import sys
@@ -27,10 +28,11 @@ class RenderIn(BaseModel):
 
 @router.get("/kaands")
 def kaands():
-    return {"kaands": cel_engine.kaands()}
+    result = cel_engine.kaands()
+    if result and isinstance(result[0], dict) and "kaands" in result[0] and "episodes" not in result[0]:
+        result = result[0]["kaands"]
+    return {"kaands": result}
 
-
-from fastapi import APIRouter, HTTPException, Request
 
 @router.post("/jobs/{job_id}/shots")
 async def upload_shots(job_id: str, request: Request):
@@ -70,4 +72,50 @@ def render(job_id: str, body: RenderIn):
 
 @router.get("/jobs/{job_id}/status")
 def status(job_id: str):
-    return _JOBS.get(job_id, {"status": "unknown", "stage": "Unknown"})
+    job = _JOBS.get(job_id, {"status": "unknown", "stage": "Unknown"})
+    result = job.get("result")
+    resp = {"status": job.get("status"), "stage": job.get("stage")}
+    if result:
+        # Add cache-busting timestamp
+        import time
+        ts = int(time.time())
+        resp["result"] = result
+        resp["video_url"] = f"/api/cel-anime/jobs/{job_id}/video?t={ts}"
+        resp["thumbnail_url"] = f"/api/cel-anime/jobs/{job_id}/thumbnail?t={ts}"
+    return resp
+
+
+@router.get("/jobs/{job_id}/video")
+def video(job_id: str):
+    job = _JOBS.get(job_id)
+    if not job or job.get("status") != "done":
+        raise HTTPException(status_code=404, detail="Video not ready")
+    result = job.get("result")
+    if not result:
+        raise HTTPException(status_code=404, detail="Video not found")
+    video_path = Path(result.get("final", ""))
+    if not video_path.exists():
+        raise HTTPException(status_code=404, detail="Video file not found")
+    return FileResponse(
+        path=video_path,
+        media_type="video/mp4",
+        filename="final.mp4",
+    )
+
+
+@router.get("/jobs/{job_id}/thumbnail")
+def thumbnail(job_id: str):
+    job = _JOBS.get(job_id)
+    if not job or job.get("status") != "done":
+        raise HTTPException(status_code=404, detail="Thumbnail not ready")
+    result = job.get("result")
+    if not result:
+        raise HTTPException(status_code=404, detail="Thumbnail not found")
+    thumb_path = Path(result.get("thumbnail", ""))
+    if not thumb_path.exists():
+        raise HTTPException(status_code=404, detail="Thumbnail file not found")
+    return FileResponse(
+        path=thumb_path,
+        media_type="image/png",
+        filename="thumbnail.png",
+    )
