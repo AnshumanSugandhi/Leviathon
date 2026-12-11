@@ -7,9 +7,11 @@ import {
   type AssetCatalog,
   type BatchStatusResponse,
   type BlueprintActor,
+  type BlueprintCastMember,
   type BlueprintShot,
   type CaptionConfig,
   type CaptionStyle,
+  type CatalogCharacterItem,
   type ChannelId,
   type ChannelPresetsMap,
   type DirectorScore,
@@ -38,6 +40,18 @@ import {
 } from "../captionPresets";
 
 type StepNum = 1 | 2 | 3 | 4 | 5;
+
+export type AspectRatio = "9:16" | "16:9" | "1:1";
+
+const ASPECT_OPTIONS: Array<{ id: AspectRatio; label: string }> = [
+  { id: "9:16", label: "9:16 Shorts" },
+  { id: "16:9", label: "16:9 Video" },
+  { id: "1:1", label: "1:1 Square" },
+];
+
+function normalizeAspectRatio(value?: string | null): AspectRatio {
+  return value === "16:9" || value === "1:1" ? value : "9:16";
+}
 
 function buildInstagramCaption(firstLine: string, body: string, hashtags: string): string {
   const formattedTags = hashtags
@@ -329,6 +343,30 @@ const CARTOON_3D_SET_OPTIONS = [
 
 const normKey = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
+/** Canonical cast identity: `narrator`/`rahul` are aliases of the Cast Studio `viraj` member. */
+const canonicalCastKey = (v: string) => {
+  const k = normKey(v || "");
+  return k === "narrator" || k === "rahul" ? "viraj" : k;
+};
+
+/** Map a global Cast Studio character onto the blueprint cast shape the Remotion render consumes. */
+function catalogToBlueprintCast(c: CatalogCharacterItem): BlueprintCastMember {
+  return {
+    id: c.id,
+    name: c.name,
+    role: c.role || c.id,
+    outfit_style: c.outfit_style,
+    outfit_color: c.outfit_color || "#E05A36",
+    accent_color: c.accent_color,
+    hair_style: c.hair_style || c.hat,
+    hair_color: c.hair_color,
+    hat: c.hat || c.hair_style,
+    accessories: c.accessories ? [...c.accessories] : [],
+    voice_id: c.voice_id || c.default_voice_id || undefined,
+    scale: c.scale ?? 1.0,
+  };
+}
+
 const DEFAULT_CATALOG: AssetCatalog = {
   sets: {
     office_interior: {
@@ -367,7 +405,7 @@ const DEFAULT_CATALOG: AssetCatalog = {
       default_light: "golden",
     },
   },
-  lighting_presets: ["day", "golden", "night"],
+  lighting_presets: ["day", "golden"],
   expressions: [
     "neutral", "smug", "proud", "curious", "worried", "shocked", "panicked",
     "deadpan", "happy", "angry", "confused", "determined", "relieved", "awkward",
@@ -451,7 +489,6 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [retakingIdx, setRetakingIdx] = useState<number | null>(null);
   const [isCustomVo, setIsCustomVo] = useState(false);
   const customVoInputRef = useRef<HTMLInputElement | null>(null);
-  const customVideoInputRef = useRef<HTMLInputElement | null>(null);
   const [directorScore, setDirectorScore] = useState<DirectorScore>({ ...DEFAULT_SCORE });
   const [scoreDirty, setScoreDirty] = useState(false);
 
@@ -459,6 +496,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [catalog, setCatalog] = useState<AssetCatalog>(DEFAULT_CATALOG);
   const [blueprint, setBlueprint] = useState<EpisodeBlueprint | null>(null);
   const [blueprintDirty, setBlueprintDirty] = useState(false);
+  const [globalCast, setGlobalCast] = useState<CatalogCharacterItem[]>([]);
   const [selectedShotIdx, setSelectedShotIdx] = useState(0);
   const [previewComp, setPreviewComp] = useState<ShotComposition>({
     set_id: "office_interior",
@@ -473,7 +511,9 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [bulkSet, setBulkSet] = useState<string>("office_interior");
   const [bulkLight, setBulkLight] = useState<string>("day");
   const [quality, setQuality] = useState<"draft" | "hd">("draft");
+  const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [renderMode, setRenderMode] = useState<"auto" | "local" | "kaggle" | "colab">("auto");
+  const [strictGpu, setStrictGpu] = useState(false);
   const [videoBust, setVideoBust] = useState(() => Date.now());
   const [caption, setCaption] = useState<CaptionConfig>({ ...DEFAULT_CAPTION });
 
@@ -571,6 +611,8 @@ export const StudioWorkspace: React.FC<Props> = ({
         snap_to_beat: autoSnapToBeat,
         procedural_sfx: autoProceduralSfx,
         auto_seo: autoSeoPack,
+        aspect: aspectRatio,
+        aspect_ratio: aspectRatio,
         quality,
       });
       setActiveBatchId(res.batch_id);
@@ -636,6 +678,11 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
   };
 
+  const handleSetAspectRatio = (next: AspectRatio) => {
+    setAspectRatio(next);
+    setBlueprint((prev) => (prev ? { ...prev, aspect: next } : prev));
+  };
+
   const selectEngine = (engineId: string) => {
     setActiveEngineId(engineId);
     const allEngineNorms = new Set(ENGINE_CARDS.flatMap((e) => [normKey(e.id), ...e.aliases.map(normKey)]));
@@ -652,7 +699,6 @@ export const StudioWorkspace: React.FC<Props> = ({
     setActivePlaylist(preset.id);
     selectEngine(preset.engineId);
     setDuration(preset.duration);
-    if (preset.id === "deadlock-survival") setChannelId("deadlock");
     if (!notes.trim()) setNotes(preset.notes);
     if (preset.defaultSetId) {
       setDefaultSet(preset.defaultSetId);
@@ -728,6 +774,50 @@ export const StudioWorkspace: React.FC<Props> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChannel, channelPresets]);
 
+  // A configured GPU worker means strict GPU is the safe default: a stale tunnel should surface
+  // the exact remote error instead of silently dropping to a slow local CPU render.
+  useEffect(() => {
+    let alive = true;
+    api
+      .workerStatus()
+      .then((status) => {
+        if (!alive) return;
+        const hasWorker = Boolean(status.url || status.connected || status.slots?.active);
+        setStrictGpu(hasWorker);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Global Cast Studio roster (GET /api/assets/cast) merged into the shot CHARACTER dropdowns.
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      api
+        .listCast()
+        .then((res) => {
+          if (alive) setGlobalCast(res.characters || []);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<CatalogCharacterItem[] | undefined>).detail;
+      if (Array.isArray(detail) && detail.length) {
+        setGlobalCast(detail);
+      } else {
+        refresh();
+      }
+    };
+    window.addEventListener("leviation:cast-updated", onUpdated);
+    return () => {
+      alive = false;
+      window.removeEventListener("leviation:cast-updated", onUpdated);
+    };
+  }, []);
+
   // If no studioJobId yet, adopt an actively running job if one exists.
   useEffect(() => {
     if (!studioJobId && latestJob && (latestJob.status === "running" || latestJob.status === "queued")) {
@@ -744,6 +834,8 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (o.lang && !scenesDirty) setLang(o.lang);
     if (o.duration && !scenesDirty) setDuration(o.duration);
     if (o.quality === "draft" || o.quality === "hd") setQuality(o.quality);
+    const jobAspect = o.aspect_ratio || o.aspect || activeJob.blueprint?.aspect;
+    if (jobAspect) setAspectRatio(normalizeAspectRatio(jobAspect));
     if (o.tts_engine === "edge" || o.tts_engine === "elevenlabs") {
       setTtsEngine(o.tts_engine);
     }
@@ -826,6 +918,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setDirectorScore({ ...DEFAULT_SCORE, ...(job.director_score || job.blueprint?.director_score || {}) });
     setScoreDirty(false);
     setQuality((job.options?.quality as "draft" | "hd") || "draft");
+    setAspectRatio(normalizeAspectRatio(job.options?.aspect_ratio || job.options?.aspect || job.blueprint?.aspect));
     setRenderMode((job.options?.render_mode as typeof renderMode) || "auto");
     setCaption({ ...DEFAULT_CAPTION, ...(job.options?.caption_config || {}) });
     setThumbnailText(job.thumbnail_text || job.script?.thumbnail_text || "");
@@ -851,6 +944,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setChannelId(nextChannel);
     applyChannelDefaults(nextChannel);
     setStep(1);
+    setAspectRatio("9:16");
     setTopic("");
     setHooks([]);
     setChosenHook("");
@@ -921,7 +1015,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       duration,
       scenes: Math.max(4, scenes.length || sceneCount),
       lang,
-      aspect: "9:16",
+      aspect: aspectRatio, aspect_ratio: aspectRatio,
       chosen_hook: chosenHook,
       skill_ids: activeSkills,
       render_mode: showRemoteGpu ? renderMode : "auto",
@@ -962,7 +1056,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         channel_id: channelId,
         topic,
         lang,
-        aspect: "9:16",
+        aspect: aspectRatio, aspect_ratio: aspectRatio,
         skill_ids: activeSkills,
         count: 8,
         notes,
@@ -998,7 +1092,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         duration,
         scenes: sceneCount,
         lang,
-        aspect: "9:16",
+        aspect: aspectRatio, aspect_ratio: aspectRatio,
         chosen_hook: chosenHook,
         skill_ids: activeSkills,
         notes,
@@ -1047,7 +1141,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         verbal_hook: verbalHook,
         text_hook: textHook,
         lang,
-        aspect: "9:16",
+        aspect: aspectRatio, aspect_ratio: aspectRatio,
         skill_ids: activeSkills,
       });
       setStudioJobId(res.job.id);
@@ -1258,6 +1352,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       await persistScriptIfNeeded(jid);
       const res = await api.layer3Direct(jid, {
         quality,
+        aspect_ratio: aspectRatio,
         default_set: defaultSet,
         default_light: defaultLight,
         director_score: directorScore,
@@ -1325,14 +1420,86 @@ export const StudioWorkspace: React.FC<Props> = ({
         ? "golden"
         : "day";
 
+  // CHARACTER dropdown options: active job's cast first, then the global Cast Studio roster,
+  // deduplicated by canonical character id and by normalized name (job entry wins on conflict).
+  const mergedCharacterOptions = useMemo<BlueprintCastMember[]>(() => {
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
+    const out: BlueprintCastMember[] = [];
+    const add = (member: Partial<BlueprintCastMember> & { id?: string }) => {
+      if (!member?.id) return;
+      const idKey = canonicalCastKey(member.id);
+      const nameKey = normKey(member.name || "");
+      if (idKey && seenIds.has(idKey)) return;
+      if (nameKey && seenNames.has(nameKey)) return;
+      if (idKey) seenIds.add(idKey);
+      if (nameKey) seenNames.add(nameKey);
+      out.push({
+        id: member.id,
+        name: member.name,
+        role: member.role || member.id,
+        outfit_style: member.outfit_style,
+        outfit_color: member.outfit_color || "#E05A36",
+        accent_color: member.accent_color,
+        hair_style: member.hair_style || member.hat,
+        hair_color: member.hair_color,
+        hat: member.hat || member.hair_style,
+        accessories: member.accessories ? [...member.accessories] : undefined,
+        voice_id: member.voice_id,
+        scale: member.scale ?? 1.0,
+      });
+    };
+    (blueprint?.cast || []).forEach(add);
+    (activeJob?.blueprint?.cast || []).forEach(add);
+    const scriptCast =
+      (activeJob?.script as unknown as { cast?: Array<Partial<BlueprintCastMember> & { id?: string }> } | undefined)?.cast || [];
+    scriptCast.forEach(add);
+    globalCast.forEach((c) => add(catalogToBlueprintCast(c)));
+    // Keep any cast_id already staged in a shot selectable even if dedup/canonicalization hid it.
+    (blueprint?.shots || []).forEach((shot) => {
+      (shot.actors || []).forEach((actor) => {
+        if (!actor.cast_id || out.some((o) => o.id === actor.cast_id)) return;
+        const globalMember = globalCast.find(
+          (c) => normKey(c.id) === normKey(actor.cast_id) || canonicalCastKey(c.id) === canonicalCastKey(actor.cast_id),
+        );
+        out.push(
+          globalMember
+            ? { ...catalogToBlueprintCast(globalMember), id: actor.cast_id }
+            : {
+                id: actor.cast_id,
+                name: actor.cast_id,
+                role: actor.cast_id,
+                outfit_color: "#E05A36",
+                hat: "short",
+                scale: 1.0,
+              },
+        );
+      });
+    });
+    return out;
+  }, [blueprint?.cast, blueprint?.shots, activeJob?.blueprint?.cast, activeJob?.script, globalCast]);
+
+  /** Full wardrobe profile for a character id: global Cast Studio roster first, then merged job cast. */
+  const findCastProfile = (castId: string): BlueprintCastMember | null => {
+    const idKey = normKey(castId);
+    const canonical = canonicalCastKey(castId);
+    const globalMember =
+      globalCast.find((c) => normKey(c.id) === idKey) ||
+      globalCast.find((c) => canonicalCastKey(c.id) === canonical || normKey(c.name) === idKey);
+    if (globalMember) return catalogToBlueprintCast(globalMember);
+    const merged =
+      mergedCharacterOptions.find((c) => normKey(c.id) === idKey) ||
+      mergedCharacterOptions.find((c) => canonicalCastKey(c.id) === canonical);
+    return merged ? { ...merged, accessories: merged.accessories ? [...merged.accessories] : undefined } : null;
+  };
+
   const castNames = useMemo(() => {
     const out: Record<string, string> = {};
-    const rawList = blueprint?.cast || (activeJob?.script as { cast?: Array<{ id?: string; name?: string }> } | undefined)?.cast || [];
-    for (const c of rawList) {
+    for (const c of mergedCharacterOptions) {
       if (c?.id && c?.name) out[c.id] = c.name;
     }
     return out;
-  }, [blueprint?.cast, activeJob?.script]);
+  }, [mergedCharacterOptions]);
 
   const handleRenameCast = (cid: string, name: string) => {
     const targets = cid === "viraj" ? ["viraj", "narrator"] : [cid];
@@ -1344,14 +1511,19 @@ export const StudioWorkspace: React.FC<Props> = ({
         if (idx >= 0) {
           existing[idx] = { ...existing[idx], name };
         } else if (tid !== "narrator" || cid === "narrator") {
-          existing.push({
-            id: tid,
-            name,
-            role: tid,
-            outfit_color: tid === "boss" ? "#2B4C7E" : tid === "coworker" ? "#2E8B57" : tid === "bunty" ? "#E05A36" : "#D97706",
-            hat: tid === "bunty" ? "curly" : "short",
-            scale: 1.0,
-          });
+          const profile = findCastProfile(tid);
+          existing.push(
+            profile
+              ? { ...profile, id: tid, name }
+              : {
+                  id: tid,
+                  name,
+                  role: tid,
+                  outfit_color: tid === "boss" ? "#2B4C7E" : tid === "coworker" ? "#2E8B57" : tid === "bunty" ? "#E05A36" : "#D97706",
+                  hat: tid === "bunty" ? "curly" : "short",
+                  scale: 1.0,
+                },
+          );
         }
       });
       return { ...prev, cast: existing };
@@ -1365,6 +1537,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       setDefaultSet(patch.set_id);
     }
     if (!blueprint || !blueprint.shots[selectedShotIdx]) return;
+    const castProfile = patch.character_id ? findCastProfile(patch.character_id) : null;
     setBlueprint((prev) => {
       if (!prev) return prev;
       const nextStyle = patch.style ?? prev.style;
@@ -1383,7 +1556,15 @@ export const StudioWorkspace: React.FC<Props> = ({
         );
         return { ...sh, set_id: nextSet, camera_preset: nextCam, actors, props: patch.props ?? sh.props };
       });
-      return { ...prev, style: nextStyle, shots };
+      let cast = prev.cast;
+      if (
+        patch.character_id &&
+        castProfile &&
+        !(prev.cast || []).some((c) => normKey(c.id) === normKey(patch.character_id || ""))
+      ) {
+        cast = [...(prev.cast || []), { ...castProfile, id: patch.character_id }];
+      }
+      return { ...prev, style: nextStyle, shots, cast };
     });
     setBlueprintDirty(true);
   };
@@ -1437,6 +1618,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   };
 
   const updateShotActor = (shotIdx: number, actorIdx: number, patch: Partial<BlueprintActor>) => {
+    const castProfile = patch.cast_id ? findCastProfile(patch.cast_id) : null;
     setBlueprint((prev) => {
       if (!prev) return prev;
       const shots = prev.shots.map((s, i) => {
@@ -1444,15 +1626,25 @@ export const StudioWorkspace: React.FC<Props> = ({
         const actors = (s.actors || []).map((a, ai) => (ai === actorIdx ? { ...a, ...patch } : a));
         return { ...s, actors };
       });
-      return { ...prev, shots };
+      let cast = prev.cast;
+      if (
+        patch.cast_id &&
+        castProfile &&
+        !(prev.cast || []).some((c) => normKey(c.id) === normKey(patch.cast_id || ""))
+      ) {
+        cast = [...(prev.cast || []), { ...castProfile, id: patch.cast_id }];
+      }
+      return { ...prev, shots, cast };
     });
     setBlueprintDirty(true);
   };
 
   const addShotActor = (shotIdx: number) => {
+    const fallbackCastId = mergedCharacterOptions[0]?.id || "bunty";
+    const fallbackProfile = findCastProfile(fallbackCastId);
     setBlueprint((prev) => {
       if (!prev) return prev;
-      const castId = prev.cast?.[0]?.id || "bunty";
+      const castId = prev.cast?.[0]?.id || fallbackCastId;
       const shots = prev.shots.map((s, i) => {
         if (i !== shotIdx) return s;
         const sid = s.set_id || prev.set_id;
@@ -1467,7 +1659,11 @@ export const StudioWorkspace: React.FC<Props> = ({
           ],
         };
       });
-      return { ...prev, shots };
+      let cast = prev.cast;
+      if (fallbackProfile && !(prev.cast || []).some((c) => normKey(c.id) === normKey(castId))) {
+        cast = [...(prev.cast || []), { ...fallbackProfile, id: castId }];
+      }
+      return { ...prev, shots, cast };
     });
     setBlueprintDirty(true);
   };
@@ -1491,14 +1687,16 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     requestDesktopNotificationPermission();
     const t0 = performance.now();
-    setBusyAction("render");
     try {
       const jid = await ensureDraftJob();
       await persistScriptIfNeeded(jid);
       const res = await api.layer3Render(jid, {
         episode: blueprint || undefined,
         quality,
+        aspect: aspectRatio,
+        aspect_ratio: aspectRatio,
         render_mode: showRemoteGpu ? renderMode : "auto",
+        strict_gpu: showRemoteGpu ? strictGpu : undefined,
         caption_config: caption,
       });
       if (res.blueprint) setBlueprint(res.blueprint);
@@ -1521,8 +1719,6 @@ export const StudioWorkspace: React.FC<Props> = ({
       });
     } catch (e) {
       showJobPopup({ title: "3D Render Failed", msg: String(e), kind: "err", layerTag: "Layer 03 · Render" });
-    } finally {
-      setBusyAction("");
     }
   };
 
@@ -1617,23 +1813,57 @@ export const StudioWorkspace: React.FC<Props> = ({
       setBusyAction("");
     }
   };
-  const handleUploadCustomVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setBusyAction("upload_video");
+
+  const handleAssignJobChannel = async (next: ChannelId) => {
+    if (!activeJob) return;
+    if (next === (activeJob.channel_id || channelId)) return;
+    if (activeJob.published || activeJob.status === "published") {
+      notify("Published jobs cannot be reassigned to another channel.", "err");
+      return;
+    }
+    setBusyAction("channel");
     try {
-      const jid = await ensureDraftJob();
-      await api.uploadJobVideo(jid, file);
-      setVideoBust(Date.now());
+      const res = await api.updateJobChannel(activeJob.id, next, true);
+      setChannelId(next);
+      const moved = res.upload_schedule_updated + res.instagram_schedule_updated;
       onRefreshJobs?.();
-      notify(`Uploaded "${file.name}" to active job. Ready to publish!`, "ok");
-    } catch (err) {
-      notify(String(err), "err");
+      try {
+        const queue = await api.instagramQueue(next);
+        setInstagramQueue(queue.items);
+        setInstagramQueueError("");
+      } catch {
+        /* queue refresh is best-effort */
+      }
+      notify(
+        `Moved "${activeJob.title}" to ${channelPresets[next]?.label || next}${moved ? ` · ${moved} pending upload${moved === 1 ? "" : "s"} re-routed` : ""}.`,
+        "ok",
+      );
+    } catch (error) {
+      notify(String(error), "err");
     } finally {
       setBusyAction("");
     }
   };
+
+  const jobChannelSelect = (
+    <select
+      aria-label="Job channel"
+      value={activeJob?.channel_id || channelId}
+      onChange={(e) => void handleAssignJobChannel(e.target.value as ChannelId)}
+      disabled={
+        !activeJob || Boolean(activeJob.published) || activeJob.status === "published" || busyAction !== ""
+      }
+      style={{ width: "auto", minWidth: 150 }}
+      title="Move this job and its pending uploads to another channel"
+    >
+      {(["chupchaap", "deadlock", "clipper"] as ChannelId[]).map((cid) => (
+        <option key={cid} value={cid}>
+          {channelPresets[cid]?.label || cid}
+        </option>
+      ))}
+    </select>
+  );
+
   const handleInstagramPublish = async () => {
     if (!activeJob?.has_video) {
       notify("Render the video in Layer 03 before publishing an Instagram Reel.", "err");
@@ -1709,9 +1939,12 @@ export const StudioWorkspace: React.FC<Props> = ({
           duration,
           scenes: Math.max(4, scenes.length || sceneCount),
           lang,
+          aspect: aspectRatio,
+          aspect_ratio: aspectRatio,
           chosen_hook: chosenHook,
           skill_ids: activeSkills,
           render_mode: showRemoteGpu ? renderMode : "auto",
+          strict_gpu: showRemoteGpu ? strictGpu : undefined,
           quality,
           tts_engine: ttsEngine,
           script: payloadScript,
@@ -1727,10 +1960,11 @@ export const StudioWorkspace: React.FC<Props> = ({
           duration,
           scenes: Math.max(4, scenes.length || sceneCount),
           lang,
-          aspect: "9:16",
+          aspect: aspectRatio, aspect_ratio: aspectRatio,
           chosen_hook: chosenHook,
           skill_ids: activeSkills,
           render_mode: showRemoteGpu ? renderMode : "auto",
+          strict_gpu: showRemoteGpu ? strictGpu : undefined,
           quality,
           tts_engine: ttsEngine,
           script: payloadScript,
@@ -2061,9 +2295,11 @@ export const StudioWorkspace: React.FC<Props> = ({
         >
           <Bar
             value={activeJob.progress || 0}
-            label={`${Math.round((activeJob.progress || 0) * 100)}% · ${(activeJob.options?.quality || quality).toUpperCase()} · ${
-              activeJob.options?.render_mode || renderMode
-            }`}
+            label={activeJob.stage && activeJob.stage.includes("Rendered")
+              ? `${Math.round((activeJob.progress || 0) * 100)}% · ${activeJob.stage}`
+              : `${Math.round((activeJob.progress || 0) * 100)}% · ${(activeJob.options?.quality || quality).toUpperCase()} · ${
+                  activeJob.options?.render_mode || renderMode
+                }`}
           />
           <div style={{ marginTop: 12 }}>
             <LayerRail layers={activeJob.layers || {}} />
@@ -3202,11 +3438,14 @@ export const StudioWorkspace: React.FC<Props> = ({
                               value={act.cast_id}
                               onChange={(e) => updateShotActor(sIdx, aIdx, { cast_id: e.target.value })}
                             >
-                              {(blueprint.cast || []).map((c) => (
+                              {mergedCharacterOptions.map((c) => (
                                 <option key={c.id} value={c.id}>
                                   {c.name || c.id}
                                 </option>
                               ))}
+                              {!mergedCharacterOptions.some((c) => c.id === act.cast_id) && (
+                                <option value={act.cast_id}>{act.cast_id}</option>
+                              )}
                             </select>
                             <select
                               value={act.anchor}
@@ -3257,7 +3496,7 @@ export const StudioWorkspace: React.FC<Props> = ({
             </Card>
 
             {/* Rendered MP4 Output Card (shown compactly once rendered) */}
-            {(activeJob?.has_video && activeJob.video_url) || busyAction === "render" || isRunning ? (
+            {(activeJob?.has_video && activeJob.video_url) || isRunning ? (
               <Card
                 title="Rendered 3D Video Output"
                 right={
@@ -3276,9 +3515,23 @@ export const StudioWorkspace: React.FC<Props> = ({
                   ) : undefined
                 }
               >
-                <div className="preview-frame" style={{ maxHeight: 420 }}>
+                <div
+                  className="preview-frame"
+                  style={
+                    aspectRatio === "16:9"
+                      ? { aspectRatio: "16 / 9", width: "100%", maxWidth: "none", maxHeight: "none" }
+                      : aspectRatio === "1:1"
+                        ? { aspectRatio: "1 / 1", width: "100%", maxWidth: 480, margin: "0 auto", maxHeight: "none" }
+                        : { aspectRatio: "9 / 16", width: "100%", maxWidth: 360, margin: "0 auto", maxHeight: "none" }
+                  }
+                >
                   {activeJob?.has_video && activeJob.video_url ? (
-                    <video src={`${activeJob.video_url}?v=${videoBust}`} controls playsInline />
+                    <video
+                      src={`${activeJob.video_url}?v=${videoBust}`}
+                      controls
+                      playsInline
+                      style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                    />
                   ) : (
                     <Empty>
                       <Spinner /> Rendering 3D shots… the MP4 preview will appear here.
@@ -3313,7 +3566,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 highlightColor={caption.highlightColor}
                 props={stageComposition.props}
                 director_score={directorScore}
-                jobId={blueprint?.shots?.length || activeJob?.blueprint?.shots?.length ? studioJobId : undefined}
+                jobId={activeJob?.blueprint?.shots?.length ? studioJobId : undefined}
                 shotIndex={selectedShotIdx}
                 onToggleLight={(next) => {
                   setPreviewLight(next);
@@ -3387,6 +3640,22 @@ export const StudioWorkspace: React.FC<Props> = ({
                 </div>
               </div>
 
+              <Field label="Format · Aspect Ratio">
+                <div className="toggle" role="group" aria-label="Aspect Ratio" style={{ flexWrap: "wrap" }}>
+                  {ASPECT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={aspectRatio === opt.id ? "active" : ""}
+                      onClick={() => handleSetAspectRatio(opt.id)}
+                      aria-pressed={aspectRatio === opt.id}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+
               <div className="row-between" style={{ gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
                 <div className="toggle">
                   <button className={quality === "draft" ? "active" : ""} onClick={() => setQuality("draft")}>
@@ -3408,15 +3677,25 @@ export const StudioWorkspace: React.FC<Props> = ({
                     <option value="local">Local CPU</option>
                   </select>
                 )}
+                {showRemoteGpu && (
+                  <label className="tiny row" style={{ gap: 6 }} title="Fail fast with the exact GPU error instead of silently rendering on CPU">
+                    <input
+                      type="checkbox"
+                      checked={strictGpu}
+                      onChange={(e) => setStrictGpu(e.target.checked)}
+                    />
+                    Strict GPU
+                  </label>
+                )}
               </div>
 
               <Btn
                 variant="primary"
                 style={{ width: "100%" }}
                 onClick={handleRenderVideo}
-                disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                disabled={isRunning || scenes.length === 0}
               >
-                {busyAction === "render" ? <Spinner /> : `Render 3D Video · ${quality.toUpperCase()}`}
+                {isRunning ? <Spinner /> : `Render 3D Video · ${quality.toUpperCase()}`}
               </Btn>
             </Card>
           </div>
@@ -3526,30 +3805,6 @@ export const StudioWorkspace: React.FC<Props> = ({
                 >
                   {busyAction === "seo" ? <Spinner /> : "Generate SEO & Captions"}
                 </Btn>
-                {activeJob?.id && (
-                  <>
-                    <input
-                      ref={customVideoInputRef}
-                      type="file"
-                      accept=".mp4,.mov,video/mp4,video/quicktime"
-                      style={{ display: "none" }}
-                      onChange={handleUploadCustomVideo}
-                    />
-                    <Btn
-                      variant="ghost"
-                      onClick={() => customVideoInputRef.current?.click()}
-                      disabled={busyAction !== "" || isRunning}
-                    >
-                      {busyAction === "upload_video" ? (
-                        <Spinner />
-                      ) : activeJob.has_video ? (
-                        "Replace Video (.mp4)"
-                      ) : (
-                        "Upload Custom Video (.mp4)"
-                      )}
-                    </Btn>
-                  </>
-                )}
                 {activeJob?.has_video && (
                   <Btn
                     variant="ok"
@@ -3562,6 +3817,15 @@ export const StudioWorkspace: React.FC<Props> = ({
               </div>
             }
           >
+            <div className="row" style={{ gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+              <span className="tiny">Job channel</span>
+              {jobChannelSelect}
+              <span className="tiny">
+                {activeJob?.published || activeJob?.status === "published"
+                  ? "Published · channel locked"
+                  : "Re-routes pending YouTube/Instagram schedule rows"}
+              </span>
+            </div>
             <div className="grid-2">
               <div>
                 <div className="copy-card-head">
@@ -3708,6 +3972,16 @@ export const StudioWorkspace: React.FC<Props> = ({
             title="Instagram Reels"
             sub={`Publish the rendered video for ${channelPresets[channelId]?.label || channelId}, or schedule it locally in IST.`}
           >
+            <div className="row-between" style={{ gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
+              {jobChannelSelect}
+              <span className="tiny">
+                {busyAction === "channel"
+                  ? "Re-routing pending uploads…"
+                  : activeJob?.published || activeJob?.status === "published"
+                    ? "Published · channel locked"
+                    : "Re-routes pending YouTube/Instagram schedule rows"}
+              </span>
+            </div>
             <div className="copy-card-head">
               <label className="field" style={{ margin: 0 }}>Reel Caption ({(igPublishCaption ?? fullIgCaption).length}/2,200)</label>
             </div>

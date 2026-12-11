@@ -336,6 +336,49 @@ def delete_schedule_item(item_id: str) -> bool:
         return True
 
 
+def reassign_channel(job_id: str, channel_id: str) -> dict[str, Any]:
+    """Re-point every still-pending schedule row for `job_id` at a new channel.
+
+    Local-queue rows are also rebound to that channel's connected social account so the
+    daemon routes the upload to the new destination. Rows already uploading/published are
+    never touched. A pending row that cannot follow the new channel (no bound account, or a
+    YouTube video that already exists on the old channel) is marked failed instead of being
+    silently published through the old channel's account.
+    """
+    _ensure_loaded()
+    new_channel = normalize_channel_id(channel_id)
+    updated = 0
+    with _lock:
+        for item in _items:
+            if item.get("job_id") != job_id or item.get("status") != "scheduled":
+                continue
+            item["channel_id"] = new_channel
+            platform = str(item.get("platform") or "")
+            if item.get("mode") == "local_queue":
+                acc = social_accounts.account_for_channel(new_channel, platform)
+                if acc:
+                    item["account_id"] = acc["id"]
+                    item["account_name"] = acc.get("name") or acc["id"]
+                else:
+                    item["status"] = "failed"
+                    item["error"] = (
+                        f"Reassigned to '{new_channel}', but no connected {platform} account is bound "
+                        "to that channel. Connect one, then schedule this upload again."
+                    )
+            elif item.get("post_id"):
+                # A native YouTube schedule already created the video on the old channel's account;
+                # it cannot be moved, so never let it publish silently under the old channel.
+                item["status"] = "failed"
+                item["error"] = (
+                    f"Reassigned to '{new_channel}', but this video is already scheduled on the old "
+                    "channel in YouTube Studio. Delete it there and schedule again."
+                )
+            updated += 1
+        if updated:
+            _save()
+    return {"updated": updated, "channel_id": new_channel}
+
+
 def _execute_item(item_id: str, request_origin: str = "") -> dict[str, Any]:
     _ensure_loaded()
     with _lock:

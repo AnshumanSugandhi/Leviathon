@@ -123,19 +123,40 @@ function resolveAccessories(castId: string, member: CastMember | undefined): Set
   return set;
 }
 
-/** Paint a 512x512 Roundfolk sticker face texture: solid dot eyes, thick brows, and lip-flapped mouth. */
-function drawRoundfolkFace(
+interface FaceCacheEntry {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  tex: THREE.CanvasTexture;
+  paintKey: string;
+}
+
+const faceCache = new Map<string, FaceCacheEntry>();
+
+/** Everything that changes the painted face. Idle actors only repaint on blink / eye-dart beats. */
+function facePaintKey(
   exprRaw: string,
   facing: string,
   frame: number,
   seed: number,
   isSpeaking: boolean,
   action: string,
-): THREE.CanvasTexture {
-  const cv = document.createElement("canvas");
-  cv.width = 512;
-  cv.height = 512;
-  const g = cv.getContext("2d")!;
+): string {
+  const expr = String(exprRaw || "neutral").toLowerCase();
+  return `${expr}|${facing}|${blinkFactor(frame, seed)}|${Math.floor((frame + seed * 7) / 45) % 4}|${action}|${
+    isSpeaking ? frame : "idle"
+  }`;
+}
+
+/** Paint a 512x512 Roundfolk sticker face texture: solid dot eyes, thick brows, and lip-flapped mouth. */
+function paintRoundfolkFace(
+  g: CanvasRenderingContext2D,
+  exprRaw: string,
+  facing: string,
+  frame: number,
+  seed: number,
+  isSpeaking: boolean,
+  action: string,
+): void {
   g.clearRect(0, 0, 512, 512);
 
   const expr = String(exprRaw || "neutral").toLowerCase();
@@ -312,11 +333,40 @@ function drawRoundfolkFace(
     g.lineTo(mx + 22, my);
     g.stroke();
   }
+}
 
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+/**
+ * One cached canvas + texture per actor. `buildRoundfolkRig` runs on every frame (its inputs are
+ * animated), so allocating a 512² canvas and a fresh GPU texture per tick was pure churn; this
+ * repaints the existing surface and only flags a texture upload when the painted state changed.
+ */
+function faceTextureFor(
+  actorKey: string,
+  exprRaw: string,
+  facing: string,
+  frame: number,
+  seed: number,
+  isSpeaking: boolean,
+  action: string,
+): THREE.CanvasTexture {
+  let entry = faceCache.get(actorKey);
+  if (!entry) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext("2d")!;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    entry = { canvas, ctx, tex, paintKey: "" };
+    faceCache.set(actorKey, entry);
+  }
+  const nextKey = facePaintKey(exprRaw, facing, frame, seed, isSpeaking, action);
+  if (nextKey !== entry.paintKey) {
+    paintRoundfolkFace(entry.ctx, exprRaw, facing, frame, seed, isSpeaking, action);
+    entry.paintKey = nextKey;
+    entry.tex.needsUpdate = true;
+  }
+  return entry.tex;
 }
 
 function drawContactShadowTexture(): THREE.CanvasTexture {
@@ -439,6 +489,24 @@ function drawEmotionPopTexture(kind: PopKind): THREE.CanvasTexture {
   return tex;
 }
 
+// Static, state-independent textures. They are shared across frames, so they must never be
+// pushed into the per-rig `disposables` list.
+let contactShadowTextureCache: THREE.CanvasTexture | null = null;
+function contactShadowTexture(): THREE.CanvasTexture {
+  if (!contactShadowTextureCache) contactShadowTextureCache = drawContactShadowTexture();
+  return contactShadowTextureCache;
+}
+
+const emotionPopTextureCache = new Map<PopKind, THREE.CanvasTexture>();
+function emotionPopTexture(kind: PopKind): THREE.CanvasTexture {
+  let tex = emotionPopTextureCache.get(kind);
+  if (!tex) {
+    tex = drawEmotionPopTexture(kind);
+    emotionPopTextureCache.set(kind, tex);
+  }
+  return tex;
+}
+
 export interface RoundfolkActorProps {
   actor: ShotActor;
   member: CastMember | undefined;
@@ -498,7 +566,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   root.scale.setScalar(scale);
 
   // Soft ground contact shadow blob at y = 0.015
-  const shadowTex = track(drawContactShadowTexture());
+  const shadowTex = contactShadowTexture();
   const shadowMat = track(
     new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, toneMapped: false }),
   );
@@ -765,7 +833,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   outlineMesh.scale.set(1.06, 1.04, 1.02);
   headGroup.add(outlineMesh);
 
-  const faceTex = track(drawRoundfolkFace(expr, facing, frame, seed, isSpeaking, action));
+  const faceTex = faceTextureFor(actor.cast_id, expr, facing, frame, seed, isSpeaking, action);
   const faceMat = track(
     new THREE.MeshBasicMaterial({ map: faceTex, transparent: true, depthWrite: false, toneMapped: false }),
   );
@@ -957,7 +1025,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   const popKind = popKindFor(expr, impactKick);
   const showPop = popKind !== null && (impactKick || localFrame < Math.round(0.8 * (fps || 30)));
   if (showPop && popKind) {
-    const popTex = track(drawEmotionPopTexture(popKind));
+    const popTex = emotionPopTexture(popKind);
     const popMat = track(
       new THREE.MeshBasicMaterial({ map: popTex, transparent: true, depthWrite: false, toneMapped: false }),
     );

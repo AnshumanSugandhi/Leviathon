@@ -125,6 +125,27 @@ export interface DirectorScore {
   sound: string;
 }
 
+/** Public episode formats. "16:10" is internal-only (procedural prop previews). */
+export type AspectRatio = "9:16" | "16:9" | "1:1";
+export type EpisodeAspect = AspectRatio | "16:10";
+
+export const ASPECT_DIMENSIONS: Record<EpisodeAspect, { width: number; height: number }> = {
+  "9:16": { width: 1080, height: 1920 },
+  "16:9": { width: 1920, height: 1080 },
+  "1:1": { width: 1080, height: 1080 },
+  "16:10": { width: 1280, height: 800 },
+};
+
+/** Resolve any incoming aspect value to a supported format, defaulting to vertical Shorts. */
+export function normalizeAspectRatio(value?: string | null): AspectRatio {
+  return value === "16:9" || value === "1:1" ? value : "9:16";
+}
+
+export function dimensionsForAspect(value?: string | null): { width: number; height: number } {
+  if (value === "16:9" || value === "1:1" || value === "16:10") return ASPECT_DIMENSIONS[value];
+  return ASPECT_DIMENSIONS["9:16"];
+}
+
 export interface EpisodeBlueprint {
   title: string;
   set_id: string;
@@ -133,7 +154,7 @@ export interface EpisodeBlueprint {
   show_character_labels?: boolean;
   fps: number;
   total_frames: number;
-  aspect: "9:16" | "16:9" | "1:1";
+  aspect: EpisodeAspect;
   cast: CastMember[];
   shots: ShotSpec[];
   director_score?: DirectorScore;
@@ -195,7 +216,15 @@ export const DEFAULT_FX_CONFIG: FxConfig = {
 // `Record<string, unknown>` is satisfied without losing prop typing.
 export type EpisodeProps = {
   blueprint: EpisodeBlueprint;
+  /** Episode format ("9:16" Shorts default, "16:9" long-form, "1:1" square). Falls back to blueprint.aspect. */
+  aspectRatio?: AspectRatio;
   words: WordTiming[];
   captionConfig?: Partial<CaptionConfig>;
   fxConfig?: Partial<FxConfig>;
+  /**
+   * Render quality from the backend ("draft" | "hd"). `--scale` shrinks the output pixels but
+   * Remotion's `useVideoConfig()` still reports the composition size, so this prop is the only
+   * reliable signal that lets the player drop expensive shadow resolution for draft renders.
+   */
+  render_quality?: string;
 };

@@ -552,9 +552,11 @@ export const ShotPreviewStage: React.FC<ShotPreviewProps> = ({
             <Btn
               variant="ghost"
               sm
-              onClick={() => onToggleLight(light === "day" ? "golden" : "day")}
+              onClick={() =>
+                onToggleLight(light === "day" ? "golden" : light === "golden" ? "night" : "day")
+              }
             >
-              {light === "day" ? "☀ Day" : "🌅 Golden"}
+              {light === "day" ? "☀ Day" : light === "golden" ? "🌅 Golden" : "🌙 Night"}
             </Btn>
           )}
           <Btn variant="ghost" sm onClick={() => setSafeZones((s) => !s)}>

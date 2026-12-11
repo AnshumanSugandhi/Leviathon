@@ -1,7 +1,7 @@
 import React from "react";
 import { Composition } from "remotion";
 import { EpisodePlayer } from "./EpisodePlayer";
-import type { EpisodeProps } from "./types";
+import { dimensionsForAspect, type EpisodeProps } from "./types";
 
 const DEFAULT_PROPS: EpisodeProps = {
   blueprint: {
@@ -33,6 +33,7 @@ const DEFAULT_PROPS: EpisodeProps = {
       },
     ],
   },
+  aspectRatio: "9:16",
   words: [],
   captionConfig: {
     enabled: true,
@@ -63,16 +64,9 @@ export const RemotionRoot: React.FC = () => {
       defaultProps={DEFAULT_PROPS}
       calculateMetadata={({ props }: { props: EpisodeProps }) => {
         const bp = props.blueprint || DEFAULT_PROPS.blueprint;
-        // Widened to string: "16:10" is only used by procedural prop previews, not episodes.
-        const aspect = String(bp.aspect || "9:16");
-        const dims =
-          aspect === "16:9"
-            ? { width: 1920, height: 1080 }
-            : aspect === "16:10"
-              ? { width: 1280, height: 800 }
-              : aspect === "1:1"
-                ? { width: 1080, height: 1080 }
-                : { width: 1080, height: 1920 };
+        // aspectRatio (top-level prop) wins over blueprint.aspect; both default to 9:16 Shorts.
+        // "16:10" is only used by procedural prop previews via blueprint.aspect, not episodes.
+        const dims = dimensionsForAspect(props.aspectRatio || bp.aspect || "9:16");
         return {
           durationInFrames: Math.max(30, bp.total_frames || 180),
           fps: bp.fps || 30,

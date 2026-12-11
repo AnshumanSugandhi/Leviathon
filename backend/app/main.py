@@ -16,6 +16,7 @@ from .api.routes import (
     instagram,
     publish,
     series,
+    cel_anime,
     settings as settings_routes,
     skills,
     studio,
@@ -74,6 +75,7 @@ app.include_router(instagram.router)
 app.include_router(instagram.media_router)
 app.include_router(clipper.router)
 app.include_router(series.router)
+app.include_router(cel_anime.router)
 
 
 @app.get("/api/health")

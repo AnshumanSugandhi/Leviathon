@@ -246,10 +246,13 @@ def render_on_colab(
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
 ) -> Path:
-    """Upload props + audio to the Colab T4 worker, poll the async render job, then download the MP4.
+    """Upload props + audio to the Colab T4 worker via async flow:
+    1) POST /render/start -> 202 with render_id
+    2) Poll GET /render/status/{render_id} every 3s until "done" or "error"
+    3) GET /render/download/{render_id} to stream the MP4 (avoids Cloudflare 100s timeout)
 
-    Cloudflare quick tunnels return HTTP 524 if an origin request runs longer than ~100s, so the
-    worker intentionally responds to `POST /render` immediately and renders in a background thread.
+    strict_gpu is enforced by the caller (renderer.py) - GPU failures raise explicitly,
+    NEVER silently fall back to local CPU rendering.
     """
     base = _base_url(url)
     if not base:
@@ -264,6 +267,8 @@ def render_on_colab(
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     size_mb = round((props_file.stat().st_size + audio_wav.stat().st_size) / (1024 * 1024), 1)
     _stage(f"Uploading props + audio to the Colab GPU ({size_mb} MB)", 0.05)
+
+    # Step 1: POST /render/start
     with props_file.open("rb") as pf, audio_wav.open("rb") as af:
         files = {
             "props": ("remotion_props.json", pf, "application/json"),
@@ -271,38 +276,43 @@ def render_on_colab(
         }
         data = {"scale": str(scale)}
         if concurrency:
-            # Optional: workers without this form field simply ignore the extra key.
             data["concurrency"] = str(int(concurrency))
-        start = httpx.post(
-            f"{base}/render", files=files, data=data, headers=_tunnel_headers(base), timeout=300
+        start_resp = httpx.post(
+            f"{base}/render/start",
+            files=files,
+            data=data,
+            headers=_tunnel_headers(base),
+            timeout=300,
         )
 
-    if start.status_code != 200:
-        detail = start.text[:500]
-        raise RuntimeError(f"Colab GPU render start failed (HTTP {start.status_code}): {detail}")
+    if start_resp.status_code != 202:
+        raise RuntimeError(f"Colab GPU render start failed (HTTP {start_resp.status_code}): {start_resp.text}")
 
-    payload = start.json()
-    job_id = str(payload.get("job_id") or "").strip()
-    if not job_id:
-        raise RuntimeError("Colab GPU worker did not return a render job id.")
+    start_payload = start_resp.json()
+    render_id = str(start_payload.get("render_id") or "").strip()
+    if not render_id:
+        raise RuntimeError("Colab GPU worker did not return a render_id.")
 
-    _stage(f"Queued on the Colab GPU worker (job {job_id[:8]})", 0.15)
+    _stage(f"Queued on the Colab GPU worker (job {render_id[:8]})", 0.15)
 
+    # Step 2: Poll GET /render/status/{render_id} every 3s
     timeout_s = max(60, int(settings.colab_render_timeout))
     deadline = time.time() + timeout_s
     started = time.time()
-    last_status = "queued"
-    last_stage = ""
     consecutive_errors = 0
+    last_progress_text = ""
 
     while time.time() < deadline:
         try:
-            st = httpx.get(f"{base}/render/{job_id}", headers=_tunnel_headers(base), timeout=30)
+            st = httpx.get(
+                f"{base}/render/status/{render_id}",
+                headers=_tunnel_headers(base),
+                timeout=30,
+            )
         except Exception as e:  # transient tunnel/network blip; keep polling
             consecutive_errors += 1
-            last_status = f"poll error: {e}"
             if consecutive_errors >= 20:
-                raise RuntimeError(f"Colab GPU worker unreachable while polling job {job_id}.") from e
+                raise RuntimeError(f"Colab GPU worker unreachable while polling job {render_id}.") from e
             time.sleep(3)
             continue
 
@@ -310,37 +320,40 @@ def render_on_colab(
         if st.status_code == 404:
             raise RuntimeError("Colab GPU render job disappeared (the worker may have restarted).")
         if st.status_code != 200:
-            last_status = f"HTTP {st.status_code}"
             time.sleep(3)
             continue
 
         info = st.json()
         status = str(info.get("status") or "")
-        stage = str(info.get("stage") or "")
-        last_status = f"{status} - {stage}".strip(" -")
+        progress = str(info.get("progress") or "")
+        error = info.get("error")
+
+        if progress and progress != last_progress_text:
+            last_progress_text = progress
+            _stage(f"GPU {progress}", None)
+
         if status == "done":
             break
         if status == "error":
-            raise RuntimeError(f"Colab GPU render failed: {info.get('error') or 'unknown error'}")
+            raise RuntimeError(f"Colab GPU render failed: {error or 'unknown error'}")
 
         elapsed = int(time.time() - started)
-        label = f"GPU {stage or status} ({elapsed // 60}m {elapsed % 60:02d}s elapsed)"
-        if label != last_stage:
-            last_stage = label
-            _stage(label, 0.2 if status in ("queued", "running") else None)
+        label = f"GPU rendering ({elapsed // 60}m {elapsed % 60:02d}s elapsed)"
+        _stage(label, 0.2)
         time.sleep(3)
     else:
-        raise RuntimeError(f"Colab GPU render timed out after {timeout_s}s (last status: {last_status}).")
+        raise RuntimeError(f"Colab GPU render timed out after {timeout_s}s (last status: {last_progress_text}).")
 
+    # Step 3: GET /render/download/{render_id} - stream the MP4
     _stage("Downloading the rendered MP4 from Colab", 0.98)
     with httpx.stream(
         "GET",
-        f"{base}/render/{job_id}/result",
+        f"{base}/render/download/{render_id}",
         headers=_tunnel_headers(base),
         timeout=timeout_s,
     ) as resp:
         if resp.status_code != 200:
-            detail = resp.read().decode("utf-8", errors="ignore")[:400]
+            detail = resp.read().decode("utf-8", errors="ignore")
             raise RuntimeError(f"Colab GPU result download failed (HTTP {resp.status_code}): {detail}")
         with out_mp4.open("wb") as out:
             for chunk in resp.iter_bytes(chunk_size=1024 * 256):

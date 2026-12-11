@@ -266,6 +266,30 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
 }
 
 
+EPISODE_ASPECT_RATIOS = ("9:16", "16:9", "1:1")
+# "16:10" is internal-only (procedural prop previews); episode formats are the three above.
+ASPECT_RATIOS = (*EPISODE_ASPECT_RATIOS, "16:10")
+DEFAULT_ASPECT_RATIO = "9:16"
+
+
+def normalize_aspect_ratio(value: Any = None, fallback: Any = DEFAULT_ASPECT_RATIO) -> str:
+    """Resolve any incoming aspect value to a supported format, defaulting to 9:16."""
+    v = str(value or "").strip()
+    if v in ASPECT_RATIOS:
+        return v
+    fb = str(fallback or "").strip()
+    return fb if fb in ASPECT_RATIOS else DEFAULT_ASPECT_RATIO
+
+
+def normalize_episode_aspect_ratio(value: Any = None, fallback: Any = DEFAULT_ASPECT_RATIO) -> str:
+    """Like normalize_aspect_ratio but restricted to public episode formats (no 16:10)."""
+    v = str(value or "").strip()
+    if v in EPISODE_ASPECT_RATIOS:
+        return v
+    fb = str(fallback or "").strip()
+    return fb if fb in EPISODE_ASPECT_RATIOS else DEFAULT_ASPECT_RATIO
+
+
 @dataclass
 class EpisodeBlueprint:
     title: str
@@ -667,6 +691,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
     valid_actions = set(ASSET_CATALOG["actions"])
     valid_cams = set(ASSET_CATALOG["camera_presets"])
     valid_sfx = set(ASSET_CATALOG["sfx_cues"])
+    aspect = normalize_aspect_ratio(aspect or raw.get("aspect"))
 
     total_dur = max(6.0, float(total_duration or 60.0))
     total_frames = max(fps * 6, int(round(total_dur * fps)))

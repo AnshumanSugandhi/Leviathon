@@ -595,7 +595,8 @@ export interface StudioJob {
   id: string;
   channel_id?: ChannelId;
   title: string;
-  status: "queued" | "running" | "done" | "error" | "draft";
+  status: "queued" | "running" | "done" | "error" | "draft" | "published";
+  published?: boolean;
   stage: string;
   progress: number;
   created?: number;
@@ -608,6 +609,7 @@ export interface StudioJob {
     scenes?: number;
     lang?: string;
     aspect?: string;
+    aspect_ratio?: string;
     chosen_hook?: string;
     skill_ids?: string[];
     render_mode?: string;
@@ -663,6 +665,8 @@ export interface AutoBatchPayload {
   procedural_sfx: boolean;
   auto_seo: boolean;
   quality?: "draft" | "hd";
+  aspect?: string;
+  aspect_ratio?: string;
   duration?: number;
   scenes?: number;
 }
@@ -963,6 +967,19 @@ export const api = {
   },
   deleteJob: (jobId: string) =>
     req<{ deleted: boolean; job_id: string }>(`/api/jobs/${jobId}`, { method: "DELETE" }),
+  updateJobChannel: (jobId: string, channel_id: ChannelId, update_schedule = true) =>
+    req<{
+      ok: boolean;
+      job_id: string;
+      channel_id: ChannelId;
+      job: StudioJob;
+      upload_schedule_updated: number;
+      instagram_schedule_updated: number;
+    }>(`/api/jobs/${jobId}/channel`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channel_id, update_schedule }),
+    }),
   insights: (channel_id?: string) => {
     const qs = channel_id && channel_id !== "all" ? `?channel_id=${encodeURIComponent(channel_id)}` : "";
     return req<InsightsSnapshot>(`/api/insights${qs}`);
@@ -1082,7 +1099,7 @@ export const api = {
     }>(`/api/jobs/${jobId}/layer3-direct`, jsonInit(payload)),
   layer3Render: (
     jobId: string,
-    payload: { episode?: EpisodeBlueprint; quality?: string; render_mode?: string } & CaptionStudioPayload,
+    payload: { episode?: EpisodeBlueprint; quality?: string; aspect?: string; aspect_ratio?: string; render_mode?: string; strict_gpu?: boolean } & CaptionStudioPayload,
   ) =>
     req<{
       ok: boolean;

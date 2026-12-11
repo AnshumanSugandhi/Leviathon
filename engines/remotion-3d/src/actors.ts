@@ -69,6 +69,15 @@ export function makeOutfit(
   };
 }
 
+interface CardCanvasEntry {
+  ctx: CanvasRenderingContext2D;
+  tex: THREE.CanvasTexture;
+}
+
+// Actor cards are repainted every frame (body sway / blink / lip-flap), so keep one canvas and one
+// texture per actor instead of allocating both on every tick.
+const cardCanvasCache = new Map<string, CardCanvasEntry>();
+
 /** Draw a 2D bean-head character card (600x1000 design space) and return a Three.js CanvasTexture. */
 export function drawActorTexture(
   outfit: Outfit,
@@ -78,11 +87,20 @@ export function drawActorTexture(
   frame: number,
   seed: number,
   isSpeaking = false,
+  cacheKey?: string,
 ): THREE.CanvasTexture {
-  const cv = document.createElement("canvas");
-  cv.width = 600;
-  cv.height = 1000;
-  const g = cv.getContext("2d")!;
+  let entry = cacheKey ? cardCanvasCache.get(cacheKey) : undefined;
+  if (!entry) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 600;
+    canvas.height = 1000;
+    const ctx = canvas.getContext("2d")!;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    entry = { ctx, tex };
+    if (cacheKey) cardCanvasCache.set(cacheKey, entry);
+  }
+  const g = entry.ctx;
   g.clearRect(0, 0, 600, 1000);
   const pen = new Pen(g);
   const phase = (frame / 30) * 1.1 + seed * 0.17;
@@ -133,8 +151,7 @@ export function drawActorTexture(
     }
   }
 
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = entry.tex;
   tex.needsUpdate = true;
   return tex;
 }

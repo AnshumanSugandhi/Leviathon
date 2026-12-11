@@ -4,6 +4,7 @@ import {
   Sequence,
   continueRender,
   delayRender,
+  getStaticFiles,
   spring,
   staticFile,
   useCurrentFrame,
@@ -76,7 +77,56 @@ function hashSeed(str: string): number {
   return Math.abs(h) % 997;
 }
 
-function syncLightingUniforms(light: "day" | "golden" | "night") {
+// `staticFile()` never verifies that a file exists, so an optional .glb that was never bundled
+// still triggers a 404 network request (and a console error on every render). `getStaticFiles()`
+// gives the real public/ manifest; cache it once per render tab and fall back to procedural.
+let staticFileNames: Set<string> | null = null;
+function staticFileIfExists(name: string): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  if (!staticFileNames) {
+    try {
+      staticFileNames = new Set(getStaticFiles().map((file) => file.name.replace(/\\/g, "/")));
+    } catch {
+      staticFileNames = new Set();
+    }
+  }
+  return staticFileNames.has(name) ? staticFile(name) : undefined;
+}
+
+// Pre-baked monochrome film grain. The old inline SVG noise filter forced Chromium to
+// recompute procedural Perlin noise for the full-screen overlay on every frame. One 220x220 PNG
+// baked at module load keeps the exact same look for nearly zero per-frame cost.
+let filmGrainUrl: string | null = null;
+function getFilmGrainUrl(): string {
+  if (filmGrainUrl !== null) return filmGrainUrl;
+  if (typeof document === "undefined") return "";
+  const size = 220;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    filmGrainUrl = "";
+    return filmGrainUrl;
+  }
+  const pixels = ctx.createImageData(size, size);
+  let state = 0x9e3779b9; // deterministic xorshift32: every tab bakes identical grain
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    const v = 90 + ((state >>> 0) % 140); // 90..229 around neutral gray for overlay blend
+    pixels.data[i] = v;
+    pixels.data[i + 1] = v;
+    pixels.data[i + 2] = v;
+    pixels.data[i + 3] = 153; // 60% alpha, matching the old SVG rect
+  }
+  ctx.putImageData(pixels, 0, 0);
+  filmGrainUrl = canvas.toDataURL("image/png");
+  return filmGrainUrl;
+}
+
+function syncLightingUniforms(light: "day" | "golden") {
   const L = LIGHTS[light] || LIGHTS.day;
   const W = LOOK[light] || LOOK.day;
   TONE.uLitCol.value.set(L.lit[0], L.lit[1], L.lit[2]);
@@ -184,7 +234,7 @@ interface ActorCardProps {
   actor: ShotActor;
   member: CastMember | undefined;
   position: Vec3;
-  light: "day" | "golden" | "night";
+  light: "day" | "golden";
   frame: number;
   localFrame: number;
   t: number;
@@ -223,6 +273,7 @@ const ActorCard: React.FC<ActorCardProps> = ({
       frame,
       seed,
       isSpeaking,
+      `card|${actor.cast_id}|${seed}|${renderHeight}`,
     );
     const m = createActorMaterial(tTex, renderHeight);
     return { cardMat: m, tex: tTex };
@@ -232,10 +283,10 @@ const ActorCard: React.FC<ActorCardProps> = ({
 
   useEffect(() => {
     return () => {
-      tex.dispose();
+      // The canvas texture is cached per actor (see actors.ts) — only the per-frame material dies.
       cardMat.dispose();
     };
-  }, [tex, cardMat]);
+  }, [cardMat]);
 
   useEffect(() => {
     return () => {
@@ -339,10 +390,11 @@ function useCaptionFont(fontFamily: string): void {
   }, [handle, fontFamily]);
 }
 
-const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: CaptionConfig }> = ({
+const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: CaptionConfig; height?: number }> = ({
   words,
   nowSec,
   config,
+  height = 1920,
 }) => {
   const {
     position,
@@ -403,13 +455,16 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
         : { bottom: `${bottomPct}%` };
 
   // Layer 03 / Frame Editor expose 24-92px; keep the burned-in captions honest instead of capping at 42.
-  const baseFont = Math.min(92, Math.max(20, fontSize || 42));
+  // Scale by frame height so the same fontSize keeps the same relative size in 16:9 / 1:1 (1080p tall)
+  // as in 9:16 (1920 tall) instead of looming or clipping.
+  const heightScale = Math.max(0.45, Math.min(1.25, (height || 1920) / 1920));
+  const baseFont = Math.max(12, Math.round(Math.min(92, Math.max(20, fontSize || 42)) * heightScale));
   const isKaraoke = style === "karaoke";
   const isMinimal = style === "minimal";
   const isBold = style === "bold";
   const family = `"${fontFamily || "Poppins ExtraBold"}", "Poppins ExtraBold", Inter, "Arial Black", system-ui, sans-serif`;
   const transform = uppercase === false ? "none" : "uppercase";
-  const strokePx = Math.min(10, Math.max(0, outlineWidth ?? 4));
+  const strokePx = Math.max(0, Math.min(10, Math.round((outlineWidth ?? 4) * heightScale)));
   // Hype pop: the active word briefly overshoots so cuts land with a punch (bold = Bounce/Hype).
   const pop = isBold ? 1 + 0.14 * Math.max(0, 1 - Math.abs(nowSec - words[activeIdx].s) * 6) : 0;
 
@@ -519,6 +574,9 @@ const FxLayer: React.FC<{
   const isDeadlock = visualStyle === "deadlock_2d";
   const wantGrain = fx.filmGrain || isDeadlock || scoreHints.includes("grain") || scoreHints.includes("paper");
   const wantVig = fx.vignette || isDeadlock || scoreHints.includes("vignette") || scoreHints.includes("haze");
+  // Baked once (data URL) instead of an inline SVG noise filter, which Chromium re-ran for every
+  // frame of the full-screen overlay.
+  const grainUrl = useMemo(() => (wantGrain ? getFilmGrainUrl() : ""), [wantGrain]);
   const flash =
     (fx.flashOnCuts || isDeadlock) && localFrame < 2
       ? isDeadlock
@@ -540,14 +598,13 @@ const FxLayer: React.FC<{
           }}
         />
       )}
-      {wantGrain && (
+      {wantGrain && grainUrl && (
         <AbsoluteFill
           style={{
             pointerEvents: "none",
             opacity: isDeadlock ? 0.08 : 0.045,
             mixBlendMode: "overlay",
-            backgroundImage:
-              "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='220' height='220' filter='url(%23n)' opacity='0.6'/></svg>\")",
+            backgroundImage: `url(${grainUrl})`,
             backgroundPosition: `${grainOffset}px ${grainOffsetY}px`,
           }}
         />
@@ -585,7 +642,8 @@ const StyleOverlayLayer: React.FC<{
   shotEndSec: number;
   localFrame: number;
   fps: number;
-}> = ({ visualStyle, shot, title, words, shotStartSec, shotEndSec, localFrame, fps }) => {
+  height?: number;
+}> = ({ visualStyle, shot, title, words, shotStartSec, shotEndSec, localFrame, fps, height = 1920 }) => {
   const pop = spring({
     frame: localFrame,
     fps: fps || 30,
@@ -593,6 +651,7 @@ const StyleOverlayLayer: React.FC<{
   });
   const slideY = (1 - pop) * 18;
   const opacity = Math.min(1, localFrame / 5);
+  const hs = Math.max(0.5, Math.min(1.25, (height || 1920) / 1920));
 
   if (visualStyle === "chat_story") {
     const shotWords = (words || [])
@@ -629,10 +688,10 @@ const StyleOverlayLayer: React.FC<{
             boxShadow: "0 14px 30px rgba(0,0,0,0.45)",
           }}
         >
-          <div style={{ fontSize: 18, fontWeight: 800, color: "#38BDF8", marginBottom: 4, textTransform: "uppercase" }}>
+          <div style={{ fontSize: Math.round(18 * hs), fontWeight: 800, color: "#38BDF8", marginBottom: 4, textTransform: "uppercase" }}>
             {sender}
           </div>
-          <div style={{ fontSize: 28, fontWeight: 700, color: "#F8FAFC", lineHeight: 1.25 }}>
+          <div style={{ fontSize: Math.round(28 * hs), fontWeight: 700, color: "#F8FAFC", lineHeight: 1.25 }}>
             {msg}
           </div>
         </div>
@@ -744,7 +803,7 @@ const StyleOverlayLayer: React.FC<{
             borderRadius: 999,
             padding: "8px 18px",
             color: "#FFFFFF",
-            fontSize: 21,
+            fontSize: Math.round(21 * hs),
             fontWeight: 800,
             boxShadow: "0 8px 20px rgba(0,0,0,0.45)",
           }}
@@ -771,7 +830,8 @@ const HudBadgeOverlay: React.FC<{
   badge: HudBadge | null | undefined;
   localFrame: number;
   fps: number;
-}> = ({ badge, localFrame, fps }) => {
+  height?: number;
+}> = ({ badge, localFrame, fps, height = 1920 }) => {
   if (!badge || (!badge.label && !badge.value_text && typeof badge.to !== "number")) {
     return null;
   }
@@ -783,6 +843,7 @@ const HudBadgeOverlay: React.FC<{
   });
   const scale = 0.55 + 0.45 * pop;
   const opacity = Math.min(1, localFrame / 4);
+  const heightScale = Math.max(0.5, Math.min(1.25, (height || 1920) / 1920));
 
   let displayVal = badge.value_text || "";
   if (typeof badge.to === "number") {
@@ -824,7 +885,7 @@ const HudBadgeOverlay: React.FC<{
           style={{
             fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
             fontWeight: 800,
-            fontSize: 22,
+            fontSize: Math.round(22 * heightScale),
             letterSpacing: "1.8px",
             textTransform: "uppercase",
             color: accent,
@@ -839,7 +900,7 @@ const HudBadgeOverlay: React.FC<{
           style={{
             fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
             fontWeight: 900,
-            fontSize: 48,
+            fontSize: Math.round(48 * heightScale),
             lineHeight: 1.08,
             color: "#FFFFFF",
             fontVariantNumeric: "tabular-nums",
@@ -864,6 +925,7 @@ function computeShotSceneState(
   cast: CastMember[],
   kickX: number,
   t: number,
+  frameAspect: number = 9 / 16,
 ): {
   actorPlacements: ActorPlacement[];
   focus: Vec3;
@@ -901,7 +963,7 @@ function computeShotSceneState(
     const maxDx = Math.max(
       ...actorPlacements.map((p) => Math.abs(p.position[0] - focus[0]) + 0.55),
     );
-    const tanHalfH = Math.tan((baseRig.fov * Math.PI) / 360) * (9 / 16);
+    const tanHalfH = Math.tan((baseRig.fov * Math.PI) / 360) * frameAspect;
     const curDz = Math.max(1.0, baseRig.pos[2] - focus[2]);
     const neededDz = Math.min(15.5, maxDx / Math.max(0.12, 0.78 * tanHalfH));
     if (neededDz > curDz) {
@@ -935,7 +997,7 @@ const CharacterLabelsLayer: React.FC<{
   // When a top KPI / style overlay card is present, clamp tags below y = 22% so pill never collides.
   const minTagY = hasTopCard ? Math.round(height * 0.22) + 56 : 76;
   const projected = useMemo(() => {
-    const { actorPlacements, rig } = computeShotSceneState(shot, cast, kickX, t);
+    const { actorPlacements, rig } = computeShotSceneState(shot, cast, kickX, t, width / Math.max(1, height));
     const cam = new THREE.PerspectiveCamera(rig.fov, width / Math.max(1, height), 0.2, 900);
     cam.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
     cam.lookAt(rig.lookAt[0], rig.lookAt[1], rig.lookAt[2]);
@@ -1017,10 +1079,9 @@ const CharacterLabelsLayer: React.FC<{
               gap: 8,
               padding: "6px 14px",
               borderRadius: 999,
-              background: "rgba(12, 14, 20, 0.82)",
+              background: "rgba(12, 14, 20, 0.90)",
               border: "1.5px solid rgba(255, 255, 255, 0.22)",
               boxShadow: "0 8px 20px rgba(0, 0, 0, 0.48)",
-              backdropFilter: "blur(6px)",
             }}
           >
             <span
@@ -1053,7 +1114,7 @@ const CharacterLabelsLayer: React.FC<{
               height: 0,
               borderLeft: "7px solid transparent",
               borderRight: "7px solid transparent",
-              borderTop: "7px solid rgba(12, 14, 20, 0.82)",
+              borderTop: "7px solid rgba(12, 14, 20, 0.90)",
             }}
           />
         </div>
@@ -1073,6 +1134,9 @@ interface WorldStageProps {
   activeSpeaker: string;
   kickX: number;
   renderHeight: number;
+  draft: boolean;
+  width?: number;
+  height?: number;
 }
 
 const WorldStage: React.FC<WorldStageProps> = ({
@@ -1086,9 +1150,12 @@ const WorldStage: React.FC<WorldStageProps> = ({
   activeSpeaker,
   kickX,
   renderHeight,
+  draft,
+  width = 1080,
+  height = 1920,
 }) => {
   const { scene, camera, gl } = useThree();
-  const light: "day" | "golden" | "night" = shot.light === "night" ? "night" : shot.light === "golden" ? "golden" : "day";
+  const light = shot.light === "golden" ? "golden" : "day";
   const setId = shot.set_id || "office_interior";
 
   useEffect(() => {
@@ -1105,18 +1172,28 @@ const WorldStage: React.FC<WorldStageProps> = ({
     [RegistrySet, setId, light],
   );
 
-  syncLightingUniforms(light);
-  applyLightPreset(scene, light);
+  useEffect(() => {
+    syncLightingUniforms(light);
+    applyLightPreset(scene, light);
+  }, [scene, light]);
 
+  const frameAspect = width / Math.max(1, height);
   const { actorPlacements, focus, rig } = useMemo(
-    () => computeShotSceneState(shot, cast, kickX, t),
-    [shot, cast, kickX, t],
+    () => computeShotSceneState(shot, cast, kickX, t, frameAspect),
+    [shot, cast, kickX, t, frameAspect],
   );
 
   const propPlacements = useMemo(() => {
     type PropPlacement =
       | { key: string; kind: "mesh"; meshGroup: THREE.Group }
       | { key: string; kind: "sprite"; position: Vec3; rotationY: number; src: string };
+    const { actorPlacements: staticActorPlacements, focus: staticFocus } = computeShotSceneState(
+      shot,
+      cast,
+      0,
+      0,
+      frameAspect,
+    );
     const keys = (shot.props || [])
       .map((p) => String(p || "").trim().toLowerCase())
       .filter(Boolean)
@@ -1128,7 +1205,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       seen.add(k);
       return true;
     });
-    const baseY = actorPlacements.length > 0 ? Math.min(...actorPlacements.map((p) => p.position[1])) : focus[1];
+    const baseY = staticActorPlacements.length > 0 ? Math.min(...staticActorPlacements.map((p) => p.position[1])) : staticFocus[1];
     const streetRoadY = setId === "indian_street_view" ? 0.01 : baseY;
     let vehicleIdx = 0;
     let smallIdx = 0;
@@ -1139,43 +1216,39 @@ const WorldStage: React.FC<WorldStageProps> = ({
     ];
     return uniqueKeys.map<PropPlacement>((key) => {
       if (key === "road") {
-        let glbUrl: string | undefined;
-        try {
-          glbUrl = staticFile(`props/${key}.glb`);
-        } catch {
-          glbUrl = undefined;
-        }
-        const roadGroup = buildPropWithOptionalGlb(key, false, glbUrl);
-        roadGroup.position.set(focus[0], Math.min(0.01, baseY), focus[2] - 1.6);
+        // Optional: no .glb is bundled for road in this repo, so skip the request entirely
+        // instead of firing a 404 on every render.
+        const roadGroup = buildPropWithOptionalGlb(key, false, staticFileIfExists(`props/${key}.glb`));
+        roadGroup.position.set(staticFocus[0], Math.min(0.01, baseY), staticFocus[2] - 1.6);
         roadGroup.rotation.y = 0;
         return { key, kind: "mesh", meshGroup: roadGroup };
       }
 
       const isVehicle = VEHICLE_PROPS.has(key);
-      let px = focus[0];
+      let px = staticFocus[0];
       let py = baseY;
-      let pz = focus[2];
+      let pz = staticFocus[2];
       let rotY = 0;
       if (isVehicle) {
         const side = vehicleIdx % 2 === 0 ? -1 : 1;
-        px = focus[0] + side * (2.15 + vehicleIdx * 0.65);
+        px = staticFocus[0] + side * (2.15 + vehicleIdx * 0.65);
         if (setId === "indian_street_view") {
           // Sit vehicles cleanly on the asphalt road lane (x in [-3.4 .. +3.4]) rather than on raised sidewalk tiles.
           px = Math.max(-3.4, Math.min(3.4, px));
           py = streetRoadY;
         }
-        pz = focus[2] - 2.05;
+        pz = staticFocus[2] - 2.05;
         rotY = side * -0.55;
         vehicleIdx += 1;
       } else {
         const slot = smallSlots[smallIdx % smallSlots.length];
-        px = focus[0] + slot[0];
-        pz = focus[2] + slot[1];
+        px = staticFocus[0] + slot[0];
+        pz = staticFocus[2] + slot[1];
         rotY = slot[2];
         smallIdx += 1;
       }
       // Nudge horizontally if too close to any actor
-      for (const ap of actorPlacements) {
+      for (const ap of staticActorPlacements) {
         const dx = px - ap.position[0];
         const dz = pz - ap.position[2];
         if (Math.hypot(dx, dz) < 0.85) {
@@ -1187,7 +1260,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       }
       if (isSpritePropKey(key)) {
         // Stand cutouts upright at ground level instead of floating like tabletop models.
-        const spriteX = focus[0] + (px - focus[0]) * 0.72;
+        const spriteX = staticFocus[0] + (px - staticFocus[0]) * 0.72;
         return {
           key,
           kind: "sprite",
@@ -1196,18 +1269,39 @@ const WorldStage: React.FC<WorldStageProps> = ({
           src: spritePropSrc(key),
         };
       }
-      let glbUrl: string | undefined;
-      try {
-        glbUrl = staticFile(`props/${key}.glb`);
-      } catch {
-        glbUrl = undefined;
-      }
-      const meshGroup = buildPropWithOptionalGlb(key, TABLETOP_PROPS.has(key), glbUrl);
+      const meshGroup = buildPropWithOptionalGlb(
+        key,
+        TABLETOP_PROPS.has(key),
+        staticFileIfExists(`props/${key}.glb`),
+      );
       meshGroup.position.set(px, py, pz);
       meshGroup.rotation.y = rotY;
       return { key, kind: "mesh", meshGroup };
     });
-  }, [shot.props, actorPlacements, focus, setId]);
+  }, [shot.id, setId, cast]);
+
+  useEffect(() => {
+    return () => {
+      const geometries = new Set<THREE.BufferGeometry>();
+      const materials = new Set<THREE.Material>();
+      for (const placement of propPlacements) {
+        if (placement.kind !== "mesh") continue;
+        placement.meshGroup.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            if (child.geometry) geometries.add(child.geometry);
+            const mat = child.material;
+            if (Array.isArray(mat)) {
+              mat.forEach((m) => materials.add(m));
+            } else if (mat) {
+              materials.add(mat);
+            }
+          }
+        });
+      }
+      geometries.forEach((geometry) => geometry.dispose());
+      materials.forEach((material) => material.dispose());
+    };
+  }, [propPlacements]);
 
   // Apply camera transform immediately (as well as in useEffect) so shot cuts never render a stale-camera frame.
   camera.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
@@ -1243,6 +1337,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
   ];
 
   const useRoundfolk = style !== "flat_card";
+  // Oversized soft-shadow maps cost millions of shadow-map texels per frame (SwiftShader rasterises them all on
+  // CPU). 2048² is visually identical at 1080p and draft renders can drop to 1024².
+  const shadowRes = draft ? 1024 : 2048;
 
   return (
     <>
@@ -1252,8 +1349,8 @@ const WorldStage: React.FC<WorldStageProps> = ({
         intensity={L.sunI}
         color={L.sunCol}
         castShadow
-        shadow-mapSize-width={4096}
-        shadow-mapSize-height={4096}
+        shadow-mapSize-width={shadowRes}
+        shadow-mapSize-height={shadowRes}
         shadow-bias={-0.0004}
         shadow-normalBias={0.03}
         shadow-camera-left={-12}
@@ -1342,69 +1439,25 @@ const WorldStage: React.FC<WorldStageProps> = ({
     </>
   );
 };
-const WhatsAppPhoneInsert: React.FC<{ localFrame: number; fps: number }> = ({ localFrame, fps }) => {
-  // Show for 2.2 seconds (66 frames at 30fps), then slide away to reveal Rohan
-  if (localFrame > Math.round(fps * 2.2)) return null;
 
-  const enter = spring({ frame: localFrame, fps, config: { damping: 14, stiffness: 220 } });
-  const exit =
-    localFrame > Math.round(fps * 1.9)
-      ? 1 - Math.min(1, (localFrame - Math.round(fps * 1.9)) / 8)
-      : 1;
-  const scale = (0.75 + 0.25 * enter) * (0.9 + 0.1 * exit);
-
-  return (
-    <div
-      style={{
-        position: "absolute",
-        top: "14%",
-        left: "50%",
-        transform: `translate(-50%, 0) scale(${scale})`,
-        opacity: Math.min(1, localFrame / 4) * exit,
-        width: "78%",
-        borderRadius: 28,
-        background: "#0B141A",
-        border: "3px solid #2A3942",
-        boxShadow: "0 24px 60px rgba(0,0,0,0.75)",
-        overflow: "hidden",
-        pointerEvents: "none",
-        zIndex: 28,
-        fontFamily: "Inter, system-ui, sans-serif",
-      }}
-    >
-      {/* WhatsApp Header */}
-      <div style={{ background: "#202C33", padding: "14px 20px", display: "flex", alignItems: "center", gap: 12 }}>
-        <div style={{ width: 38, height: 38, borderRadius: "50%", background: "#00A884", display: "grid", placeItems: "center", fontWeight: 900, color: "#0B141A", fontSize: 18 }}>
-          M
-        </div>
-        <div>
-          <div style={{ color: "#E9EDEF", fontWeight: 800, fontSize: 22 }}>Management Group</div>
-          <div style={{ color: "#8696A0", fontSize: 15 }}>Boss, Rohan, Bunty, +12</div>
-        </div>
-      </div>
-
-      {/* Rohan's 3-Line Bubble */}
-      <div style={{ padding: "18px 20px" }}>
-        <div style={{ background: "#005C4B", borderRadius: "16px 16px 16px 4px", padding: "14px 18px", color: "#E9EDEF" }}>
-          <div style={{ color: "#53BDEB", fontWeight: 800, fontSize: 18, marginBottom: 8 }}>Rohan</div>
-          <div style={{ fontSize: 24, fontWeight: 700, lineHeight: 1.45 }}>
-            <div>✅ Server live</div>
-            <div>⏱️ Zero downtime</div>
-            <div>📊 Client deck ready</div>
-          </div>
-          <div style={{ textAlign: "right", fontSize: 14, color: "#8696A0", marginTop: 6 }}>11:42 PM ✓✓</div>
-        </div>
-      </div>
-    </div>
-  );
-};
-export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captionConfig, fxConfig }) => {
+export const EpisodePlayer: React.FC<EpisodeProps> = ({
+  blueprint,
+  aspectRatio,
+  words,
+  captionConfig,
+  fxConfig,
+  render_quality,
+}) => {
   const frame = useCurrentFrame();
   const { width, height, fps } = useVideoConfig();
+  // Composition size comes from Root.calculateMetadata (aspectRatio ?? blueprint.aspect);
+  // the canvas and every overlay below key off useVideoConfig() so any format frames cleanly.
+  void aspectRatio;
   const cap: CaptionConfig = { ...DEFAULT_CAPTION_CONFIG, ...(captionConfig || {}) };
   // Block frame 0 until the chosen PeakCut face is actually available in the render browser.
   useCaptionFont(cap.fontFamily);
   const fx: FxConfig = { ...DEFAULT_FX_CONFIG, ...(fxConfig || {}) };
+  const draft = String(render_quality || "").toLowerCase() === "draft";
 
   // Guarantee contiguous coverage across every frame so shots never drop out at boundaries.
   const orderedShots = useMemo(() => {
@@ -1475,7 +1528,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
   );
   const hasTopCard = hasHudBadge || hasTopStyleCard;
   const gradeTone = resolveGradeParams(
-    activeShot.light === "night" ? "night" : activeShot.light === "golden" ? "golden" : "day",
+    activeShot.light === "golden" ? "golden" : "day",
     activeVisualStyle,
     blueprint.director_score,
   );
@@ -1495,8 +1548,13 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
         <ThreeCanvas
           width={width}
           height={height}
-          shadows
-          gl={{ antialias: true }}
+          shadows={draft ? "basic" : true}
+          // Pin the pixel ratio to 1 (Remotion renders at composition size, never at a HiDPI
+          // ratio), disable renderer MSAA (SwiftShader software rasterisation is far cheaper
+          // without it; the ink/grade passes carry edge definition), and ask Chromium for the
+          // high-performance GPU path.
+          dpr={1}
+          gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
           camera={{ position: [0, 3, 10], fov: 42, near: 0.2, far: 900 }}
         >
           <WorldStage
@@ -1510,6 +1568,9 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
             activeSpeaker={activeSpeaker}
             kickX={kickX}
             renderHeight={height}
+            draft={draft}
+            width={width}
+            height={height}
           />
         </ThreeCanvas>
       </AbsoluteFill>
@@ -1530,6 +1591,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
         shotEndSec={shotEndSec}
         localFrame={localFrame}
         fps={fpsSafe}
+        height={height}
       />
       {blueprint.show_character_labels !== false && (
         <CharacterLabelsLayer
@@ -1543,11 +1605,8 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({ blueprint, words, captio
           hasTopCard={hasTopCard}
         />
       )}
-      {activeShot.beat_note?.toLowerCase().includes("whatsapp") && (
-        <WhatsAppPhoneInsert localFrame={localFrame} fps={fpsSafe} />
-      )}
-      <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} />
-      {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} />}
+      <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} height={height} />
+      {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} height={height} />}
     </AbsoluteFill>
   );
 };

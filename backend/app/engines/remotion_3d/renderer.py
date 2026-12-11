@@ -27,7 +27,12 @@ from ...core.media import (
 )
 from .. import worker_client
 from . import director
-from .schema import merge_cast_roster
+from .schema import (
+    DEFAULT_ASPECT_RATIO,
+    merge_cast_roster,
+    normalize_aspect_ratio,
+    normalize_episode_aspect_ratio,
+)
 
 QUALITY_SCALES = {"draft": settings.draft_scale, "hd": settings.hd_scale}
 
@@ -274,9 +279,16 @@ def _write_props(
     add_sfx: bool = True,
     bgm: bool = True,
     bgm_wav: Path | None = None,
+    aspect_ratio: str | None = None,
 ) -> Path:
     """Write remotion_props.json + mix.wav from a validated blueprint and word timeline."""
     blueprint = _with_persisted_cast(blueprint)
+    # aspectRatio is authoritative for Root.calculateMetadata; keep blueprint.aspect in sync.
+    resolved_aspect = normalize_aspect_ratio(
+        aspect_ratio or blueprint.get("aspectRatio") or blueprint.get("aspect"),
+        fallback=DEFAULT_ASPECT_RATIO,
+    )
+    blueprint = {**blueprint, "aspect": resolved_aspect}
     job_dir = Path(job_dir)
     props_file = job_dir / "remotion_props.json"
     caption = dict(DEFAULT_CAPTION_CONFIG)
@@ -300,6 +312,7 @@ def _write_props(
         json.dumps(
             {
                 "blueprint": blueprint,
+                "aspectRatio": resolved_aspect,
                 "words": words,
                 "captionConfig": caption,
                 "fxConfig": fx,
@@ -408,15 +421,18 @@ def save_episode_blueprint(
     job_dir: Path,
     master_wav: str = "",
     caption_config: dict[str, Any] | None = None,
+    aspect_ratio: str | None = None,
 ) -> Path:
     """Persist a re-synced blueprint to episode.json + remotion_props.json (keeps caption/FX styles)."""
     job_dir = Path(job_dir)
+    if aspect_ratio:
+        blueprint = {**blueprint, "aspect": normalize_aspect_ratio(aspect_ratio or blueprint.get("aspect"))}
     (job_dir / "episode.json").write_text(
         json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     return _write_props(
         blueprint, words, job_dir, master_wav=master_wav, reset_style=False,
-        caption_config=caption_config,
+        caption_config=caption_config, aspect_ratio=aspect_ratio,
     )
 
 
@@ -435,6 +451,8 @@ def render_blueprint(
     snap_to_beat: bool = False,
     add_sfx: bool = True,
     bgm_path: str = "",
+    strict_gpu: bool | None = None,
+    aspect_ratio: str | None = None,
 ) -> dict[str, Any]:
     """Render an already-directed (optionally hand-edited) episode.json without re-running the LLM."""
     job_dir = Path(job_dir).resolve()
@@ -447,6 +465,8 @@ def render_blueprint(
             blueprint, list(voiceovers or []), probed_dur, aligner=aligner,
         )
     blueprint = _with_persisted_cast(blueprint)
+    if aspect_ratio:
+        blueprint = {**blueprint, "aspect": normalize_aspect_ratio(aspect_ratio or blueprint.get("aspect"))}
     fps = max(1, int(blueprint.get("fps") or 30))
     dur_for_audio = max(probed_dur, float(blueprint.get("total_frames") or 900) / float(fps))
     bgm_wav = _ensure_bgm_wav(job_dir, dur_for_audio, bgm_path)
@@ -462,6 +482,7 @@ def render_blueprint(
     _write_props(
         blueprint, words, job_dir, master_wav=master_wav, reset_style=False,
         caption_config=caption_config, add_sfx=add_sfx, bgm=True, bgm_wav=bgm_wav,
+        aspect_ratio=aspect_ratio,
     )
     return render_from_props(
         job_dir=job_dir,
@@ -469,6 +490,7 @@ def render_blueprint(
         render_mode=render_mode,
         on_progress=on_progress,
         on_stage=on_stage,
+        strict_gpu=strict_gpu,
     )
 
 
@@ -478,6 +500,7 @@ def render_from_props(
     render_mode: str = "auto",
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
+    strict_gpu: bool | None = None,
 ) -> dict[str, Any]:
     """Render `remotion_props.json` + `mix.wav` in `job_dir`. Keeps Layer 1 script & Layer 2 voice."""
     job_dir = Path(job_dir).resolve()
@@ -488,10 +511,26 @@ def render_from_props(
     if not props_file.is_file():
         raise RuntimeError("remotion_props.json is missing for this job; run Layer 3 once first.")
     props = json.loads(props_file.read_text(encoding="utf-8"))
+    # `--scale` only changes the output pixel grid; Remotion still reports the composition size, so
+    # the player needs the quality label in props to dial shadow-map cost down for draft renders.
+    quality_tag = str(quality or "hd").lower()
+    quality_changed = props.get("render_quality") != quality_tag
+    props["render_quality"] = quality_tag
     blueprint = props.get("blueprint") or {}
+    # Stamp aspectRatio before both local and GPU-worker renders so Remotion sizes the
+    # composition from the job's chosen format (default 9:16 for legacy props files).
+    resolved_aspect = normalize_aspect_ratio(
+        props.get("aspectRatio") or blueprint.get("aspectRatio") or blueprint.get("aspect")
+    )
+    aspect_changed = props.get("aspectRatio") != resolved_aspect or blueprint.get("aspect") != resolved_aspect
+    if aspect_changed:
+        props["aspectRatio"] = resolved_aspect
+        blueprint = {**blueprint, "aspect": resolved_aspect}
     merged_blueprint = _with_persisted_cast(blueprint)
-    if merged_blueprint is not blueprint:
+    if merged_blueprint is not blueprint or quality_changed or aspect_changed:
         blueprint = merged_blueprint
+        if blueprint.get("aspect") != resolved_aspect:
+            blueprint = {**blueprint, "aspect": resolved_aspect}
         props["blueprint"] = blueprint
         props_file.write_text(json.dumps(props, indent=2, ensure_ascii=False), encoding="utf-8")
     raw_mp4 = job_dir / "remotion_raw.mp4"
@@ -534,6 +573,9 @@ def render_from_props(
 
     worker_url = worker_client.resolve()["url"]
     use_worker = (render_mode == "colab") or (render_mode == "kaggle") or (render_mode == "auto" and bool(worker_url))
+    # A configured GPU worker means the user expects GPU-quality output. Fail fast with the exact
+    # remote error by default instead of silently dropping to a slow local CPU render.
+    fail_fast = bool(worker_url) if strict_gpu is None else bool(strict_gpu)
 
     if use_worker:
         if on_progress:
@@ -549,18 +591,18 @@ def render_from_props(
                 on_stage=on_stage,
             )
         except Exception as exc:
-            # `auto` means "GPU if it answers, otherwise this PC". A stale tunnel URL must never
-            # fail the job: drop the half-written MP4, log why, and render locally instead.
-            if render_mode != "auto":
-                raise
+            # Explicit colab/kaggle always surfaces the remote error. `auto` may fall back to this
+            # PC only when the caller opted out of strict GPU mode.
             final_mp4.unlink(missing_ok=True)
             (job_dir / "worker_fallback.log").write_text(
                 f"{datetime.now().isoformat(timespec='seconds')} worker={worker_url}\n"
                 f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
                 encoding="utf-8",
             )
+            if render_mode != "auto" or fail_fast:
+                raise
             if on_stage:
-                on_stage(f"GPU unreachable ({str(exc)[:80]}) — falling back to this PC")
+                on_stage(f"GPU unreachable ({exc}) — falling back to this PC")
             return _render_on_this_pc()
         if on_progress:
             on_progress(1.0)
@@ -594,9 +636,13 @@ def render_episode(
     snap_to_beat: bool = False,
     add_sfx: bool = True,
     bgm_path: str = "",
+    strict_gpu: bool | None = None,
+    aspect_ratio: str | None = None,
 ) -> dict[str, Any]:
     job_dir = Path(job_dir).resolve()
     job_dir.mkdir(parents=True, exist_ok=True)
+    # aspect_ratio (new) wins over legacy aspect; both default to 9:16 Shorts.
+    aspect = normalize_episode_aspect_ratio(aspect_ratio or aspect)
 
     total_dur = resolve_episode_duration(job_dir, script, voiceovers=voiceovers, master_wav=master_wav)
 
@@ -616,7 +662,7 @@ def render_episode(
             existing = None
 
     if existing is not None:
-        blueprint = existing
+        blueprint = {**existing, "aspect": aspect}
     else:
         blueprint = director.direct_episode(
             script=script,
@@ -655,6 +701,7 @@ def render_episode(
         add_sfx=add_sfx,
         bgm=True,
         bgm_wav=bgm_wav,
+        aspect_ratio=aspect,
     )
     def _scaled(f: float) -> None:
         # Re-map render progress (0..1) into the Layer 3 slice of the job progress bar.
@@ -667,6 +714,7 @@ def render_episode(
         render_mode=render_mode,
         on_progress=_scaled,
         on_stage=on_stage,
+        strict_gpu=strict_gpu,
     )
 
 
@@ -699,6 +747,7 @@ def render_still_frame(
         json.dumps(
             {
                 "blueprint": blueprint,
+                "aspectRatio": normalize_aspect_ratio(blueprint.get("aspectRatio") or blueprint.get("aspect")),
                 "words": words or [],
                 "captionConfig": cap,
                 "fxConfig": fx,
