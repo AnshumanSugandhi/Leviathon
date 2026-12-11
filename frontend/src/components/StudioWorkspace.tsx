@@ -541,6 +541,16 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [copiedKey, setCopiedKey] = useState("");
   const [showPublishModal, setShowPublishModal] = useState(false);
 
+  // Cel-Anime engine state
+  const [engineMode, setEngineMode] = useState<"remotion3d" | "celanime">("remotion3d");
+  const [celKaands, setCelKaands] = useState<Array<{ id: string; name: string; kaand: string; episodes: Array<{ id: string; title: string; shots: string[] }> }>>([]);
+  const [celEpisodeId, setCelEpisodeId] = useState("");
+  const [celShots, setCelShots] = useState<Array<{ id: string; prompt: string; frame_path: string }>>([]);
+  const [celJobId, setCelJobId] = useState("");
+  const [celStatus, setCelStatus] = useState("");
+  const [celResult, setCelResult] = useState<{ final: string; thumbnail: string } | null>(null);
+  const [celBusy, setCelBusy] = useState(false);
+
   // Mode toggle & Phase 3 1-Click Auto Pipeline state
   const [studioMode, setStudioMode] = useState<"stepper" | "auto">("stepper");
   const [batchTopicsText, setBatchTopicsText] = useState("");
@@ -584,6 +594,29 @@ export const StudioWorkspace: React.FC<Props> = ({
       window.clearInterval(timer);
     };
   }, [activeBatchId, batchStatus?.running]);
+
+  useEffect(() => {
+    if (engineMode !== "celanime") return;
+    let alive = true;
+    api.celAnimeKaands().then((res) => {
+      if (!alive) return;
+      setCelKaands(res.kaands || []);
+      const first = res.kaands?.[0];
+      const firstEp = first?.episodes?.[0];
+      if (firstEp) {
+        setCelEpisodeId(firstEp.id);
+        setCelShots(firstEp.shots.map((s, i) => ({ id: `shot-${i + 1}`, prompt: s, frame_path: "" })));
+      }
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [engineMode]);
+
+  useEffect(() => {
+    if (engineMode !== "celanime" || !celEpisodeId) return;
+    const kaand = celKaands.find((k) => k.episodes?.some((e) => e.id === celEpisodeId));
+    const ep = kaand?.episodes?.find((e) => e.id === celEpisodeId);
+    if (ep) setCelShots(ep.shots.map((s, i) => ({ id: `shot-${i + 1}`, prompt: s, frame_path: "" })));
+  }, [celEpisodeId, celKaands, engineMode]);
 
   const parsedBatchTopics = useMemo(
     () =>
@@ -1424,16 +1457,12 @@ export const StudioWorkspace: React.FC<Props> = ({
   // deduplicated by canonical character id and by normalized name (job entry wins on conflict).
   const mergedCharacterOptions = useMemo<BlueprintCastMember[]>(() => {
     const seenIds = new Set<string>();
-    const seenNames = new Set<string>();
     const out: BlueprintCastMember[] = [];
     const add = (member: Partial<BlueprintCastMember> & { id?: string }) => {
       if (!member?.id) return;
       const idKey = canonicalCastKey(member.id);
-      const nameKey = normKey(member.name || "");
       if (idKey && seenIds.has(idKey)) return;
-      if (nameKey && seenNames.has(nameKey)) return;
       if (idKey) seenIds.add(idKey);
-      if (nameKey) seenNames.add(nameKey);
       out.push({
         id: member.id,
         name: member.name,
@@ -1449,12 +1478,16 @@ export const StudioWorkspace: React.FC<Props> = ({
         scale: member.scale ?? 1.0,
       });
     };
+    // Global Cast Studio roster is applied first so its current display names win
+    // canonical-ID collisions with legacy job-cast aliases (narrator/rahul/viraj, etc.).
+    // Dedup is by canonical ID only: job-cast entries never hide a global character
+    // unless they share the exact same canonical id (e.g. Coworker stays distinct).
+    globalCast.forEach((c) => add(catalogToBlueprintCast(c)));
     (blueprint?.cast || []).forEach(add);
     (activeJob?.blueprint?.cast || []).forEach(add);
     const scriptCast =
       (activeJob?.script as unknown as { cast?: Array<Partial<BlueprintCastMember> & { id?: string }> } | undefined)?.cast || [];
     scriptCast.forEach(add);
-    globalCast.forEach((c) => add(catalogToBlueprintCast(c)));
     // Keep any cast_id already staged in a shot selectable even if dedup/canonicalization hid it.
     (blueprint?.shots || []).forEach((shot) => {
       (shot.actors || []).forEach((actor) => {
@@ -2046,6 +2079,14 @@ export const StudioWorkspace: React.FC<Props> = ({
         </div>
 
         <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div className="toggle" role="tablist" aria-label="Render Engine">
+            <button type="button" className={engineMode === "remotion3d" ? "active" : ""} onClick={() => setEngineMode("remotion3d")}>
+              3D Cartoon (Remotion)
+            </button>
+            <button type="button" className={engineMode === "celanime" ? "active" : ""} onClick={() => setEngineMode("celanime")}>
+              Cel-Anime (Valmiki Ramayan)
+            </button>
+          </div>
           <div className="toggle" role="tablist" aria-label="Studio Mode">
             <button
               type="button"
@@ -2078,7 +2119,79 @@ export const StudioWorkspace: React.FC<Props> = ({
         </div>
       </div>
 
-      {studioMode === "auto" ? (
+      {engineMode === "celanime" ? (
+        <div className="focus-container" style={{ display: "grid", gap: "var(--sp-4)" }}>
+          <Card title="Cel-Anime (Valmiki Ramayan)" sub="Kaand & Episode preset">
+            <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+              <select value={celEpisodeId} onChange={(e) => setCelEpisodeId(e.target.value)} style={{ minWidth: 260 }}>
+                {celKaands.flatMap((k) => k.episodes.map((ep) => (
+                  <option key={ep.id} value={ep.id}>{k.kaand} Kaand — {ep.title}</option>
+                )))}
+              </select>
+              <select value={aspectRatio} onChange={(e) => handleSetAspectRatio(e.target.value as AspectRatio)} style={{ minWidth: 140 }}>
+                {ASPECT_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+            </div>
+          </Card>
+          <Card title="Shot Strip">
+            <div style={{ display: "grid", gap: 8 }}>
+              {celShots.map((sh, i) => (
+                <div key={sh.id} className="row" style={{ gap: 8, alignItems: "center" }}>
+                  <span style={{ width: 28 }}>{i + 1}</span>
+                  <span style={{ flex: 1, fontSize: 13 }}>{sh.prompt}</span>
+                  {sh.frame_path && <img src={sh.frame_path} alt="" style={{ width: 48, height: 48, objectFit: "cover" }} />}
+                  <input type="file" accept="image/*" onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const url = URL.createObjectURL(f);
+                    const next = celShots.map((s, idx) => idx === i ? { ...s, frame_path: url } : s);
+                    setCelShots(next);
+                    const jid = studioJobId || "cel-job";
+                    setCelJobId(jid);
+                    await api.celAnimeUploadShots(jid, next);
+                  }} />
+                </div>
+              ))}
+            </div>
+          </Card>
+          <Card title="Render">
+            <div className="row" style={{ gap: 10 }}>
+              <Btn variant="primary" disabled={celBusy} onClick={async () => {
+                setCelBusy(true);
+                setCelStatus("Queued");
+                setCelResult(null);
+                const jid = studioJobId || "cel-job";
+                setCelJobId(jid);
+                try {
+                  await api.celAnimeUploadShots(jid, celShots);
+                  await api.celAnimeRender(jid, { shots: celShots, aspect: aspectRatio });
+                  let done = false;
+                  while (!done) {
+                    await new Promise((r) => setTimeout(r, 400));
+                    const st = await api.celAnimeStatus(jid);
+                    setCelStatus(st.stage || st.status);
+                    if (st.status === "done" || st.status === "error" || st.status === "unknown") { done = true; if (st.result) setCelResult(st.result); }
+                  }
+                } catch (e) {
+                  setCelStatus(String(e));
+                } finally {
+                  setCelBusy(false);
+                }
+              }}>
+                {celBusy ? <Spinner /> : "Render Cel-Anime"}
+              </Btn>
+              <Pill>{celStatus}</Pill>
+            </div>
+            {celResult && (
+              <div style={{ marginTop: 12, aspectRatio: aspectRatio === "16:9" ? "16/9" : aspectRatio === "1:1" ? "1/1" : "9/16", width: "100%", maxWidth: 360 }}>
+                <video src={celResult.final} controls style={{ width: "100%" }} />
+                <img src={celResult.thumbnail} alt="thumbnail" style={{ width: "100%", marginTop: 8 }} />
+              </div>
+            )}
+          </Card>
+        </div>
+      ) : studioMode === "auto" ? (
+
         <div className="focus-container" style={{ display: "grid", gap: "var(--sp-4)" }}>
           <Card
             title="1-Click Automated Shorts Pipeline"

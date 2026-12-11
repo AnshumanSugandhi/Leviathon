@@ -1384,6 +1384,33 @@ export const api = {
     },
   ) => req<ClipperSession>(`/api/clipper/sessions/${sessionId}/render`, jsonInit(payload)),
 
+  // --- cel-anime (Valmiki Ramayan) engine
+  celAnimeKaands: () =>
+    req<{
+      kaands: Array<{
+        id: string;
+        name: string;
+        kaand: string;
+        episodes: Array<{ id: string; title: string; cast: string[]; place: string; emotion: string; shots: string[] }>;
+      }>;
+    }>("/api/cel-anime/kaands"),
+  celAnimeUploadShots: (jobId: string, shots: Array<{ id: string; prompt?: string; frame_path?: string }>) =>
+    req<{ job_id: string; count: number }>(`/api/cel-anime/jobs/${encodeURIComponent(jobId)}/shots`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(shots),
+    }),
+  celAnimeRender: (jobId: string, payload: { shots: Array<{ id: string; prompt?: string; frame_path?: string }>; aspect: string; out_dir?: string }) =>
+    req<{ job_id: string; status: string }>(`/api/cel-anime/jobs/${encodeURIComponent(jobId)}/render`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  celAnimeStatus: (jobId: string) =>
+    req<{ status: string; stage?: string; result?: { final: string; thumbnail: string } }>(
+      `/api/cel-anime/jobs/${encodeURIComponent(jobId)}/status`,
+    ),
+
   // --- v3.1: autonomous series pipeline + review gate
   getSeries: (channelId: string) =>
     req<SeriesConfig>(`/api/series/${encodeURIComponent(channelId)}`),
