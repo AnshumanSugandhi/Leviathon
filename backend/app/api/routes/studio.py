@@ -29,6 +29,7 @@ from ...engines.remotion_3d import renderer as remotion_renderer
 from ...engines.remotion_3d.schema import (
     ASSET_CATALOG,
     normalize_director_score,
+    normalize_episode_aspect_ratio,
     normalize_shot_props,
     validate_blueprint,
 )
@@ -44,6 +45,26 @@ CAST_ROLES = ["narrator", "viraj", "bunty", "boss", "coworker"]
 
 ChannelId = Literal["chupchaap", "deadlock", "clipper"]
 TtsEngine = Literal["auto", "edge", "edge-tts", "elevenlabs"]
+AspectRatio = Literal["9:16", "16:9", "1:1"]
+
+
+def _aspect_from(req: Any, fallback: str = "9:16") -> str:
+    """Resolve aspect_ratio (new) over legacy aspect, defaulting to 9:16 Shorts."""
+    return normalize_episode_aspect_ratio(
+        getattr(req, "aspect_ratio", None) or getattr(req, "aspect", None) or fallback
+    )
+
+
+def _job_aspect(job: dict[str, Any]) -> str:
+    options = job.get("options") or {}
+    return normalize_episode_aspect_ratio(options.get("aspect_ratio") or options.get("aspect"))
+
+
+def _store_aspect(options: dict[str, Any], value: str) -> str:
+    resolved = normalize_episode_aspect_ratio(value)
+    options["aspect"] = resolved
+    options["aspect_ratio"] = resolved
+    return resolved
 
 
 class HooksRequest(BaseModel):
@@ -51,6 +72,7 @@ class HooksRequest(BaseModel):
     topic: str
     lang: str = "hinglish"
     aspect: str = "9:16"
+    aspect_ratio: str | None = None  # new name; wins over legacy `aspect` when set
     skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
     count: int = 8
     notes: str = ""
@@ -63,6 +85,7 @@ class StoryboardRequest(BaseModel):
     scenes: int = 8
     lang: str = "hinglish"
     aspect: str = "9:16"
+    aspect_ratio: str | None = None  # new name; wins over legacy `aspect` when set
     chosen_hook: str = ""
     skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
     cast: list[dict[str, Any]] | None = None
@@ -78,6 +101,7 @@ class RawScriptRequest(BaseModel):
     text_hook: str = ""
     lang: str = "hinglish"
     aspect: str = "9:16"
+    aspect_ratio: str | None = None  # new name; wins over legacy `aspect` when set
     target_scenes: int = 0
     cast: list[dict[str, Any]] | None = None
     skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
@@ -126,6 +150,8 @@ class RunJobRequest(BaseModel):
     duration: int | None = None
     scenes: int | None = None
     lang: str | None = None
+    aspect: str | None = None
+    aspect_ratio: str | None = None
     chosen_hook: str | None = None
     skill_ids: list[str] | None = None
     render_mode: str | None = None
@@ -139,6 +165,8 @@ class RunJobRequest(BaseModel):
 
 class Layer3DirectRequest(BaseModel):
     quality: str = "hd"
+    aspect: str | None = None
+    aspect_ratio: str | None = None
     default_set: str = ""
     default_light: str = ""
     director_score: dict[str, str] | None = None
@@ -169,6 +197,8 @@ class RenderStillRequest(BaseModel):
 
 class Layer3RenderRequest(BaseModel):
     episode: dict[str, Any] | None = None  # optionally hand-edited blueprint
+    aspect: str | None = None
+    aspect_ratio: str | None = None  # wins over legacy `aspect`; falls back to job options
     quality: str = "hd"
     render_mode: str = "auto"  # auto | local | colab | kaggle
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
@@ -200,6 +230,7 @@ class AutoBatchRequest(BaseModel):
     quality: str = "hd"
     render_mode: str = "auto"
     aspect: str = "9:16"
+    aspect_ratio: str | None = None  # new name; wins over legacy `aspect` when set
     lang: str = ""
     duration: int = 45
     scenes: int = 8
@@ -219,6 +250,7 @@ class CreateJobRequest(BaseModel):
     scenes: int = 8
     lang: str = "hinglish"
     aspect: str = "9:16"
+    aspect_ratio: str | None = None  # new name; wins over legacy `aspect` when set
     chosen_hook: str = ""
     skill_ids: list[str] = Field(default_factory=lambda: list(DEFAULT_SKILLS))
     render_mode: str = "auto"  # auto | local | colab | kaggle
@@ -617,7 +649,7 @@ def api_hooks(req: HooksRequest):
     tok = ACTIVE_CHANNEL_CTX.set(req.channel_id)
     try:
         return story.generate_hooks(
-            topic=req.topic, lang=req.lang, aspect=req.aspect,
+            topic=req.topic, lang=req.lang, aspect=_aspect_from(req),
             skill_ids=req.skill_ids, count=req.count, notes=req.notes,
         )
     finally:
@@ -632,7 +664,7 @@ def api_script(req: StoryboardRequest):
     try:
         sb, model, prov, tokens = story.generate_storyboard(
             topic=req.topic, duration=req.duration, scenes=req.scenes,
-            lang=req.lang, aspect=req.aspect, chosen_hook=req.chosen_hook,
+            lang=req.lang, aspect=_aspect_from(req), chosen_hook=req.chosen_hook,
             skill_ids=req.skill_ids, cast=req.cast, notes=req.notes,
         )
     finally:
@@ -676,7 +708,7 @@ def api_script_from_raw(req: RawScriptRequest):
             verbal_hook=req.verbal_hook,
             text_hook=req.text_hook,
             lang=req.lang,
-            aspect=req.aspect,
+            aspect=_aspect_from(req),
             target_scenes=req.target_scenes,
             cast=req.cast,
             skill_ids=req.skill_ids,
@@ -698,7 +730,7 @@ def api_script_from_raw(req: RawScriptRequest):
             raise HTTPException(404, "Draft job not found.")
         _guard_idle(job)
         job["options"]["lang"] = req.lang
-        job["options"]["aspect"] = req.aspect
+        _store_aspect(job["options"], _aspect_from(req))
         job["options"]["skill_ids"] = req.skill_ids
         job["options"]["duration"] = total_dur
         if not job["options"].get("topic"):
@@ -711,7 +743,8 @@ def api_script_from_raw(req: RawScriptRequest):
                 "duration": total_dur,
                 "scenes": len(scenes),
                 "lang": req.lang,
-                "aspect": req.aspect,
+                "aspect": _aspect_from(req),
+                "aspect_ratio": _aspect_from(req),
                 "chosen_hook": req.verbal_hook,
                 "skill_ids": req.skill_ids,
                 "quality": "draft",
@@ -796,6 +829,7 @@ def api_create_job(req: CreateJobRequest):
         raise HTTPException(400, "render_mode must be auto, local, colab or kaggle.")
     options = req.model_dump()
     options["quality"] = quality
+    _store_aspect(options, _aspect_from(req))
     if not req.run:
         # Draft-only: create the job record (storyboard can be saved via /api/script with job_id)
         # without submitting anything to the render pool.
@@ -833,6 +867,8 @@ def api_run_job(job_id: str, req: RunJobRequest):
         o["scenes"] = req.scenes
     if req.lang is not None:
         o["lang"] = req.lang
+    if req.aspect_ratio is not None or req.aspect is not None:
+        _store_aspect(o, _aspect_from(req))
     if req.chosen_hook is not None:
         o["chosen_hook"] = req.chosen_hook
     if req.skill_ids is not None:
@@ -1189,7 +1225,7 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
     jdir = Path(job["dir"])
     script = _read_script(job)
     skill_ids = list(job["options"].get("skill_ids") or ["cartoon_3d_short"])
-    aspect = str(job["options"].get("aspect") or "9:16")
+    aspect = _aspect_from(req, fallback=_job_aspect(job))
 
     words_file = jdir / "words.json"
     words: list[dict[str, Any]] = []
@@ -1279,7 +1315,8 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
         raise HTTPException(400, "render_mode must be auto, local, colab or kaggle.")
 
     render_mode = req.render_mode if req.render_mode != "auto" else "auto"
-    aspect = str(job["options"].get("aspect") or "9:16")
+    aspect = _aspect_from(req, fallback=_job_aspect(job))
+    _store_aspect(job["options"], aspect)
     if req.caption_config is not None:
         # Persist the Layer 03 caption choice so a later "Run All" / re-render keeps it.
         job["options"]["caption_config"] = req.caption_config
@@ -1355,6 +1392,7 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
             aligner=str(job["layers"]["voice"].get("engine") or "custom-vo"),
             caption_config=caption_config,
             strict_gpu=req.strict_gpu,
+            aspect_ratio=aspect,
         )
         job["layers"]["visuals"].update(
             status="done",
@@ -1817,6 +1855,9 @@ def api_save_blueprint(job_id: str, req: SaveBlueprintRequest):
         except Exception:
             props = {}
         props["blueprint"] = bp
+        props["aspectRatio"] = normalize_episode_aspect_ratio(
+            bp.get("aspectRatio") or bp.get("aspect"), fallback=_job_aspect(job)
+        )
         props_file.write_text(json.dumps(props, indent=2), encoding="utf-8")
     job["blueprint"] = bp
     job_store.save(job)
@@ -1863,7 +1904,8 @@ def api_studio_auto_batch(req: AutoBatchRequest):
                 "duration": max(15, min(90, int(req.duration or 45))),
                 "scenes": max(4, min(14, int(req.scenes or 8))),
                 "lang": lang,
-                "aspect": req.aspect or "9:16",
+                "aspect": _aspect_from(req),
+                "aspect_ratio": _aspect_from(req),
                 "skill_ids": skill_ids,
                 "render_mode": render_mode,
                 "quality": quality,

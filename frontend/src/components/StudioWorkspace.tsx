@@ -41,6 +41,18 @@ import {
 
 type StepNum = 1 | 2 | 3 | 4 | 5;
 
+export type AspectRatio = "9:16" | "16:9" | "1:1";
+
+const ASPECT_OPTIONS: Array<{ id: AspectRatio; label: string }> = [
+  { id: "9:16", label: "9:16 Shorts" },
+  { id: "16:9", label: "16:9 Video" },
+  { id: "1:1", label: "1:1 Square" },
+];
+
+function normalizeAspectRatio(value?: string | null): AspectRatio {
+  return value === "16:9" || value === "1:1" ? value : "9:16";
+}
+
 function buildInstagramCaption(firstLine: string, body: string, hashtags: string): string {
   const formattedTags = hashtags
     .split(/[\s,]+/)
@@ -499,6 +511,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [bulkSet, setBulkSet] = useState<string>("office_interior");
   const [bulkLight, setBulkLight] = useState<string>("day");
   const [quality, setQuality] = useState<"draft" | "hd">("draft");
+  const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [renderMode, setRenderMode] = useState<"auto" | "local" | "kaggle" | "colab">("auto");
   const [strictGpu, setStrictGpu] = useState(false);
   const [videoBust, setVideoBust] = useState(() => Date.now());
@@ -598,6 +611,8 @@ export const StudioWorkspace: React.FC<Props> = ({
         snap_to_beat: autoSnapToBeat,
         procedural_sfx: autoProceduralSfx,
         auto_seo: autoSeoPack,
+        aspect: aspectRatio,
+        aspect_ratio: aspectRatio,
         quality,
       });
       setActiveBatchId(res.batch_id);
@@ -661,6 +676,11 @@ export const StudioWorkspace: React.FC<Props> = ({
     } else {
       setLocalSkills((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     }
+  };
+
+  const handleSetAspectRatio = (next: AspectRatio) => {
+    setAspectRatio(next);
+    setBlueprint((prev) => (prev ? { ...prev, aspect: next } : prev));
   };
 
   const selectEngine = (engineId: string) => {
@@ -814,6 +834,8 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (o.lang && !scenesDirty) setLang(o.lang);
     if (o.duration && !scenesDirty) setDuration(o.duration);
     if (o.quality === "draft" || o.quality === "hd") setQuality(o.quality);
+    const jobAspect = o.aspect_ratio || o.aspect || activeJob.blueprint?.aspect;
+    if (jobAspect) setAspectRatio(normalizeAspectRatio(jobAspect));
     if (o.tts_engine === "edge" || o.tts_engine === "elevenlabs") {
       setTtsEngine(o.tts_engine);
     }
@@ -896,6 +918,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setDirectorScore({ ...DEFAULT_SCORE, ...(job.director_score || job.blueprint?.director_score || {}) });
     setScoreDirty(false);
     setQuality((job.options?.quality as "draft" | "hd") || "draft");
+    setAspectRatio(normalizeAspectRatio(job.options?.aspect_ratio || job.options?.aspect || job.blueprint?.aspect));
     setRenderMode((job.options?.render_mode as typeof renderMode) || "auto");
     setCaption({ ...DEFAULT_CAPTION, ...(job.options?.caption_config || {}) });
     setThumbnailText(job.thumbnail_text || job.script?.thumbnail_text || "");
@@ -921,6 +944,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setChannelId(nextChannel);
     applyChannelDefaults(nextChannel);
     setStep(1);
+    setAspectRatio("9:16");
     setTopic("");
     setHooks([]);
     setChosenHook("");
@@ -991,7 +1015,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       duration,
       scenes: Math.max(4, scenes.length || sceneCount),
       lang,
-      aspect: "9:16",
+      aspect: aspectRatio, aspect_ratio: aspectRatio,
       chosen_hook: chosenHook,
       skill_ids: activeSkills,
       render_mode: showRemoteGpu ? renderMode : "auto",
@@ -1032,7 +1056,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         channel_id: channelId,
         topic,
         lang,
-        aspect: "9:16",
+        aspect: aspectRatio, aspect_ratio: aspectRatio,
         skill_ids: activeSkills,
         count: 8,
         notes,
@@ -1068,7 +1092,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         duration,
         scenes: sceneCount,
         lang,
-        aspect: "9:16",
+        aspect: aspectRatio, aspect_ratio: aspectRatio,
         chosen_hook: chosenHook,
         skill_ids: activeSkills,
         notes,
@@ -1117,7 +1141,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         verbal_hook: verbalHook,
         text_hook: textHook,
         lang,
-        aspect: "9:16",
+        aspect: aspectRatio, aspect_ratio: aspectRatio,
         skill_ids: activeSkills,
       });
       setStudioJobId(res.job.id);
@@ -1328,6 +1352,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       await persistScriptIfNeeded(jid);
       const res = await api.layer3Direct(jid, {
         quality,
+        aspect_ratio: aspectRatio,
         default_set: defaultSet,
         default_light: defaultLight,
         director_score: directorScore,
@@ -1668,6 +1693,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       const res = await api.layer3Render(jid, {
         episode: blueprint || undefined,
         quality,
+        aspect: aspectRatio,
+        aspect_ratio: aspectRatio,
         render_mode: showRemoteGpu ? renderMode : "auto",
         strict_gpu: showRemoteGpu ? strictGpu : undefined,
         caption_config: caption,
@@ -1912,6 +1939,8 @@ export const StudioWorkspace: React.FC<Props> = ({
           duration,
           scenes: Math.max(4, scenes.length || sceneCount),
           lang,
+          aspect: aspectRatio,
+          aspect_ratio: aspectRatio,
           chosen_hook: chosenHook,
           skill_ids: activeSkills,
           render_mode: showRemoteGpu ? renderMode : "auto",
@@ -1931,7 +1960,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           duration,
           scenes: Math.max(4, scenes.length || sceneCount),
           lang,
-          aspect: "9:16",
+          aspect: aspectRatio, aspect_ratio: aspectRatio,
           chosen_hook: chosenHook,
           skill_ids: activeSkills,
           render_mode: showRemoteGpu ? renderMode : "auto",
@@ -3486,9 +3515,23 @@ export const StudioWorkspace: React.FC<Props> = ({
                   ) : undefined
                 }
               >
-                <div className="preview-frame" style={{ maxHeight: 420 }}>
+                <div
+                  className="preview-frame"
+                  style={
+                    aspectRatio === "16:9"
+                      ? { aspectRatio: "16 / 9", width: "100%", maxWidth: "none", maxHeight: "none" }
+                      : aspectRatio === "1:1"
+                        ? { aspectRatio: "1 / 1", width: "100%", maxWidth: 480, margin: "0 auto", maxHeight: "none" }
+                        : { aspectRatio: "9 / 16", width: "100%", maxWidth: 360, margin: "0 auto", maxHeight: "none" }
+                  }
+                >
                   {activeJob?.has_video && activeJob.video_url ? (
-                    <video src={`${activeJob.video_url}?v=${videoBust}`} controls playsInline />
+                    <video
+                      src={`${activeJob.video_url}?v=${videoBust}`}
+                      controls
+                      playsInline
+                      style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                    />
                   ) : (
                     <Empty>
                       <Spinner /> Rendering 3D shots… the MP4 preview will appear here.
@@ -3596,6 +3639,22 @@ export const StudioWorkspace: React.FC<Props> = ({
                   </button>
                 </div>
               </div>
+
+              <Field label="Format · Aspect Ratio">
+                <div className="toggle" role="group" aria-label="Aspect Ratio" style={{ flexWrap: "wrap" }}>
+                  {ASPECT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={aspectRatio === opt.id ? "active" : ""}
+                      onClick={() => handleSetAspectRatio(opt.id)}
+                      aria-pressed={aspectRatio === opt.id}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </Field>
 
               <div className="row-between" style={{ gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
                 <div className="toggle">

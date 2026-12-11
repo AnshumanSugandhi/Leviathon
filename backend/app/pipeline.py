@@ -12,7 +12,7 @@ from .core.jobs import job_store
 from .core.media import probe
 from .engines.remotion_3d import director, qa
 from .engines.remotion_3d import renderer as remotion_renderer
-from .engines.remotion_3d.schema import validate_blueprint
+from .engines.remotion_3d.schema import normalize_episode_aspect_ratio, validate_blueprint
 from .layers import publish, story, thumbnail as thumbnail_layer, voice
 
 
@@ -81,7 +81,7 @@ def run_pipeline(job: dict[str, Any]) -> None:
     token = ACTIVE_CHANNEL_CTX.set(channel_id)
     skill_ids: list[str] = list(o.get("skill_ids") or ["cartoon_3d_short"])
     lang = str(o.get("lang") or "hinglish")
-    aspect = str(o.get("aspect") or "9:16")
+    aspect = normalize_episode_aspect_ratio(o.get("aspect_ratio") or o.get("aspect"))
     render_mode = str(o.get("render_mode") or "auto")
     quality = str(o.get("quality") or "hd").lower()
     if quality not in ("draft", "hd"):
@@ -165,6 +165,7 @@ def run_pipeline(job: dict[str, Any]) -> None:
             add_sfx=bool(o.get("procedural_sfx", True)),
             bgm_path=str(o.get("bgm_path") or ""),
             strict_gpu=o.get("strict_gpu"),
+            aspect_ratio=aspect,
         )
         final_mp4 = Path(vis["final_mp4"])
         qa_report = qa.check_rendered_animation(final_mp4, vis["blueprint"])

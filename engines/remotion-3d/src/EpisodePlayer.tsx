@@ -390,10 +390,11 @@ function useCaptionFont(fontFamily: string): void {
   }, [handle, fontFamily]);
 }
 
-const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: CaptionConfig }> = ({
+const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: CaptionConfig; height?: number }> = ({
   words,
   nowSec,
   config,
+  height = 1920,
 }) => {
   const {
     position,
@@ -454,13 +455,16 @@ const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: Captio
         : { bottom: `${bottomPct}%` };
 
   // Layer 03 / Frame Editor expose 24-92px; keep the burned-in captions honest instead of capping at 42.
-  const baseFont = Math.min(92, Math.max(20, fontSize || 42));
+  // Scale by frame height so the same fontSize keeps the same relative size in 16:9 / 1:1 (1080p tall)
+  // as in 9:16 (1920 tall) instead of looming or clipping.
+  const heightScale = Math.max(0.45, Math.min(1.25, (height || 1920) / 1920));
+  const baseFont = Math.max(12, Math.round(Math.min(92, Math.max(20, fontSize || 42)) * heightScale));
   const isKaraoke = style === "karaoke";
   const isMinimal = style === "minimal";
   const isBold = style === "bold";
   const family = `"${fontFamily || "Poppins ExtraBold"}", "Poppins ExtraBold", Inter, "Arial Black", system-ui, sans-serif`;
   const transform = uppercase === false ? "none" : "uppercase";
-  const strokePx = Math.min(10, Math.max(0, outlineWidth ?? 4));
+  const strokePx = Math.max(0, Math.min(10, Math.round((outlineWidth ?? 4) * heightScale)));
   // Hype pop: the active word briefly overshoots so cuts land with a punch (bold = Bounce/Hype).
   const pop = isBold ? 1 + 0.14 * Math.max(0, 1 - Math.abs(nowSec - words[activeIdx].s) * 6) : 0;
 
@@ -638,7 +642,8 @@ const StyleOverlayLayer: React.FC<{
   shotEndSec: number;
   localFrame: number;
   fps: number;
-}> = ({ visualStyle, shot, title, words, shotStartSec, shotEndSec, localFrame, fps }) => {
+  height?: number;
+}> = ({ visualStyle, shot, title, words, shotStartSec, shotEndSec, localFrame, fps, height = 1920 }) => {
   const pop = spring({
     frame: localFrame,
     fps: fps || 30,
@@ -646,6 +651,7 @@ const StyleOverlayLayer: React.FC<{
   });
   const slideY = (1 - pop) * 18;
   const opacity = Math.min(1, localFrame / 5);
+  const hs = Math.max(0.5, Math.min(1.25, (height || 1920) / 1920));
 
   if (visualStyle === "chat_story") {
     const shotWords = (words || [])
@@ -682,10 +688,10 @@ const StyleOverlayLayer: React.FC<{
             boxShadow: "0 14px 30px rgba(0,0,0,0.45)",
           }}
         >
-          <div style={{ fontSize: 18, fontWeight: 800, color: "#38BDF8", marginBottom: 4, textTransform: "uppercase" }}>
+          <div style={{ fontSize: Math.round(18 * hs), fontWeight: 800, color: "#38BDF8", marginBottom: 4, textTransform: "uppercase" }}>
             {sender}
           </div>
-          <div style={{ fontSize: 28, fontWeight: 700, color: "#F8FAFC", lineHeight: 1.25 }}>
+          <div style={{ fontSize: Math.round(28 * hs), fontWeight: 700, color: "#F8FAFC", lineHeight: 1.25 }}>
             {msg}
           </div>
         </div>
@@ -797,7 +803,7 @@ const StyleOverlayLayer: React.FC<{
             borderRadius: 999,
             padding: "8px 18px",
             color: "#FFFFFF",
-            fontSize: 21,
+            fontSize: Math.round(21 * hs),
             fontWeight: 800,
             boxShadow: "0 8px 20px rgba(0,0,0,0.45)",
           }}
@@ -824,7 +830,8 @@ const HudBadgeOverlay: React.FC<{
   badge: HudBadge | null | undefined;
   localFrame: number;
   fps: number;
-}> = ({ badge, localFrame, fps }) => {
+  height?: number;
+}> = ({ badge, localFrame, fps, height = 1920 }) => {
   if (!badge || (!badge.label && !badge.value_text && typeof badge.to !== "number")) {
     return null;
   }
@@ -836,6 +843,7 @@ const HudBadgeOverlay: React.FC<{
   });
   const scale = 0.55 + 0.45 * pop;
   const opacity = Math.min(1, localFrame / 4);
+  const heightScale = Math.max(0.5, Math.min(1.25, (height || 1920) / 1920));
 
   let displayVal = badge.value_text || "";
   if (typeof badge.to === "number") {
@@ -877,7 +885,7 @@ const HudBadgeOverlay: React.FC<{
           style={{
             fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
             fontWeight: 800,
-            fontSize: 22,
+            fontSize: Math.round(22 * heightScale),
             letterSpacing: "1.8px",
             textTransform: "uppercase",
             color: accent,
@@ -892,7 +900,7 @@ const HudBadgeOverlay: React.FC<{
           style={{
             fontFamily: "Inter, 'Arial Black', system-ui, sans-serif",
             fontWeight: 900,
-            fontSize: 48,
+            fontSize: Math.round(48 * heightScale),
             lineHeight: 1.08,
             color: "#FFFFFF",
             fontVariantNumeric: "tabular-nums",
@@ -917,6 +925,7 @@ function computeShotSceneState(
   cast: CastMember[],
   kickX: number,
   t: number,
+  frameAspect: number = 9 / 16,
 ): {
   actorPlacements: ActorPlacement[];
   focus: Vec3;
@@ -954,7 +963,7 @@ function computeShotSceneState(
     const maxDx = Math.max(
       ...actorPlacements.map((p) => Math.abs(p.position[0] - focus[0]) + 0.55),
     );
-    const tanHalfH = Math.tan((baseRig.fov * Math.PI) / 360) * (9 / 16);
+    const tanHalfH = Math.tan((baseRig.fov * Math.PI) / 360) * frameAspect;
     const curDz = Math.max(1.0, baseRig.pos[2] - focus[2]);
     const neededDz = Math.min(15.5, maxDx / Math.max(0.12, 0.78 * tanHalfH));
     if (neededDz > curDz) {
@@ -988,7 +997,7 @@ const CharacterLabelsLayer: React.FC<{
   // When a top KPI / style overlay card is present, clamp tags below y = 22% so pill never collides.
   const minTagY = hasTopCard ? Math.round(height * 0.22) + 56 : 76;
   const projected = useMemo(() => {
-    const { actorPlacements, rig } = computeShotSceneState(shot, cast, kickX, t);
+    const { actorPlacements, rig } = computeShotSceneState(shot, cast, kickX, t, width / Math.max(1, height));
     const cam = new THREE.PerspectiveCamera(rig.fov, width / Math.max(1, height), 0.2, 900);
     cam.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
     cam.lookAt(rig.lookAt[0], rig.lookAt[1], rig.lookAt[2]);
@@ -1126,6 +1135,8 @@ interface WorldStageProps {
   kickX: number;
   renderHeight: number;
   draft: boolean;
+  width?: number;
+  height?: number;
 }
 
 const WorldStage: React.FC<WorldStageProps> = ({
@@ -1140,6 +1151,8 @@ const WorldStage: React.FC<WorldStageProps> = ({
   kickX,
   renderHeight,
   draft,
+  width = 1080,
+  height = 1920,
 }) => {
   const { scene, camera, gl } = useThree();
   const light = shot.light === "golden" ? "golden" : "day";
@@ -1164,9 +1177,10 @@ const WorldStage: React.FC<WorldStageProps> = ({
     applyLightPreset(scene, light);
   }, [scene, light]);
 
+  const frameAspect = width / Math.max(1, height);
   const { actorPlacements, focus, rig } = useMemo(
-    () => computeShotSceneState(shot, cast, kickX, t),
-    [shot, cast, kickX, t],
+    () => computeShotSceneState(shot, cast, kickX, t, frameAspect),
+    [shot, cast, kickX, t, frameAspect],
   );
 
   const propPlacements = useMemo(() => {
@@ -1178,6 +1192,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       cast,
       0,
       0,
+      frameAspect,
     );
     const keys = (shot.props || [])
       .map((p) => String(p || "").trim().toLowerCase())
@@ -1427,6 +1442,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
 
 export const EpisodePlayer: React.FC<EpisodeProps> = ({
   blueprint,
+  aspectRatio,
   words,
   captionConfig,
   fxConfig,
@@ -1434,6 +1450,9 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
 }) => {
   const frame = useCurrentFrame();
   const { width, height, fps } = useVideoConfig();
+  // Composition size comes from Root.calculateMetadata (aspectRatio ?? blueprint.aspect);
+  // the canvas and every overlay below key off useVideoConfig() so any format frames cleanly.
+  void aspectRatio;
   const cap: CaptionConfig = { ...DEFAULT_CAPTION_CONFIG, ...(captionConfig || {}) };
   // Block frame 0 until the chosen PeakCut face is actually available in the render browser.
   useCaptionFont(cap.fontFamily);
@@ -1550,6 +1569,8 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
             kickX={kickX}
             renderHeight={height}
             draft={draft}
+            width={width}
+            height={height}
           />
         </ThreeCanvas>
       </AbsoluteFill>
@@ -1570,6 +1591,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
         shotEndSec={shotEndSec}
         localFrame={localFrame}
         fps={fpsSafe}
+        height={height}
       />
       {blueprint.show_character_labels !== false && (
         <CharacterLabelsLayer
@@ -1583,8 +1605,8 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
           hasTopCard={hasTopCard}
         />
       )}
-      <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} />
-      {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} />}
+      <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} height={height} />
+      {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} height={height} />}
     </AbsoluteFill>
   );
 };

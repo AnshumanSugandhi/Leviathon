@@ -609,6 +609,7 @@ export interface StudioJob {
     scenes?: number;
     lang?: string;
     aspect?: string;
+    aspect_ratio?: string;
     chosen_hook?: string;
     skill_ids?: string[];
     render_mode?: string;
@@ -664,6 +665,8 @@ export interface AutoBatchPayload {
   procedural_sfx: boolean;
   auto_seo: boolean;
   quality?: "draft" | "hd";
+  aspect?: string;
+  aspect_ratio?: string;
   duration?: number;
   scenes?: number;
 }
@@ -1096,7 +1099,7 @@ export const api = {
     }>(`/api/jobs/${jobId}/layer3-direct`, jsonInit(payload)),
   layer3Render: (
     jobId: string,
-    payload: { episode?: EpisodeBlueprint; quality?: string; render_mode?: string; strict_gpu?: boolean } & CaptionStudioPayload,
+    payload: { episode?: EpisodeBlueprint; quality?: string; aspect?: string; aspect_ratio?: string; render_mode?: string; strict_gpu?: boolean } & CaptionStudioPayload,
   ) =>
     req<{
       ok: boolean;
