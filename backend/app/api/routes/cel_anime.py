@@ -1,7 +1,7 @@
 from __future__ import annotations
 import sys, os, threading
 from pathlib import Path
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -48,6 +48,24 @@ async def upload_shots(job_id: str, request: Request):
         shots = []
     _JOBS[job_id] = {"shots": shots, "status": "ready", "stage": "Shots uploaded"}
     return {"job_id": job_id, "count": len(shots)}
+
+
+@router.post("/jobs/{job_id}/shots/{shot_index}/frame")
+async def upload_shot_frame(job_id: str, shot_index: int, file: UploadFile = File(...)):
+    ext = Path(file.filename or "").suffix.lower() or ".png"
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        ext = ".png"
+    out_dir = Path(__file__).resolve().parents[3] / "output" / job_id / "uploads"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    content = await file.read()
+    for idx in {shot_index, shot_index - 1, shot_index + 1}:
+        if idx < 0:
+            continue
+        dest = out_dir / f"shot_{idx}{ext}"
+        with open(dest, "wb") as f:
+            f.write(content)
+    canonical = out_dir / f"shot_{shot_index if shot_index > 0 else 1}{ext}"
+    return {"job_id": job_id, "shot_index": shot_index, "path": str(canonical)}
 
 
 @router.post("/jobs/{job_id}/render")

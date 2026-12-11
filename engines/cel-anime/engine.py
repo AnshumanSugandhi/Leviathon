@@ -109,15 +109,20 @@ def _ken_burns_filter(width: int, height: int, shot_idx: int, duration: float = 
         )
 
 
+import textwrap as _textwrap
+
 def _caption_filter(text: str, width: int, height: int, font_path: str) -> str:
     """Return FFmpeg drawtext filter for lower-third caption."""
+    # Wrap caption cleanly so it never overflows left/right edges.
+    wrap_width = 32 if height > width else 52
+    wrapped = _textwrap.fill(text, width=wrap_width)
     # Convert Windows path to forward slashes and escape colons for FFmpeg filter graph
     font_path_ffmpeg = font_path.replace("\\", "/").replace(":", r"\:")
     # Escape text for FFmpeg - use minimal escaping
-    escaped = text.replace(":", r"\:").replace("%", r"\%").replace(",", r"\,").replace("'", r"'\''")
+    escaped = wrapped.replace(":", r"\:").replace("%", r"\%").replace(",", r"\,").replace("'", r"'\''").replace("\n", r"\n")
     font_size = max(28, min(width, height) // 45)
-    # Lower third: positioned at ~85% height, with dark semi-transparent box
-    y_pos = f"h-{int(height * 0.15)}"
+    # Lock caption box inside lower-third safe zone (~0.78 * H)
+    y_pos = str(int(height * 0.78))
     box_border = max(12, width // 90)
     # Use fontfile with escaped colons, text with escaped chars
     return (
@@ -349,27 +354,40 @@ def run_render(
             prompt = sh.get("prompt", f"Shot {i+1}")
             shot_video = tmpdir_path / f"shot_{i:04d}.mp4"
 
+            # Resolve uploaded shot image: explicit path first, then conventional upload slots.
+            if not frame_url:
+                for candidate_name in (f"shot_{i+1}", f"shot_{i}"):
+                    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+                        cand = out / "uploads" / (candidate_name + ext)
+                        if cand.exists():
+                            frame_url = str(cand)
+                            break
+                    if frame_url:
+                        break
+
             # Determine input image source
+            used_fallback = False
             if frame_url and frame_url.startswith("http"):
-                # Download uploaded frame
                 input_img = tmpdir_path / f"input_{i:04d}.png"
                 try:
                     import urllib.request
                     urllib.request.urlretrieve(frame_url, input_img)
                 except Exception:
-                    # Fallback to generated card
+                    used_fallback = True
                     generate_storyboard_card(prompt, i, total_shots, width, height, input_img)
             elif frame_url and Path(frame_url).exists():
-                # Local file path - copy to temp
                 input_img = tmpdir_path / f"input_{i:04d}.png"
                 try:
                     shutil.copy2(frame_url, input_img)
                 except Exception:
+                    used_fallback = True
                     generate_storyboard_card(prompt, i, total_shots, width, height, input_img)
             else:
-                # Generate storyboard card
+                used_fallback = True
                 input_img = tmpdir_path / f"input_{i:04d}.png"
                 generate_storyboard_card(prompt, i, total_shots, width, height, input_img)
+
+            print(f"[cel-anime] shot {i+1}: frame_path={frame_url!r} -> {'FALLBACK card' if used_fallback else 'uploaded image'} ({input_img})")
 
             # Save first frame for thumbnail
             if i == 0:
