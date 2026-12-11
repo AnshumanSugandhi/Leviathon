@@ -22,6 +22,7 @@ CHANNEL_KEY_LABELS: dict[str, str] = {
     "gemini": "Google Gemini (LLM)",
     "openrouter": "OpenRouter (LLM)",
     "elevenlabs": "ElevenLabs (Voice)",
+    "sarvam": "Sarvam (Voice)",
 }
 
 CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
@@ -31,9 +32,11 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
         "default_set": "office_interior",
         "default_font": "Poppins ExtraBold",
         "default_voices": {
-            "narrator/rahul": "evQzTzga6HvqLviqWOo6",
-            "bunty": "ibbx9zDYGvLgtYzRbqqG",
-            "boss": "FmBhnvP58BK0vz65OOj7",
+            "narrator/rahul": "P1bg08DkjqiVEzOn76yG",
+            "kabir/viraj": "P1bg08DkjqiVEzOn76yG",
+            "bunty": "FZkK3TvQ0pjyDmT8fzIW",
+            "boss": "ypnkIsDASPgHZuanrF0q",
+            "coworker/rohan": "OiDq2PXwmZTgNDudiUEo",
             "female": "m8xuPUrPnV7Qel198nAA",
         },
     },
@@ -76,6 +79,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     openrouter_api_key: str = ""
     elevenlabs_api_key: str = ""
+    sarvam_api_key: str = ""
 
     # Social OAuth apps (YouTube Google OAuth & Instagram Login / Graph API)
     google_client_id: str = ""
@@ -109,7 +113,7 @@ class Settings(BaseSettings):
     hd_scale: float = 1.0
 
     # Preferred ElevenLabs Voice IDs
-    default_narrator_voice: str = "evQzTzga6HvqLviqWOo6"
+    default_narrator_voice: str = "P1bg08DkjqiVEzOn76yG"
 
     @property
     def jobs_dir(self) -> Path:

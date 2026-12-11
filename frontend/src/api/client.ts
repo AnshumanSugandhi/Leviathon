@@ -214,6 +214,7 @@ export interface CatalogCharacterItem {
   accessory: string;
   hat: string;
   voice_id?: string;
+  provider?: string;
   default_voice_id: string;
   scale?: number;
   preview_url: string | null;
@@ -230,6 +231,7 @@ export interface CastMemberInput {
   hair_color: string;
   accessories: string[];
   voice_id: string;
+  provider?: string;
   scale: number;
 }
 
@@ -1407,7 +1409,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   celAnimeStatus: (jobId: string) =>
-    req<{ status: string; stage?: string; result?: { final: string; thumbnail: string } }>(
+    req<{ status: string; stage?: string; result?: { final: string; thumbnail: string }; video_url?: string; thumbnail_url?: string }>(
       `/api/cel-anime/jobs/${encodeURIComponent(jobId)}/status`,
     ),
 

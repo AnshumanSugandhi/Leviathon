@@ -127,10 +127,10 @@ export const FALLBACK_VISUAL_CATALOG: VisualAssetCatalog = {
     },
   ],
   characters: [
-    { id: "bunty", name: "Bunty", role: "Protagonist · loud orange", outfit_color: "#E05A36", accessory: "curly hair", hat: "curly", default_voice_id: "ibbx9zDYGvLgtYzRbqqG", preview_url: null },
-    { id: "viraj", name: "Rahul", role: "Storyteller / lead voice", outfit_color: "#D97706", accessory: "glasses & blazer", hat: "short", default_voice_id: "evQzTzga6HvqLviqWOo6", preview_url: null },
-    { id: "boss", name: "Boss", role: "Authority · navy suit", outfit_color: "#2B4C7E", accessory: "bald / tie", hat: "bald", default_voice_id: "FmBhnvP58BK0vz65OOj7", preview_url: null },
-    { id: "coworker", name: "Coworker", role: "Side character · emerald", outfit_color: "#2E8B57", accessory: "bun / badge", hat: "bun", default_voice_id: "m8xuPUrPnV7Qel198nAA", preview_url: null },
+    { id: "bunty", name: "Bunty", role: "Protagonist · loud orange", outfit_color: "#E05A36", accessory: "curly hair", hat: "curly", default_voice_id: "FZkK3TvQ0pjyDmT8fzIW", preview_url: null },
+    { id: "viraj", name: "Rahul", role: "Storyteller / lead voice", outfit_color: "#D97706", accessory: "glasses & blazer", hat: "short", default_voice_id: "P1bg08DkjqiVEzOn76yG", preview_url: null },
+    { id: "boss", name: "Boss", role: "Authority · navy suit", outfit_color: "#2B4C7E", accessory: "bald / tie", hat: "bald", default_voice_id: "ypnkIsDASPgHZuanrF0q", preview_url: null },
+    { id: "coworker", name: "Coworker", role: "Side character · emerald", outfit_color: "#2E8B57", accessory: "bun / badge", hat: "bun", default_voice_id: "OiDq2PXwmZTgNDudiUEo", preview_url: null },
   ],
   actions: [
     { id: "walk", label: "Walking", desc: "Brisk stride with arm swing", engine_action: "walk", engine_expr: "determined", preview_url: null },

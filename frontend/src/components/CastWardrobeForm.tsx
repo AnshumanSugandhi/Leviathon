@@ -54,6 +54,7 @@ export const CastWardrobeForm: React.FC<CastWardrobeFormProps> = ({
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [voiceId, setVoiceId] = useState("");
+  const [voiceProvider, setVoiceProvider] = useState("elevenlabs");
   const [outfitStyle, setOutfitStyle] = useState("tshirt");
   const [outfitColor, setOutfitColor] = useState("#E05A36");
   const [accentColor, setAccentColor] = useState("#F8FAFC");
@@ -75,6 +76,7 @@ export const CastWardrobeForm: React.FC<CastWardrobeFormProps> = ({
     setName(initial?.name || "");
     setRole(initial?.role || "Custom character");
     setVoiceId(initial?.voice_id || initial?.default_voice_id || "");
+    setVoiceProvider(initial?.provider || "elevenlabs");
     setOutfitStyle(initial?.outfit_style || "tshirt");
     setOutfitColor(initial?.outfit_color || "#E05A36");
     setAccentColor(initial?.accent_color || "#F8FAFC");
@@ -154,6 +156,7 @@ export const CastWardrobeForm: React.FC<CastWardrobeFormProps> = ({
     hair_color: hairColor,
     accessories,
     voice_id: voiceId.trim(),
+    provider: voiceProvider,
     scale,
   });
 
@@ -298,9 +301,29 @@ export const CastWardrobeForm: React.FC<CastWardrobeFormProps> = ({
         </div>
 
         <label style={{ display: "grid", gap: 4 }}>
-          <span className="tiny">Voice ID (optional ElevenLabs / Edge ID)</span>
+          <span className="tiny">Voice ID (optional ElevenLabs / Sarvam voice)</span>
           <input value={voiceId} onChange={(e) => setVoiceId(e.target.value)} placeholder="Blank = channel default voice" />
         </label>
+
+        <div style={{ display: "grid", gap: 6 }}>
+          <span className="tiny">Voice Provider</span>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            {[
+              { id: "elevenlabs", label: "ElevenLabs" },
+              { id: "sarvam", label: "Sarvam" },
+              { id: "edge", label: "Edge TTS" },
+            ].map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`chip${voiceProvider === p.id ? " active" : ""}`}
+                onClick={() => setVoiceProvider(p.id)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div style={{ display: "grid", gap: 6 }}>
           <span className="tiny">Outfit Style</span>

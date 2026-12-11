@@ -44,7 +44,7 @@ DEFAULT_SKILLS = ["cartoon_3d_short", "ig_reel", "youtube_publishing"]
 CAST_ROLES = ["narrator", "viraj", "bunty", "boss", "coworker"]
 
 ChannelId = Literal["chupchaap", "deadlock", "clipper"]
-TtsEngine = Literal["auto", "edge", "edge-tts", "elevenlabs"]
+TtsEngine = Literal["auto", "edge", "edge-tts", "elevenlabs", "sarvam"]
 AspectRatio = Literal["9:16", "16:9", "1:1"]
 
 
@@ -108,11 +108,13 @@ class RawScriptRequest(BaseModel):
 
 
 class Layer2Request(BaseModel):
-    tts_engine: TtsEngine = "auto"  # auto | edge | elevenlabs
+    tts_engine: TtsEngine = "auto"  # auto | edge | elevenlabs | sarvam
     cast_voices: dict[str, str] | None = None
     scenes: list[dict[str, Any]] | None = None
     script: dict[str, Any] | None = None
     force: bool = False
+    force_refresh: bool = False  # bypass the per-line TTS cache and regenerate every line
+    bgm_path: str | None = None  # when set (or present in job options), duck this BGM under the voice master
 
 
 class Layer2SceneRequest(BaseModel):
@@ -120,8 +122,9 @@ class Layer2SceneRequest(BaseModel):
     speaker: str | None = None
     emotion: str | None = None
     duration: float | None = None
-    tts_engine: TtsEngine = "auto"  # auto | edge | elevenlabs
+    tts_engine: TtsEngine = "auto"  # auto | edge | elevenlabs | sarvam
     cast_voices: dict[str, str] | None = None
+    bgm_path: str | None = None  # when set (or present in job options), duck this BGM under the voice master
 
 
 class SaveScriptRequest(BaseModel):
@@ -968,6 +971,8 @@ def api_layer2_voice(job_id: str, req: Layer2Request):
             cast_voices=req.cast_voices,
             tts_engine=req.tts_engine,
             channel_id=channel_id,
+            bgm_path=req.bgm_path or str((job.get("options") or {}).get("bgm_path") or "") or None,
+            use_cache=not req.force_refresh,
         )
     except Exception as e:
         job["layers"]["voice"]["status"] = "error"
@@ -991,6 +996,8 @@ def api_layer2_voice(job_id: str, req: Layer2Request):
         "voiceovers": voiceovers,
         "scene_audio_urls": [v["audio_url"] for v in voiceovers],
         "master_wav": vo["master_wav"],
+        "bgm_mix_wav": vo.get("bgm_mix_wav") or "",
+        "bgm_ducked": bool(vo.get("bgm_ducked")),
         "audio_url": f"/api/jobs/{job_id}/assets/voice_master.wav",
         "scenes": len(scenes),
     }
@@ -1045,6 +1052,7 @@ def api_layer2_scene(job_id: str, scene_idx: int, req: Layer2SceneRequest):
             cast_voices=req.cast_voices,
             tts_engine=req.tts_engine,
             channel_id=channel_id,
+            bgm_path=req.bgm_path or str((job.get("options") or {}).get("bgm_path") or "") or None,
         )
     except Exception as e:
         job["layers"]["voice"]["status"] = "error"
@@ -1069,6 +1077,8 @@ def api_layer2_scene(job_id: str, scene_idx: int, req: Layer2SceneRequest):
         "voiceovers": voiceovers,
         "scene_audio_urls": [v["audio_url"] for v in voiceovers],
         "master_wav": result.get("master_wav"),
+        "bgm_mix_wav": result.get("bgm_mix_wav") or "",
+        "bgm_ducked": bool(result.get("bgm_ducked")),
         "audio_url": f"/api/jobs/{job_id}/assets/voice_master.wav",
     }
 

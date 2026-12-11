@@ -1,9 +1,15 @@
-"""Layer 2: Multi-Cast Voiceover Synthesis (ElevenLabs API -> Edge-TTS) + Custom VO Groq Whisper Alignment."""
+"""Layer 2: Per-sentence multi-character voiceover (Cast Studio voices -> ElevenLabs/Sarvam -> Edge-TTS)
+with FFmpeg silence-trim/loudness polish, tight speaker gaps, exact per-line timestamps, and BGM ducking.
+Custom VO uploads are aligned with Groq Whisper word timestamps."""
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
+import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Callable
 
@@ -12,32 +18,332 @@ import httpx
 from ..core.config import get_channel_api_key, get_channel_voices, settings
 from ..core.media import probe, run_ffmpeg
 
-DEFAULT_CAST_VOICES = {
-    "narrator": "evQzTzga6HvqLviqWOo6",
-    "bunty": "ibbx9zDYGvLgtYzRbqqG",
-    "boss": "FmBhnvP58BK0vz65OOj7",
+try:
+    from ..api.routes.assets import get_persisted_cast_map
+except Exception:  # pragma: no cover - import-cycle guard at app boot
+    def get_persisted_cast_map() -> dict[str, dict[str, Any]]:  # type: ignore[no-redef]
+        return {}
+
+
+VOICE_SAMPLE_RATE = 44100
+VOICE_CHANNELS = 2
+SILENCE_TRIM_FILTER = (
+    "silenceremove=start_periods=1:start_threshold=-45dB:"
+    "stop_periods=-1:stop_duration=0.12:stop_threshold=-45dB"
+)
+LOUDNORM_FILTER = "loudnorm=I=-14:TP=-1.5:LRA=11"
+POLISH_FILTER_CHAIN = f"{SILENCE_TRIM_FILTER},{LOUDNORM_FILTER}"
+GAP_SPEAKER_SWITCH_S = 0.10
+GAP_SAME_SPEAKER_S = 0.05
+GAP_QUICK_INTERRUPTION_S = 0.05
+LINE_CACHE_FILENAME = "line_cache.json"
+BGM_DUCK_RATIO = 12.0
+BGM_PRE_DUCK_VOLUME_DB = -10.0
+
+CANONICAL_SPEAKER_ALIASES: dict[str, str] = {
+    "kabir": "kabir",
+    "narrator": "kabir",
+    "viraj": "kabir",
+    "rahul": "kabir",
+    "bunty": "bunty",
+    "boss": "boss",
+    "coworker": "coworker",
+    "co_worker": "coworker",
+    "rohan": "coworker",
+    "female": "female",
+}
+
+SEEDED_DEFAULT_VOICES: dict[str, str] = {
+    "kabir": "P1bg08DkjqiVEzOn76yG",
+    "narrator": "P1bg08DkjqiVEzOn76yG",
+    "viraj": "P1bg08DkjqiVEzOn76yG",
+    "rahul": "P1bg08DkjqiVEzOn76yG",
+    "bunty": "FZkK3TvQ0pjyDmT8fzIW",
+    "boss": "ypnkIsDASPgHZuanrF0q",
+    "coworker": "OiDq2PXwmZTgNDudiUEo",
+    "rohan": "OiDq2PXwmZTgNDudiUEo",
     "female": "m8xuPUrPnV7Qel198nAA",
 }
+DEFAULT_CAST_VOICES = dict(SEEDED_DEFAULT_VOICES)
+
+
+def _speaker_key(speaker: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(speaker or "").strip().lower()).strip("_")
+
+
+def canonical_speaker_id(speaker: Any) -> str:
+    """Map speaker aliases onto Cast Studio canonical IDs (narrator/viraj/rahul -> kabir, rohan -> coworker)."""
+    key = _speaker_key(speaker) or "narrator"
+    return CANONICAL_SPEAKER_ALIASES.get(key, key)
+
+
+canonical_cast_id = canonical_speaker_id
+
+
+def _normalize_provider(value: Any) -> str:
+    prov = str(value or "").strip().lower()
+    if prov in ("edge-tts", "edge_tts"):
+        return "edge"
+    return prov or "elevenlabs"
+
+
+def _entry_voice_and_provider(entry: Any) -> tuple[str, str, bool]:
+    """Return (voice_id, provider, provider_was_explicit) for a roster/cast_voices entry."""
+    if isinstance(entry, dict):
+        vid = str(entry.get("voice_id") or entry.get("voice") or "").strip()
+        raw_prov = entry.get("provider") or entry.get("voice_provider") or entry.get("tts_provider")
+        return vid, _normalize_provider(raw_prov), bool(str(raw_prov or "").strip())
+    return str(entry or "").strip(), "elevenlabs", False
+
+
+def _normalize_roster_map(roster: Any) -> dict[str, dict[str, Any]]:
+    """Accept a Cast Studio roster as list[record], {id: record} or {id: voice_id}; key it by canonical ID."""
+    out: dict[str, dict[str, Any]] = {}
+    items: list[dict[str, Any]] = []
+    if isinstance(roster, dict):
+        for key, val in roster.items():
+            if isinstance(val, dict):
+                rec = dict(val)
+                rec.setdefault("id", key)
+            else:
+                rec = {"id": key, "voice_id": val}
+            items.append(rec)
+    elif isinstance(roster, (list, tuple)):
+        for val in roster:
+            if isinstance(val, dict):
+                items.append(dict(val))
+            elif isinstance(val, (list, tuple)) and len(val) >= 2:
+                items.append({"id": val[0], "voice_id": val[1]})
+    for rec in items:
+        raw_id = rec.get("id") or rec.get("char_id") or rec.get("character_id") or ""
+        if not str(raw_id).strip():
+            continue
+        out[canonical_speaker_id(raw_id)] = rec
+    return out
+
+
+def _load_cast_studio_roster() -> Any:
+    try:
+        roster = get_persisted_cast_map()
+        return roster if isinstance(roster, (dict, list)) else {}
+    except Exception:
+        return {}
+
+
+def resolve_speaker_voice(
+    speaker: Any,
+    *,
+    channel_id: str | None = None,
+    cast_voices: dict[str, Any] | None = None,
+    cast_roster: Any = None,
+    scene: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Resolve one speaker to {speaker, canonical_id, voice_id, provider}.
+
+    Precedence for voice_id: explicit `cast_voices` override > global Cast Studio roster
+    custom voice_id > channel default voices > seeded ElevenLabs defaults.
+    Provider precedence: scene provider keys > structured cast_voices entry > Cast Studio
+    roster provider > "elevenlabs".
+    """
+    raw_key = _speaker_key(speaker) or "narrator"
+    canon = canonical_speaker_id(raw_key)
+
+    explicit_vid, explicit_prov, explicit_prov_set = "", "", False
+    if isinstance(cast_voices, dict):
+        for key, val in cast_voices.items():
+            if canonical_speaker_id(key) == canon:
+                explicit_vid, explicit_prov, explicit_prov_set = _entry_voice_and_provider(val)
+                break
+
+    roster = _normalize_roster_map(_load_cast_studio_roster() if cast_roster is None else cast_roster)
+    roster_rec = roster.get(canon) or {}
+    roster_vid, roster_prov, roster_prov_set = _entry_voice_and_provider(roster_rec)
+
+    channel_vid = ""
+    try:
+        channel_map = get_channel_voices(channel_id) or {}
+    except Exception:
+        channel_map = {}
+    if isinstance(channel_map, dict):
+        for key, val in channel_map.items():
+            if canonical_speaker_id(key) == canon:
+                channel_vid = str(val or "").strip()
+                break
+
+    seeded = (
+        SEEDED_DEFAULT_VOICES.get(canon)
+        or SEEDED_DEFAULT_VOICES.get(raw_key)
+        or SEEDED_DEFAULT_VOICES["narrator"]
+    )
+    voice_id = explicit_vid or roster_vid or channel_vid or seeded
+
+    provider = ""
+    if isinstance(scene, dict):
+        for pk in ("provider", "voice_provider", "tts_provider"):
+            if str(scene.get(pk) or "").strip():
+                provider = _normalize_provider(scene[pk])
+                break
+    if not provider and explicit_prov_set:
+        provider = explicit_prov
+    if not provider and roster_prov_set:
+        provider = roster_prov
+
+    return {
+        "speaker": raw_key,
+        "canonical_id": canon,
+        "voice_id": voice_id,
+        "provider": _normalize_provider(provider),
+    }
+
+
+resolve_cast_voice = resolve_speaker_voice
+get_speaker_voice = resolve_speaker_voice
+
+
+def _elevenlabs_api_keys(channel_id: str | None = None) -> list[str]:
+    """Collect every configured ElevenLabs key (channel override, .env, comma list, numbered fallbacks)."""
+    keys: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: Any) -> None:
+        for part in re.split(r"[,\s;]+", str(raw or "")):
+            val = part.strip()
+            if val and val not in seen:
+                seen.add(val)
+                keys.append(val)
+
+    try:
+        _add(get_channel_api_key(channel_id, "elevenlabs"))
+    except Exception:
+        pass
+    _add(getattr(settings, "elevenlabs_api_key", ""))
+    _add(os.environ.get("ELEVENLABS_API_KEYS"))
+    _add(os.environ.get("ELEVENLABS_API_KEY"))
+    for i in range(1, 6):
+        _add(os.environ.get(f"ELEVENLABS_API_KEY_{i}"))
+    return keys
 
 
 def _elevenlabs_tts(text: str, voice_id: str, out_mp3: Path, channel_id: str | None = None) -> bool:
-    api_key = get_channel_api_key(channel_id, "elevenlabs")
-    if not api_key or not voice_id:
+    if not str(voice_id or "").strip() or not text:
         return False
-    r = httpx.post(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
-        headers={"xi-api-key": api_key, "Content-Type": "application/json"},
-        json={
-            "text": text,
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {"stability": 0.45, "similarity_boost": 0.78},
-        },
-        timeout=60,
-    )
-    if r.status_code == 200 and len(r.content) > 500:
-        out_mp3.write_bytes(r.content)
-        return True
+    keys = _elevenlabs_api_keys(channel_id)
+    if not keys:
+        return False
+    out_mp3 = Path(out_mp3)
+    for api_key in keys:
+        try:
+            r = httpx.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+                headers={"xi-api-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "text": text,
+                    "model_id": "eleven_multilingual_v2",
+                    "voice_settings": {"stability": 0.45, "similarity_boost": 0.78},
+                },
+                timeout=60,
+            )
+        except Exception:
+            continue
+        if r.status_code == 200 and len(r.content) > 500:
+            out_mp3.parent.mkdir(parents=True, exist_ok=True)
+            out_mp3.write_bytes(r.content)
+            return True
     return False
+
+
+SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech"
+SARVAM_SPEAKERS: dict[str, str] = {
+    "kabir": "aditya",
+    "narrator": "aditya",
+    "viraj": "aditya",
+    "rahul": "aditya",
+    "bunty": "abhilash",
+    "boss": "vijay",
+    "coworker": "kiran",
+    "rohan": "kiran",
+    "female": "anushka",
+}
+_KNOWN_SARVAM_SPEAKERS = {
+    "abhilash", "aditya", "anushka", "ishita", "kavya", "kiran",
+    "priya", "ramesh", "ritu", "shubh", "vijay", "vishal",
+}
+
+
+def _sarvam_language_code(lang: str) -> str:
+    return "en-IN" if str(lang or "").strip().lower().startswith("en") else "hi-IN"
+
+
+def _sarvam_tts(
+    text: str,
+    voice_id: str,
+    out_wav: Path,
+    channel_id: str | None = None,
+    lang: str = "hinglish",
+    canonical_id: str = "",
+) -> bool:
+    if not str(text or "").strip():
+        return False
+    api_key = ""
+    try:
+        api_key = str(get_channel_api_key(channel_id, "sarvam") or "").strip()
+    except Exception:
+        pass
+    if not api_key:
+        api_key = str(
+            getattr(settings, "sarvam_api_key", "") or os.environ.get("SARVAM_API_KEY") or ""
+        ).strip()
+    if not api_key:
+        return False
+    speaker = str(voice_id or "").strip()
+    if speaker.lower() not in _KNOWN_SARVAM_SPEAKERS:
+        speaker = SARVAM_SPEAKERS.get(canonical_speaker_id(canonical_id or speaker), "aditya")
+    try:
+        r = httpx.post(
+            SARVAM_TTS_URL,
+            headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
+            json={
+                "inputs": [text],
+                "target_language_code": _sarvam_language_code(lang),
+                "speaker": speaker,
+                "model": "saarika:v2",
+                "speech_sample_rate": 22050,
+                "enable_preprocessing": True,
+            },
+            timeout=60,
+        )
+        if r.status_code != 200:
+            return False
+        payload = r.json() or {}
+        audios = payload.get("audios") or []
+        if not audios:
+            return False
+        raw = base64.b64decode(str(audios[0]))
+        if len(raw) <= 500:
+            return False
+        out_wav = Path(out_wav)
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        out_wav.write_bytes(raw)
+        return True
+    except Exception:
+        return False
+
+
+def _looks_like_elevenlabs_voice_id(value: Any) -> bool:
+    val = str(value or "").strip()
+    return bool(
+        re.fullmatch(r"[A-Za-z0-9]{15,40}", val)
+        and any(c.isdigit() for c in val)
+        and any(c.isupper() for c in val)
+    )
+
+
+def _elevenlabs_voice_for(resolved: dict[str, Any]) -> str:
+    vid = str(resolved.get("voice_id") or "").strip()
+    if _looks_like_elevenlabs_voice_id(vid):
+        return vid
+    canon = str(resolved.get("canonical_id") or "kabir")
+    return SEEDED_DEFAULT_VOICES.get(canon) or SEEDED_DEFAULT_VOICES["narrator"]
 
 
 def _edge_tts(text: str, voice: str, out_mp3: Path) -> bool:
@@ -116,6 +422,361 @@ def _normalize_edge_hinglish(text: str, lang: str, edge_voice: str) -> str:
     )
 
 
+def build_polish_command(src: Path | str, dst: Path | str) -> list[str]:
+    """FFmpeg polish for one generated clip: strip dead air, loudnorm to -14 LUFS, standardize to 44.1kHz stereo."""
+    return [
+        "-i", str(src),
+        "-af", POLISH_FILTER_CHAIN,
+        "-ar", str(VOICE_SAMPLE_RATE), "-ac", str(VOICE_CHANNELS), "-c:a", "pcm_s16le", str(dst),
+    ]
+
+
+def _polish_clip(src: Path, dst: Path) -> bool:
+    src, dst = Path(src), Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = run_ffmpeg(build_polish_command(src, dst))
+    except Exception:
+        r = None
+    if r is not None and getattr(r, "returncode", 1) == 0 and dst.is_file() and dst.stat().st_size > 0:
+        try:
+            dur = float(probe(dst).get("duration") or 0.0)
+        except Exception:
+            dur = 0.0
+        if dur >= 0.05:
+            return True
+    try:
+        r2 = run_ffmpeg([
+            "-i", str(src),
+            "-ar", str(VOICE_SAMPLE_RATE), "-ac", str(VOICE_CHANNELS), "-c:a", "pcm_s16le", str(dst),
+        ])
+    except Exception:
+        return False
+    return getattr(r2, "returncode", 1) == 0 and dst.is_file() and dst.stat().st_size > 0
+
+
+def _scene_is_quick_interruption(scene: Any) -> bool:
+    if not isinstance(scene, dict):
+        return False
+    for key in (
+        "interruption", "quick_interruption", "is_interruption", "interrupt",
+        "interrupted", "quick", "overlap", "overlapping",
+        "continuation", "continued", "same_speaker_continuation",
+    ):
+        val = scene.get(key)
+        if val is True or str(val or "").strip().lower() in ("true", "yes", "1", "quick", "interruption"):
+            return True
+    if str(scene.get("action") or "").strip().lower() in ("interrupt", "interruption", "overlap"):
+        return True
+    return False
+
+
+def _gap_seconds(prev_scene: Any, curr_scene: Any) -> float:
+    """Silence before `curr_scene`: speaker switch 100ms, same-speaker/quick-interruption 50ms, explicit overrides win."""
+    if prev_scene is None:
+        return 0.0
+    curr = curr_scene if isinstance(curr_scene, dict) else {}
+    prev = prev_scene if isinstance(prev_scene, dict) else {}
+    for key in ("gap_s", "gap_seconds", "pause_s"):
+        if curr.get(key) is not None:
+            try:
+                return round(max(0.0, float(curr[key])), 3)
+            except (TypeError, ValueError):
+                pass
+    for key in ("gap_ms", "pause_ms"):
+        if curr.get(key) is not None:
+            try:
+                return round(max(0.0, float(curr[key])) / 1000.0, 3)
+            except (TypeError, ValueError):
+                pass
+    if _scene_is_quick_interruption(curr):
+        return GAP_QUICK_INTERRUPTION_S
+    if canonical_speaker_id(curr.get("speaker")) == canonical_speaker_id(prev.get("speaker")):
+        return GAP_SAME_SPEAKER_S
+    return GAP_SPEAKER_SWITCH_S
+
+
+def build_concat_command(
+    clip_paths: list[Path | str],
+    gaps: list[float],
+    out_path: Path | str,
+) -> list[str]:
+    """FFmpeg stitch command: clips interleaved with generated silence gaps, concatenated in one filter graph."""
+    clips = [Path(p) for p in clip_paths or []]
+    gap_list = [float(g) for g in (gaps or [])]
+    out = Path(out_path)
+    if len(clips) <= 1:
+        src = clips[0] if clips else out
+        return [
+            "-i", str(src),
+            "-ar", str(VOICE_SAMPLE_RATE), "-ac", str(VOICE_CHANNELS), "-c:a", "pcm_s16le", str(out),
+        ]
+    args: list[str] = []
+    for clip in clips:
+        args += ["-i", str(clip)]
+    interleaved = ["[0:a]"]
+    next_idx = len(clips)
+    for i in range(1, len(clips)):
+        gap = gap_list[i - 1] if i - 1 < len(gap_list) else GAP_SPEAKER_SWITCH_S
+        if gap > 0:
+            args += [
+                "-f", "lavfi", "-t", f"{gap:.3f}",
+                "-i", f"anullsrc=r={VOICE_SAMPLE_RATE}:cl=stereo",
+            ]
+            interleaved.append(f"[{next_idx}:a]")
+            next_idx += 1
+        interleaved.append(f"[{i}:a]")
+    filter_chain = "".join(interleaved) + f"concat=n={len(interleaved)}:v=0:a=1[aout]"
+    return [
+        *args,
+        "-filter_complex", filter_chain,
+        "-map", "[aout]",
+        "-ar", str(VOICE_SAMPLE_RATE), "-ac", str(VOICE_CHANNELS), "-c:a", "pcm_s16le", str(out),
+    ]
+
+
+def build_bgm_duck_command(
+    voice_wav: Path | str,
+    bgm_path: Path | str,
+    out_wav: Path | str,
+    duration: float | None = None,
+) -> list[str]:
+    """FFmpeg command mixing BGM under the voice master with sidechain ducking (~12dB while the voice speaks)."""
+    voice_wav, bgm_path, out_wav = Path(voice_wav), Path(bgm_path), Path(out_wav)
+    dur = float(duration) if duration else 0.0
+    if dur <= 0:
+        try:
+            dur = float(probe(voice_wav).get("duration") or 0.0)
+        except Exception:
+            dur = 0.0
+    bgm_chain = f"[1:a]volume={BGM_PRE_DUCK_VOLUME_DB:.0f}dB"
+    if dur > 0:
+        bgm_chain += f",atrim=duration={dur:.3f},afade=t=in:d=0.25,afade=t=out:st={max(0.0, dur - 0.45):.3f}:d=0.45"
+    bgm_chain += "[bgmpre]"
+    duck_filter = (
+        f"sidechaincompress=threshold=0.02:ratio={BGM_DUCK_RATIO:.0f}:attack=20:release=300"
+    )
+    filter_chain = (
+        f"{bgm_chain};[0:a]asplit=2[voice][sc];"
+        f"[bgmpre][sc]{duck_filter}[ducked];"
+        "[voice][ducked]amix=inputs=2:duration=first:normalize=0[aout]"
+    )
+    args = ["-i", str(voice_wav)]
+    if dur > 0:
+        args += ["-stream_loop", "-1", "-t", f"{dur:.3f}"]
+    args += [
+        "-i", str(bgm_path),
+        "-filter_complex", filter_chain,
+        "-map", "[aout]",
+        "-ar", str(VOICE_SAMPLE_RATE), "-ac", str(VOICE_CHANNELS), "-c:a", "pcm_s16le", str(out_wav),
+    ]
+    return args
+
+
+def mix_bgm_under_voice(
+    voice_wav: Path | str,
+    bgm_path: Path | str | None,
+    out_wav: Path | str | None = None,
+    duration: float | None = None,
+) -> Path | None:
+    """Mix `bgm_path` underneath the voice master (ducked). Returns the mix path, or None when unavailable/failed."""
+    voice_wav = Path(voice_wav)
+    bgm = Path(bgm_path or "")
+    if not str(bgm_path or "").strip() or not bgm.is_file() or not voice_wav.is_file():
+        return None
+    if out_wav:
+        out = Path(out_wav)
+    elif voice_wav.name == "voice_master.wav":
+        out = voice_wav.with_name("voice_master_with_bgm.wav")
+    else:
+        out = voice_wav.with_name(f"{voice_wav.stem}_with_bgm.wav")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = run_ffmpeg(build_bgm_duck_command(voice_wav, bgm, out, duration=duration))
+    except Exception:
+        return None
+    return out if getattr(r, "returncode", 1) == 0 and out.is_file() else None
+
+
+def _line_cache_key(
+    text: str,
+    *,
+    canonical_id: str,
+    voice_id: str,
+    provider: str,
+    tts_engine: str,
+    lang: str,
+) -> str:
+    raw = "\x1f".join([
+        str(text or ""),
+        str(canonical_id or ""),
+        str(voice_id or ""),
+        str(provider or ""),
+        str(tts_engine or "auto").strip().lower(),
+        str(lang or ""),
+    ])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _load_line_cache(assets_dir: Path) -> dict[str, Any]:
+    path = Path(assets_dir) / LINE_CACHE_FILENAME
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def _save_line_cache(assets_dir: Path, cache: dict[str, Any]) -> None:
+    path = Path(assets_dir) / LINE_CACHE_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cache, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _silence_wav(dst: Path, scene: dict[str, Any]) -> None:
+    try:
+        dur_fb = max(2.0, float(scene.get("duration") or 5.0))
+    except (TypeError, ValueError):
+        dur_fb = 5.0
+    run_ffmpeg([
+        "-f", "lavfi", "-i", f"anullsrc=r={VOICE_SAMPLE_RATE}:cl=stereo",
+        "-t", f"{dur_fb:.2f}", "-c:a", "pcm_s16le", str(dst),
+    ])
+
+
+def _tts_one_line(
+    scene: dict[str, Any],
+    idx: int,
+    assets_dir: Path,
+    *,
+    lang: str = "hinglish",
+    tts_engine: str = "auto",
+    channel_id: str | None = None,
+    cast_voices: dict[str, Any] | None = None,
+    cast_roster: Any = None,
+    use_cache: bool = True,
+    force: bool = False,
+) -> tuple[Path, str, str, str, dict[str, Any]]:
+    """Generate (or reuse from the per-line cache) exactly one dialogue line with its speaker's own voice.
+
+    Provider mixing: the resolved Cast Studio provider (elevenlabs default, or sarvam) is tried
+    first, then ElevenLabs, then Edge-TTS. An explicit `tts_engine` of edge/elevenlabs/sarvam
+    overrides the roster provider. Successful clips are polished to `line_{idx+1:03d}.wav`
+    (silence-trimmed, loudnormed, 44.1kHz stereo) and mirrored to the legacy
+    `scene_{idx+1:02d}_norm.wav` so older jobs/tooling keep working.
+    Returns `(line_wav, speaker, emotion, engine, resolved_meta)`.
+    """
+    assets_dir = Path(assets_dir)
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    text = str(scene.get("voiceover") or "").strip()
+    raw_speaker = str(scene.get("speaker") or "narrator").strip().lower()
+    emotion = str(scene.get("expr") or scene.get("emotion") or "neutral").strip().lower()
+    resolved = resolve_speaker_voice(
+        raw_speaker, channel_id=channel_id, cast_voices=cast_voices, cast_roster=cast_roster, scene=scene,
+    )
+    canon = resolved["canonical_id"]
+    voice_id = resolved["voice_id"]
+    provider = resolved["provider"]
+    mode = str(tts_engine or "auto").strip().lower()
+    if mode == "edge-tts":
+        mode = "edge"
+    effective_provider = provider if mode == "auto" else mode
+
+    line_wav = assets_dir / f"line_{idx + 1:03d}.wav"
+    compat_wav = assets_dir / f"scene_{idx + 1:02d}_norm.wav"
+    raw_path = assets_dir / f"line_{idx + 1:03d}_raw.mp3"
+
+    cache = _load_line_cache(assets_dir)
+    cache_key = _line_cache_key(
+        text, canonical_id=canon, voice_id=voice_id,
+        provider=effective_provider, tts_engine=mode, lang=lang,
+    )
+    cached = cache.get(line_wav.name)
+    if not isinstance(cached, dict):
+        cached = {}
+    if use_cache and not force and line_wav.is_file() and cached.get("key") == cache_key:
+        try:
+            shutil.copy2(line_wav, compat_wav)
+        except Exception:
+            pass
+        used = str(cached.get("engine") or effective_provider)
+        return line_wav, raw_speaker, emotion, used, {**resolved, "cache_hit": True, "used_engine": used}
+
+    ok = False
+    used_engine = "edge-tts"
+    edge_voice = _engine_voice(lang, speaker=raw_speaker)
+
+    def _try_elevenlabs(vid: str) -> None:
+        nonlocal ok, used_engine
+        if ok or not vid:
+            return
+        if _elevenlabs_tts(text, vid, raw_path, channel_id=channel_id):
+            ok, used_engine = True, "elevenlabs"
+
+    def _try_sarvam() -> None:
+        nonlocal ok, used_engine
+        if ok:
+            return
+        if _sarvam_tts(text, voice_id, raw_path, channel_id=channel_id, lang=lang, canonical_id=canon):
+            ok, used_engine = True, "sarvam"
+
+    def _try_edge() -> None:
+        nonlocal ok, used_engine
+        if ok:
+            return
+        if _edge_tts(_normalize_edge_hinglish(text, lang, edge_voice), edge_voice, raw_path):
+            ok, used_engine = True, "edge-tts"
+
+    if text:
+        if mode == "edge":
+            _try_edge()
+        elif mode == "sarvam":
+            _try_sarvam()
+            _try_elevenlabs(_elevenlabs_voice_for(resolved))
+            _try_edge()
+        elif mode == "elevenlabs":
+            _try_elevenlabs(_elevenlabs_voice_for(resolved) if provider == "sarvam" else voice_id)
+            _try_edge()
+        elif provider == "sarvam":
+            _try_sarvam()
+            _try_elevenlabs(_elevenlabs_voice_for(resolved))
+            _try_edge()
+        else:
+            _try_elevenlabs(voice_id)
+            _try_edge()
+
+    if not ok:
+        _silence_wav(raw_path, scene)
+
+    if not _polish_clip(raw_path, line_wav) or not line_wav.is_file():
+        _silence_wav(line_wav, scene)
+    try:
+        shutil.copy2(line_wav, compat_wav)
+    except Exception:
+        pass
+
+    if ok:
+        cache[line_wav.name] = {
+            "key": cache_key,
+            "engine": used_engine,
+            "provider": used_engine,
+            "voice_id": voice_id,
+            "canonical_id": canon,
+            "speaker": raw_speaker,
+            "text": text,
+        }
+        _save_line_cache(assets_dir, cache)
+    try:
+        raw_path.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return line_wav, raw_speaker, emotion, used_engine, {**resolved, "cache_hit": False, "used_engine": used_engine}
+
+
 def _tts_one(
     scene: dict[str, Any],
     idx: int,
@@ -125,121 +786,145 @@ def _tts_one(
     tts_engine: str,
     channel_id: str | None = None,
 ) -> tuple[Path, str, str, str]:
-    """Synthesize exactly one scene and normalize it to 48 kHz stereo.
-
-    Supported engines:
-    1. ElevenLabs multilingual v2 (when `tts_engine` is `"auto"` or `"elevenlabs"` and API key is configured).
-    2. Free Edge-TTS fallback (distinct neural voice per cast member).
-
-    When `tts_engine == "edge"`, skips ElevenLabs and uses Edge-TTS directly.
-    Returns `(norm_wav, speaker, emotion, engine)`.
-    """
-    text = str(scene.get("voiceover") or "").strip()
-    speaker = str(scene.get("speaker") or "narrator").strip().lower()
-    emotion = str(scene.get("expr") or scene.get("emotion") or "neutral").strip().lower()
-    vid = voice_map.get(speaker, voice_map["narrator"])
-    edge_voice = _engine_voice(lang, speaker=speaker)
-    engine_mode = str(tts_engine or "auto").strip().lower()
-    if engine_mode == "edge-tts":
-        engine_mode = "edge"
-    out_mp3 = assets_dir / f"scene_{idx + 1:02d}.mp3"
-
-    ok = False
-    used_engine = "edge-tts"
-    if text:
-        if engine_mode in ("auto", "elevenlabs") and _elevenlabs_tts(text, vid, out_mp3, channel_id=channel_id):
-            used_engine = "elevenlabs"
-            ok = True
-        edge_text = _normalize_edge_hinglish(text, lang, edge_voice)
-        if not ok and _edge_tts(edge_text, edge_voice, out_mp3):
-            used_engine = "edge-tts"
-            ok = True
-
-    if not ok:
-        dur_fb = max(2.0, float(scene.get("duration") or 5.0))
-        run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", f"{dur_fb:.2f}", "-b:a", "192k", str(out_mp3)])
-
-    # Normalize every scene clip to 48kHz stereo WAV so concat never mismatches codecs.
-    norm_wav = assets_dir / f"scene_{idx + 1:02d}_norm.wav"
-    run_ffmpeg(["-i", str(out_mp3), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(norm_wav)])
-    return norm_wav, speaker, emotion, used_engine
+    """Legacy wrapper: synthesize one scene and return its (compat) normalized WAV path."""
+    line_wav, speaker, emotion, engine, _meta = _tts_one_line(
+        scene, idx, assets_dir, lang=lang, tts_engine=tts_engine,
+        channel_id=channel_id, cast_voices=voice_map, use_cache=False, force=True,
+    )
+    compat_wav = Path(assets_dir) / f"scene_{idx + 1:02d}_norm.wav"
+    return (compat_wav if compat_wav.is_file() else line_wav), speaker, emotion, engine
 
 
 def _rebuild_from_disk(
     scenes: list[dict[str, Any]],
     job_dir: Path,
+    bgm_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Re-stitch voice_master.wav + words.json from the normalized per-scene WAVs.
+    """Stitch per-line clips into voice_master.wav with tight speaker gaps and exact per-line timestamps.
 
-    Untouched scenes keep their exact duration because it is probed from the same file, so a
-    single-scene retake shifts only the scenes that come after it.
+    Prefers `line_{n:03d}.wav` clips and falls back to legacy `scene_{n:02d}_norm.wav` files so
+    older jobs still rebuild. Every voiceover carries `start_s`/`end_s`/`duration` measured from
+    the actual trimmed clip durations plus the inter-line gaps, keeping Layer 3 shots and kinetic
+    captions in sync. When `bgm_path` is present, a ducked BGM mix is written alongside the master.
     """
-    assets_dir = Path(job_dir) / "assets"
+    job_dir = Path(job_dir)
+    assets_dir = job_dir / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
     voiceovers: list[dict[str, Any]] = []
     words: list[dict[str, Any]] = []
-    concat_parts: list[Path] = []
+    parts: list[Path] = []
+    gaps: list[float] = []
     cursor = 0.0
+    prev_scene: dict[str, Any] | None = None
 
-    for i, sc in enumerate(scenes):
-        norm_wav = assets_dir / f"scene_{i + 1:02d}_norm.wav"
-        if not norm_wav.is_file():
+    for i, sc in enumerate(scenes or []):
+        line_wav = assets_dir / f"line_{i + 1:03d}.wav"
+        legacy_wav = assets_dir / f"scene_{i + 1:02d}_norm.wav"
+        pick = line_wav if line_wav.is_file() else legacy_wav
+        if not pick.is_file():
             raise RuntimeError(f"Scene {i + 1} has no synthesized audio yet. Synthesize all scenes first.")
-        dur = max(1.0, float(probe(norm_wav).get("duration") or sc.get("duration") or 4.0))
-        text = str(sc.get("voiceover") or "")
+        try:
+            dur = float(probe(pick).get("duration") or 0.0)
+        except Exception:
+            dur = 0.0
+        if dur <= 0.02:
+            try:
+                dur = max(0.25, float(sc.get("duration") or 4.0))
+            except (TypeError, ValueError):
+                dur = 4.0
+        gap = 0.0 if prev_scene is None else _gap_seconds(prev_scene, sc)
+        if i > 0:
+            gaps.append(gap)
+        start_s = round(cursor + gap, 3)
+        end_s = round(start_s + dur, 3)
         speaker = str(sc.get("speaker") or "narrator").strip().lower()
         emotion = str(sc.get("expr") or sc.get("emotion") or "neutral").strip().lower()
-        words.extend(_estimate_words(text, cursor, dur, speaker=speaker))
+        words.extend(_estimate_words(str(sc.get("voiceover") or ""), start_s, max(0.05, dur), speaker=speaker))
         voiceovers.append({
             "scene": i + 1,
             "speaker": speaker,
+            "canonical_id": canonical_speaker_id(speaker),
             "emotion": emotion,
-            "path": str(norm_wav),
-            "duration": dur,
+            "path": str(pick),
+            "filename": pick.name,
+            "start_s": start_s,
+            "end_s": end_s,
+            "duration": round(dur, 3),
+            "gap_before_s": round(gap, 3),
         })
-        concat_parts.append(norm_wav)
-        cursor += dur
+        parts.append(pick)
+        cursor = end_s
+        prev_scene = sc
 
-    concat_list = assets_dir / "concat.txt"
-    concat_list.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in concat_parts), encoding="utf-8")
     master_wav = assets_dir / "voice_master.wav"
-    run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(master_wav)])
+    if parts:
+        r = run_ffmpeg(build_concat_command(parts, gaps, master_wav))
+        if getattr(r, "returncode", 1) != 0 or not master_wav.is_file():
+            print(f"[voice] gap stitch failed, retrying without gaps: {str(getattr(r, 'stderr', ''))[:200]}", flush=True)
+            run_ffmpeg(build_concat_command(parts, [0.0] * max(0, len(parts) - 1), master_wav))
+    else:
+        run_ffmpeg([
+            "-f", "lavfi", "-i", f"anullsrc=r={VOICE_SAMPLE_RATE}:cl=stereo",
+            "-t", "1.000", "-c:a", "pcm_s16le", str(master_wav),
+        ])
 
-    (Path(job_dir) / "words.json").write_text(json.dumps(words, indent=2), encoding="utf-8")
-    return {
+    (job_dir / "words.json").write_text(json.dumps(words, indent=2), encoding="utf-8")
+    result: dict[str, Any] = {
         "voiceovers": voiceovers,
         "words": words,
-        "duration": round(cursor, 2),
+        "duration": round(cursor, 3),
         "master_wav": str(master_wav),
     }
+    bgm_mix = mix_bgm_under_voice(master_wav, bgm_path, duration=cursor) if bgm_path else None
+    result["bgm_mix_wav"] = str(bgm_mix) if bgm_mix else ""
+    result["bgm_ducked"] = bool(bgm_mix)
+    return result
 
 
 def synthesize(
     scenes: list[dict[str, Any]],
     job_dir: Path,
     lang: str = "hinglish",
-    cast_voices: dict[str, str] | None = None,
+    cast_voices: dict[str, Any] | None = None,
     tts_engine: str = "auto",
     on_progress: Callable[[float], None] | None = None,
     channel_id: str | None = None,
+    bgm_path: Path | str | None = None,
+    cast_roster: Any = None,
+    use_cache: bool = True,
 ) -> dict[str, Any]:
-    """Synthesize per-scene character audio, then stitch the master + word timeline."""
+    """Synthesize per-sentence character audio, then stitch the master + word timeline.
+
+    Each line is generated with its speaker's Cast Studio voice (see `resolve_speaker_voice`),
+    polished with FFmpeg, and cached as `line_{n:03d}.wav` so re-running Layer 2 only spends
+    TTS credits on lines whose text/speaker/voice actually changed. When `bgm_path` points at
+    an existing track, a sidechain-ducked BGM mix is written next to the pure-voice master.
+    """
     assets_dir = Path(job_dir) / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
-    voice_map = {**DEFAULT_CAST_VOICES, **get_channel_voices(channel_id), **(cast_voices or {})}
+    roster = _load_cast_studio_roster() if cast_roster is None else cast_roster
 
-    used_engine = "edge-tts"
-    total = max(1, len(scenes))
-    for i, sc in enumerate(scenes):
-        _, _, _, engine = _tts_one(
-            sc, i, assets_dir, voice_map, lang, tts_engine, channel_id=channel_id,
+    metas: list[tuple[str, dict[str, Any]]] = []
+    total = max(1, len(scenes or []))
+    for i, sc in enumerate(scenes or []):
+        _path, _spk, _emo, engine, meta = _tts_one_line(
+            sc, i, assets_dir, lang=lang, tts_engine=tts_engine, channel_id=channel_id,
+            cast_voices=cast_voices, cast_roster=roster, use_cache=use_cache,
         )
-        used_engine = engine or used_engine
+        metas.append((engine, meta))
         if on_progress:
             on_progress((i + 1) / total)
 
-    result = _rebuild_from_disk(scenes, job_dir)
-    result["engine"] = used_engine
+    result = _rebuild_from_disk(scenes, job_dir, bgm_path=bgm_path)
+    engines: list[str] = []
+    for vo, (engine, meta) in zip(result["voiceovers"], metas):
+        vo["voice_id"] = str(meta.get("voice_id") or "")
+        vo["provider"] = engine
+        vo["engine"] = engine
+        vo["cache_hit"] = bool(meta.get("cache_hit"))
+        if engine and engine not in engines:
+            engines.append(engine)
+    result["engine"] = "+".join(engines) if engines else "edge-tts"
     return result
 
 
@@ -248,21 +933,41 @@ def retake_scene(
     scene_idx: int,
     job_dir: Path,
     lang: str = "hinglish",
-    cast_voices: dict[str, str] | None = None,
+    cast_voices: dict[str, Any] | None = None,
     tts_engine: str = "auto",
     channel_id: str | None = None,
+    bgm_path: Path | str | None = None,
+    cast_roster: Any = None,
 ) -> dict[str, Any]:
-    """Re-record just one scene, then re-stitch the master + word timeline in seconds."""
+    """Re-record just one scene (forced, bypassing its cache entry), then re-stitch master + words in seconds.
+
+    Untouched lines keep their exact durations because they are probed from the same files, so a
+    retake shifts only the timestamps of the scenes that come after it.
+    """
     if scene_idx < 0 or scene_idx >= len(scenes):
         raise ValueError(f"Scene {scene_idx + 1} does not exist (storyboard has {len(scenes)} scenes).")
     assets_dir = Path(job_dir) / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
-    voice_map = {**DEFAULT_CAST_VOICES, **get_channel_voices(channel_id), **(cast_voices or {})}
+    roster = _load_cast_studio_roster() if cast_roster is None else cast_roster
 
-    _, _, _, engine = _tts_one(
-        scenes[scene_idx], scene_idx, assets_dir, voice_map, lang, tts_engine, channel_id=channel_id,
+    _path, _spk, _emo, engine, meta = _tts_one_line(
+        scenes[scene_idx], scene_idx, assets_dir, lang=lang, tts_engine=tts_engine,
+        channel_id=channel_id, cast_voices=cast_voices, cast_roster=roster,
+        use_cache=False, force=True,
     )
-    result = _rebuild_from_disk(scenes, job_dir)
+    result = _rebuild_from_disk(scenes, job_dir, bgm_path=bgm_path)
+    cache = _load_line_cache(assets_dir)
+    for vo in result["voiceovers"]:
+        if vo["scene"] == scene_idx + 1:
+            vo["voice_id"] = str(meta.get("voice_id") or "")
+            vo["engine"] = engine
+            vo["provider"] = engine
+            vo["cache_hit"] = False
+        else:
+            entry = cache.get(Path(str(vo.get("path") or "")).name) or {}
+            vo["voice_id"] = str(entry.get("voice_id") or "")
+            vo["engine"] = str(entry.get("engine") or entry.get("provider") or "")
+            vo["provider"] = vo["engine"]
     result["engine"] = engine
     result["retake_index"] = scene_idx
     return result

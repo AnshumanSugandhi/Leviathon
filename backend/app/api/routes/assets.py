@@ -125,6 +125,7 @@ CAST_PRESETS: list[dict[str, Any]] = [
 ]
 
 _VALID_OUTFITS = {"tshirt", "shirt", "coat", "hoodie"}
+_VALID_VOICE_PROVIDERS = {"elevenlabs", "sarvam", "edge"}
 _VALID_HAIRS = {"none", "short", "messy", "slick", "bun", "long", "curly", "bald"}
 _VALID_ACCESSORIES = {"glasses", "sunglasses", "tie", "lanyard", "headphones", "cap", "beard"}
 
@@ -159,6 +160,10 @@ def _normalize_cast_record(raw: dict[str, Any], default_id: str | None = None) -
     except (TypeError, ValueError):
         scale = 1.0
     voice_id = str(raw.get("voice_id") or "").strip()
+    provider_raw = str(raw.get("provider") or raw.get("voice_provider") or raw.get("tts_provider") or "").strip().lower()
+    if provider_raw == "edge-tts":
+        provider_raw = "edge"
+    provider = provider_raw if provider_raw in _VALID_VOICE_PROVIDERS else "elevenlabs"
     acc_summary = ", ".join(accessories) if accessories else hair_style
     return {
         "id": cid,
@@ -173,6 +178,7 @@ def _normalize_cast_record(raw: dict[str, Any], default_id: str | None = None) -
         "accessory": str(raw.get("accessory") or acc_summary),
         "hat": hair_style,
         "voice_id": voice_id,
+        "provider": provider,
         "scale": scale,
     }
 
@@ -341,6 +347,7 @@ class CastMemberPayload(BaseModel):
     hair_color: str = "#1c1917"
     accessories: list[str] = Field(default_factory=list)
     voice_id: str = ""
+    provider: str | None = None
     scale: float = 1.0
 
 ACTION_CATALOG: list[dict[str, Any]] = [
@@ -479,7 +486,7 @@ def api_preview_image(filename: str):
 
 
 def _enrich_cast_response(c: dict[str, Any]) -> dict[str, Any]:
-    voices = get_channel_voices("channel_1")
+    voices = get_channel_voices("chupchaap")
     return {
         **c,
         "default_voice_id": c.get("voice_id") or voices.get(c["id"], voices.get("narrator", "")),
@@ -515,7 +522,10 @@ def api_update_cast_member(char_id: str, req: CastMemberPayload):
     cast_items = get_persisted_cast()
     for i, item in enumerate(cast_items):
         if item["id"] == target_id:
-            updated = _normalize_cast_record({**req.model_dump(), "id": target_id}, default_id=target_id)
+            payload = req.model_dump()
+            if not payload.get("provider"):
+                payload["provider"] = item.get("provider") or "elevenlabs"
+            updated = _normalize_cast_record({**payload, "id": target_id}, default_id=target_id)
             cast_items[i] = updated
             _save_cast_list(cast_items)
             return {"character": _enrich_cast_response(updated)}

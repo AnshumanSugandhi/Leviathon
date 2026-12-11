@@ -131,6 +131,7 @@ def run_pipeline(job: dict[str, Any]) -> None:
             tts_engine=str(o.get("tts_engine") or "auto"),
             on_progress=lambda f: _update(progress=0.28 + 0.18 * f),
             channel_id=channel_id,
+            bgm_path=str(o.get("bgm_path") or "") or None,
         )
         jid = job["id"]
         for item in vo.get("voiceovers") or []:
@@ -138,6 +139,7 @@ def run_pipeline(job: dict[str, Any]) -> None:
             if fname:
                 item["audio_url"] = f"/api/jobs/{jid}/assets/{fname}"
         job["voiceovers"] = vo.get("voiceovers") or []
+        job["bgm_mix_wav"] = vo.get("bgm_mix_wav") or ""
         job["layers"]["voice"].update(status="done", engine=vo["engine"], duration=vo["duration"])
         _update(progress=0.46)
 
