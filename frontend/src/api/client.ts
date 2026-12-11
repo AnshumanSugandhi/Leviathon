@@ -164,6 +164,27 @@ export interface BlueprintShot {
   sfx?: string[];
   beat_note?: string;
   hud_badge?: BlueprintHudBadge | null;
+  visual_insert?: VisualInsert;
+  scene_direction?: SceneDirection;
+}
+
+export type VisualInsertType = "whatsapp_chat" | "notification" | "checklist_card" | "law_card";
+
+export interface VisualInsert {
+  type: VisualInsertType;
+  title: string;
+  sender?: string;
+  lines: string[];
+  start_offset_s: number;
+  duration_s: number;
+}
+
+export interface SceneDirection {
+  set?: string;
+  props?: string[];
+  lighting?: "normal" | "spotlight" | "dramatic_dim";
+  blocking?: "two_shot" | "solo_focus" | "foreground_bg_blur";
+  character_poses?: Record<string, { pose?: string; expression?: string }>;
 }
 
 export interface BlueprintCastMember {
@@ -1402,6 +1423,14 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(shots),
     }),
+  celAnimeUploadShotFrame: (jobId: string, shotIndex: number, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{ job_id: string; shot_index: number; path: string }>(
+      `/api/cel-anime/jobs/${encodeURIComponent(jobId)}/shots/${shotIndex}/frame`,
+      { method: "POST", body: fd },
+    );
+  },
   celAnimeRender: (jobId: string, payload: { shots: Array<{ id: string; prompt?: string; frame_path?: string }>; aspect: string; out_dir?: string }) =>
     req<{ job_id: string; status: string }>(`/api/cel-anime/jobs/${encodeURIComponent(jobId)}/render`, {
       method: "POST",

@@ -545,8 +545,16 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [engineMode, setEngineMode] = useState<"remotion3d" | "celanime">("remotion3d");
   const [celKaands, setCelKaands] = useState<Array<{ id: string; name: string; kaand: string; episodes: Array<{ id: string; title: string; shots: string[] }> }>>([]);
   const [celEpisodeId, setCelEpisodeId] = useState("");
-  const [celShots, setCelShots] = useState<Array<{ id: string; prompt: string; frame_path: string }>>([]);
+  const [celShots, setCelShots] = useState<Array<{ id: string; prompt: string; frame_path: string; preview_url?: string }>>([]);
   const [celJobId, setCelJobId] = useState("");
+  const celJobIdRef = useRef("");
+  const ensureCelJobId = () => {
+    if (celJobIdRef.current) return celJobIdRef.current;
+    const jid = celJobId || studioJobId || `cel-${Date.now()}`;
+    celJobIdRef.current = jid;
+    setCelJobId(jid);
+    return jid;
+  };
   const [celStatus, setCelStatus] = useState("");
   const [celResult, setCelResult] = useState<{ final: string; thumbnail: string } | null>(null);
   const [celBusy, setCelBusy] = useState(false);
@@ -605,7 +613,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       const firstEp = first?.episodes?.[0];
       if (firstEp) {
         setCelEpisodeId(firstEp.id);
-        setCelShots(firstEp.shots.map((s, i) => ({ id: `shot-${i + 1}`, prompt: s, frame_path: "" })));
+        setCelShots(firstEp.shots.map((s, i) => ({ id: `shot-${i + 1}`, prompt: s, frame_path: "", preview_url: "" })));
       }
     }).catch(() => undefined);
     return () => { alive = false; };
@@ -615,7 +623,11 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (engineMode !== "celanime" || !celEpisodeId) return;
     const kaand = celKaands.find((k) => k.episodes?.some((e) => e.id === celEpisodeId));
     const ep = kaand?.episodes?.find((e) => e.id === celEpisodeId);
-    if (ep) setCelShots(ep.shots.map((s, i) => ({ id: `shot-${i + 1}`, prompt: s, frame_path: "" })));
+    if (ep) {
+      celJobIdRef.current = "";
+      setCelJobId("");
+      setCelShots(ep.shots.map((s, i) => ({ id: `shot-${i + 1}`, prompt: s, frame_path: "", preview_url: "" })));
+    }
   }, [celEpisodeId, celKaands, engineMode]);
 
   const parsedBatchTopics = useMemo(
@@ -2139,16 +2151,19 @@ export const StudioWorkspace: React.FC<Props> = ({
                 <div key={sh.id} className="row" style={{ gap: 8, alignItems: "center" }}>
                   <span style={{ width: 28 }}>{i + 1}</span>
                   <span style={{ flex: 1, fontSize: 13 }}>{sh.prompt}</span>
-                  {sh.frame_path && <img src={sh.frame_path} alt="" style={{ width: 48, height: 48, objectFit: "cover" }} />}
+                  {sh.preview_url && <img src={sh.preview_url} alt="" style={{ width: 48, height: 48, objectFit: "cover" }} />}
                   <input type="file" accept="image/*" onChange={async (e) => {
                     const f = e.target.files?.[0];
                     if (!f) return;
-                    const url = URL.createObjectURL(f);
-                    const next = celShots.map((s, idx) => idx === i ? { ...s, frame_path: url } : s);
-                    setCelShots(next);
-                    const jid = studioJobId || "cel-job";
-                    setCelJobId(jid);
-                    await api.celAnimeUploadShots(jid, next);
+                    const jid = ensureCelJobId();
+                    try {
+                      const uploaded = await api.celAnimeUploadShotFrame(jid, i + 1, f);
+                      const next = celShots.map((s, idx) => idx === i ? { ...s, frame_path: uploaded.path, preview_url: URL.createObjectURL(f) } : s);
+                      setCelShots(next);
+                      await api.celAnimeUploadShots(jid, next.map(({ id, prompt, frame_path }) => ({ id, prompt, frame_path })));
+                    } catch (err) {
+                      notify(String(err), "err");
+                    }
                   }} />
                 </div>
               ))}
@@ -2160,11 +2175,11 @@ export const StudioWorkspace: React.FC<Props> = ({
                 setCelBusy(true);
                 setCelStatus("Queued");
                 setCelResult(null);
-                const jid = studioJobId || "cel-job";
-                setCelJobId(jid);
+                const jid = ensureCelJobId();
                 try {
-                  await api.celAnimeUploadShots(jid, celShots);
-                  await api.celAnimeRender(jid, { shots: celShots, aspect: aspectRatio });
+                  const shotsPayload = celShots.map(({ id, prompt, frame_path }) => ({ id, prompt, frame_path }));
+                  await api.celAnimeUploadShots(jid, shotsPayload);
+                  await api.celAnimeRender(jid, { shots: shotsPayload, aspect: aspectRatio });
                   let done = false;
                   while (!done) {
                     await new Promise((r) => setTimeout(r, 400));
