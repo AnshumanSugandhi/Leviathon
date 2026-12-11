@@ -30,6 +30,9 @@ VISUAL_STYLES = (
     "roundfolk_3d", "deadlock_2d", "chat_story", "versus_split", "evidence_board", "creator_motion",
     "card_3d", "pov_toon_3d",
 )
+VISUAL_INSERT_TYPES = ("whatsapp_chat", "notification", "checklist_card", "law_card")
+SCENE_DIRECTION_LIGHTING = ("normal", "spotlight", "dramatic_dim")
+SCENE_DIRECTION_BLOCKING = ("two_shot", "solo_focus", "foreground_bg_blur")
 LIGHTING_MODES = ("normal", "dim_amber", "blackout_flashlight", "red_alert")
 POV_ACTIONS = ("none", "hold_flashlight", "hold_phone", "hold_radio", "grab_handle", "reach_out")
 SPEAKER_ROLES = ("partner", "protagonist", "radio", "narrator")
@@ -255,6 +258,38 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
                             "prefix": {"type": "STRING"},
                             "suffix": {"type": "STRING"},
                             "tone": {"type": "STRING"},
+                        },
+                    },
+                    "visual_insert": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {
+                            "type": {"type": "STRING", "enum": ["whatsapp_chat", "notification", "checklist_card", "law_card"]},
+                            "title": {"type": "STRING"},
+                            "sender": {"type": "STRING"},
+                            "lines": {"type": "ARRAY", "items": {"type": "STRING"}},
+                            "start_offset_s": {"type": "NUMBER"},
+                            "duration_s": {"type": "NUMBER"},
+                        },
+                    },
+                    "scene_direction": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {
+                            "set": {"type": "STRING"},
+                            "props": {"type": "ARRAY", "items": {"type": "STRING"}},
+                            "lighting": {"type": "STRING", "enum": ["normal", "spotlight", "dramatic_dim"]},
+                            "blocking": {"type": "STRING", "enum": ["two_shot", "solo_focus", "foreground_bg_blur"]},
+                            "character_poses": {
+                                "type": "OBJECT",
+                                "additionalProperties": {
+                                    "type": "OBJECT",
+                                    "properties": {
+                                        "pose": {"type": "STRING"},
+                                        "expression": {"type": "STRING"},
+                                    },
+                                },
+                            },
                         },
                     },
                 },
@@ -977,6 +1012,57 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         if shot_vs not in VISUAL_STYLES:
             shot_vs = "roundfolk_3d"
         sfx = [c for c in (s.get("sfx") or []) if str(c).strip() in valid_sfx][:3]
+        
+        # Validate visual_insert
+        visual_insert = s.get("visual_insert")
+        if visual_insert and isinstance(visual_insert, dict):
+            vi_type = str(visual_insert.get("type") or "").strip()
+            if vi_type not in VISUAL_INSERT_TYPES:
+                visual_insert = None
+            else:
+                visual_insert = {
+                    "type": vi_type,
+                    "title": str(visual_insert.get("title") or "")[:64],
+                    "sender": str(visual_insert.get("sender") or "")[:64],
+                    "lines": [str(l)[:120] for l in (visual_insert.get("lines") or []) if str(l).strip()][:8],
+                    "start_offset_s": max(0.0, float(visual_insert.get("start_offset_s") or 0.0)),
+                    "duration_s": max(0.1, float(visual_insert.get("duration_s") or 3.0)),
+                }
+        else:
+            visual_insert = None
+        
+        # Validate scene_direction
+        scene_direction = s.get("scene_direction")
+        if scene_direction and isinstance(scene_direction, dict):
+            sd = {}
+            sd_set = str(scene_direction.get("set") or "").strip()
+            if sd_set:
+                sd["set"] = sd_set
+            sd_props = scene_direction.get("props")
+            if isinstance(sd_props, list):
+                sd["props"] = [str(p).strip().lower() for p in sd_props if str(p).strip()][:3]
+            sd_light = str(scene_direction.get("lighting") or "").strip()
+            if sd_light in SCENE_DIRECTION_LIGHTING:
+                sd["lighting"] = sd_light
+            sd_block = str(scene_direction.get("blocking") or "").strip()
+            if sd_block in SCENE_DIRECTION_BLOCKING:
+                sd["blocking"] = sd_block
+            sd_poses = scene_direction.get("character_poses")
+            if isinstance(sd_poses, dict):
+                sd["character_poses"] = {}
+                for cid, pose_info in sd_poses.items():
+                    if isinstance(pose_info, dict):
+                        cp = {}
+                        if pose_info.get("pose"):
+                            cp["pose"] = str(pose_info["pose"])[:32]
+                        if pose_info.get("expression"):
+                            cp["expression"] = str(pose_info["expression"])[:32]
+                        if cp:
+                            sd["character_poses"][str(cid)[:32]] = cp
+            scene_direction = sd if sd else None
+        else:
+            scene_direction = None
+        
         cleaned_shots.append({
             "id": str(s.get("id") or f"shot_{i+1:02d}")[:24],
             "a": start_f,
@@ -997,6 +1083,8 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "sfx": sfx,
             "beat_note": str(s.get("beat_note") or "")[:140],
             "hud_badge": raw_badge,
+            "visual_insert": visual_insert,
+            "scene_direction": scene_direction,
             "_win_voiceover": str(win.get("voiceover") or "").strip() if win is not None else None,
         })
 
@@ -1011,7 +1099,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "crowd_mode": "none",
             "actors": [{"cast_id": cast[0]["id"], "anchor": ASSET_CATALOG["sets"][default_set]["anchors"][0],
                         "expression": "neutral", "action": "talk", "facing": "camera"}],
-            "sfx": [], "beat_note": "Fallback shot", "hud_badge": None, "_win_voiceover": None,
+            "sfx": [], "beat_note": "Fallback shot", "hud_badge": None, "visual_insert": None, "scene_direction": None, "_win_voiceover": None,
         }]
     cleaned_shots.sort(key=lambda x: x["a"])
     cleaned_shots[0]["a"] = 0
@@ -1103,6 +1191,8 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             if pi > 0:
                 sub["flash_at_start"] = False
                 sub["hud_badge"] = None
+                sub["visual_insert"] = None
+                sub["scene_direction"] = None
                 if sub.get("camera_preset") == sh.get("camera_preset"):
                     sub["camera_preset"] = cut_cams[pi % len(cut_cams)]
             paced_shots.append(sub)

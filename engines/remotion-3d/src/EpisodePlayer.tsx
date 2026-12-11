@@ -49,6 +49,8 @@ import type {
   CaptionConfig,
   FxConfig,
   DirectorScore,
+  VisualInsert,
+  SceneDirection,
 } from "./types";
 import { DEFAULT_CAPTION_CONFIG, DEFAULT_FX_CONFIG } from "./types";
 
@@ -914,6 +916,416 @@ const HudBadgeOverlay: React.FC<{
   );
 };
 
+
+/** Spring config for pop-in/out animations. */
+const VISUAL_INSERT_SPRING = { damping: 18, stiffness: 220, mass: 0.6 };
+
+/** 9:16 Safe Zone overlay for timed 2D Visual Inserts (WhatsApp chat, notification, checklist, law card). */
+const VisualInsertOverlay: React.FC<{
+  insert: VisualInsert | null | undefined;
+  shotStartSec: number;
+  shotEndSec: number;
+  nowSec: number;
+  localFrame: number;
+  fps: number;
+  width: number;
+  height: number;
+}> = ({ insert, shotStartSec, shotEndSec, nowSec, localFrame, fps, width, height }) => {
+  if (!insert) return null;
+
+  const insertStart = shotStartSec + insert.start_offset_s;
+  const insertEnd = insertStart + insert.duration_s;
+  if (nowSec < insertStart || nowSec > insertEnd) return null;
+
+  const progress = (nowSec - insertStart) / insert.duration_s;
+  const localInsertFrame = Math.round(progress * insert.duration_s * fps);
+  const pop = spring({
+    frame: localInsertFrame,
+    fps: fps || 30,
+    config: VISUAL_INSERT_SPRING,
+  });
+  const fadeOutStart = Math.max(0, localInsertFrame - Math.max(1, Math.round(0.15 * insert.duration_s * fps)));
+  const fadeOut = 1 - spring({
+    frame: fadeOutStart,
+    fps: fps || 30,
+    config: VISUAL_INSERT_SPRING,
+  });
+  const opacity = Math.min(pop, fadeOut);
+  if (opacity <= 0.01) return null;
+
+  const heightScale = Math.max(0.5, Math.min(1.25, height / 1920));
+  const widthScale = Math.max(0.5, Math.min(1.25, width / 1080));
+  const scale = Math.min(heightScale, widthScale);
+  const is916 = Math.abs(width / height - 9 / 16) < 0.02;
+
+  // Darkened/blurred backdrop for all visual inserts
+  const backdropStyle: React.CSSProperties = {
+    position: "absolute",
+    inset: 0,
+    pointerEvents: "none",
+    zIndex: 25,
+    background: "rgba(0, 0, 0, 0.35)",
+    backdropFilter: "blur(4px)",
+    opacity,
+  };
+
+  if (insert.type === "whatsapp_chat") {
+    const lines = insert.lines || [];
+    const staggeredLines = lines.map((line, idx) => {
+      const lineStartFrame = Math.round((idx * 0.12) * insert.duration_s * fps);
+      const linePop = spring({
+        frame: Math.max(0, localInsertFrame - lineStartFrame),
+        fps: fps || 30,
+        config: VISUAL_INSERT_SPRING,
+      });
+      return { line, opacity: Math.min(linePop, opacity) };
+    });
+
+    return (
+      <>
+        <div style={backdropStyle} />
+        <div
+          style={{
+            position: "absolute",
+            top: is916 ? "18%" : "12%",
+            left: "50%",
+            transform: `translate(-50%, 0) scale(${0.9 + 0.1 * pop})`,
+            opacity,
+            pointerEvents: "none",
+            zIndex: 26,
+            width: "88%",
+            maxWidth: 420,
+          }}
+        >
+          {/* Phone frame */}
+          <div
+            style={{
+              background: "#111827",
+              border: "2px solid #374151",
+              borderRadius: Math.round(28 * scale),
+              padding: Math.round(16 * scale),
+              boxShadow: "0 20px 50px rgba(0,0,0,0.6)",
+              position: "relative",
+            }}
+          >
+            {/* Top bar */}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: Math.round(12 * scale) }}>
+              <div style={{ width: 12, height: 12, borderRadius: "50%", background: "#FF3B30" }} />
+              <div style={{ width: 12, height: 12, borderRadius: "50%", background: "#FF9F0A" }} />
+              <div style={{ width: 12, height: 12, borderRadius: "50%", background: "#34C759" }} />
+              <div
+                style={{
+                  flex: 1,
+                  textAlign: "center",
+                  fontWeight: 700,
+                  fontSize: Math.round(14 * scale),
+                  color: "#FFFFFF",
+                }}
+              >
+                {insert.title || "WhatsApp"}
+              </div>
+            </div>
+
+            {/* Messages */}
+            <div style={{ display: "flex", flexDirection: "column", gap: Math.round(10 * scale) }}>
+              {staggeredLines.map(({ line, opacity: lineOpacity }, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    opacity: lineOpacity,
+                    transform: `translateY(${Math.max(0, 20 - lineOpacity * 20)}px)`,
+                    alignSelf: "flex-end",
+                    maxWidth: "75%",
+                  }}
+                >
+                  <div
+                    style={{
+                      background: "#005C4B",
+                      borderRadius: `${Math.round(18 * scale)}px ${Math.round(18 * scale)}px ${Math.round(4 * scale)}px ${Math.round(18 * scale)}px`,
+                      padding: `${Math.round(10 * scale)}px ${Math.round(14 * scale)}px`,
+                      boxShadow: "0 2px 8px rgba(0,0,0,0.3)",
+                    }}
+                  >
+                    {insert.sender && (
+                      <div
+                        style={{
+                          fontSize: Math.round(11 * scale),
+                          fontWeight: 700,
+                          color: "#A5D6A7",
+                          marginBottom: 2,
+                        }}
+                      >
+                        {insert.sender}
+                      </div>
+                    )}
+                    <div
+                      style={{
+                        fontSize: Math.round(15 * scale),
+                        lineHeight: 1.3,
+                        color: "#FFFFFF",
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      {line}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (insert.type === "notification") {
+    return (
+      <>
+        <div style={backdropStyle} />
+        <div
+          style={{
+            position: "absolute",
+            top: is916 ? "6%" : "4%",
+            left: "50%",
+            transform: `translate(-50%, 0) scale(${0.9 + 0.1 * pop})`,
+            opacity,
+            pointerEvents: "none",
+            zIndex: 26,
+            width: "90%",
+            maxWidth: 400,
+          }}
+        >
+          <div
+            style={{
+              background: "rgba(17, 24, 39, 0.95)",
+              border: "1px solid rgba(75, 85, 99, 0.5)",
+              borderRadius: Math.round(16 * scale),
+              padding: `${Math.round(12 * scale)}px ${Math.round(16 * scale)}px`,
+              boxShadow: "0 10px 30px rgba(0,0,0,0.5)",
+              display: "flex",
+              alignItems: "flex-start",
+              gap: Math.round(10 * scale),
+            }}
+          >
+            <div
+              style={{
+                width: Math.round(36 * scale),
+                height: Math.round(36 * scale),
+                borderRadius: "50%",
+                background: "linear-gradient(135deg, #3B82F6, #8B5CF6)",
+                display: "grid",
+                placeItems: "center",
+                flexShrink: 0,
+                marginTop: Math.round(2 * scale),
+              }}
+            >
+              <svg width={Math.round(18 * scale)} height={Math.round(18 * scale)} viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              {insert.title && (
+                <div
+                  style={{
+                    fontWeight: 700,
+                    fontSize: Math.round(14 * scale),
+                    color: "#FFFFFF",
+                    marginBottom: 2,
+                  }}
+                >
+                  {insert.title}
+                </div>
+              )}
+              <div
+                style={{
+                  fontSize: Math.round(13 * scale),
+                  color: "#D1D5DB",
+                  lineHeight: 1.4,
+                }}
+              >
+                {insert.lines.join("\n") || "New notification"}
+              </div>
+            </div>
+            <div
+              style={{
+                fontSize: Math.round(11 * scale),
+                color: "#9CA3AF",
+                marginTop: Math.round(4 * scale),
+              }}
+            >
+              Just now
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (insert.type === "checklist_card") {
+    return (
+      <>
+        <div style={backdropStyle} />
+        <div
+          style={{
+            position: "absolute",
+            top: is916 ? "22%" : "16%",
+            left: "50%",
+            transform: `translate(-50%, 0) scale(${0.9 + 0.1 * pop})`,
+            opacity,
+            pointerEvents: "none",
+            zIndex: 26,
+            width: "85%",
+            maxWidth: 380,
+          }}
+        >
+          <div
+            style={{
+              background: "rgba(17, 24, 39, 0.95)",
+              border: "1.5px solid rgba(59, 130, 246, 0.4)",
+              borderRadius: Math.round(20 * scale),
+              padding: Math.round(20 * scale),
+              boxShadow: "0 16px 40px rgba(0,0,0,0.5), 0 0 20px rgba(59,130,246,0.2)",
+            }}
+          >
+            <div
+              style={{
+                fontWeight: 800,
+                fontSize: Math.round(18 * scale),
+                color: "#3B82F6",
+                textTransform: "uppercase",
+                letterSpacing: "1px",
+                marginBottom: Math.round(16 * scale),
+                textAlign: "center",
+              }}
+            >
+              {insert.title || "CHECKLIST"}
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: Math.round(10 * scale) }}>
+              {insert.lines.map((line, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    opacity,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: Math.round(12 * scale),
+                    padding: `${Math.round(8 * scale)}px ${Math.round(12 * scale)}px`,
+                    background: "rgba(31, 41, 55, 0.6)",
+                    borderRadius: Math.round(10 * scale),
+                    border: "1px solid rgba(75, 85, 99, 0.3)",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: Math.round(22 * scale),
+                      height: Math.round(22 * scale),
+                      borderRadius: "50%",
+                      border: "2px solid #3B82F6",
+                      display: "grid",
+                      placeItems: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: Math.round(10 * scale),
+                        height: Math.round(10 * scale),
+                        borderRadius: "50%",
+                        background: "#3B82F6",
+                      }}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      fontSize: Math.round(14 * scale),
+                      color: "#FFFFFF",
+                      fontWeight: 500,
+                    }}
+                  >
+                    {line}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (insert.type === "law_card") {
+    return (
+      <>
+        <div style={backdropStyle} />
+        <div
+          style={{
+            position: "absolute",
+            top: "50%",
+            left: "50%",
+            transform: `translate(-50%, -50%) scale(${0.8 + 0.2 * pop})`,
+            opacity,
+            pointerEvents: "none",
+            zIndex: 26,
+            width: "88%",
+            maxWidth: 500,
+            textAlign: "center",
+          }}
+        >
+          <div
+            style={{
+              background: "rgba(11, 13, 20, 0.95)",
+              border: "3px solid #FACC15",
+              borderRadius: Math.round(24 * scale),
+              padding: `${Math.round(32 * scale)}px ${Math.round(24 * scale)}px`,
+              boxShadow: "0 24px 60px rgba(0,0,0,0.7), 0 0 40px rgba(250, 204, 21, 0.3)",
+            }}
+          >
+            <div
+              style={{
+                fontWeight: 900,
+                fontSize: Math.round(14 * scale),
+                color: "#FACC15",
+                textTransform: "uppercase",
+                letterSpacing: "3px",
+                marginBottom: Math.round(8 * scale),
+              }}
+            >
+              POWER LAW
+            </div>
+            <div
+              style={{
+                fontWeight: 900,
+                fontSize: Math.round(36 * scale),
+                color: "#FACC15",
+                lineHeight: 1.1,
+                marginBottom: Math.round(16 * scale),
+                textShadow: "0 0 30px rgba(250,204,21,0.5)",
+              }}
+            >
+              {insert.title || "LAW"}
+            </div>
+            {insert.lines.length > 0 && (
+              <div
+                style={{
+                  fontSize: Math.round(18 * scale),
+                  color: "#F8FAFC",
+                  lineHeight: 1.4,
+                  fontWeight: 500,
+                }}
+              >
+                {insert.lines.join(" — ")}
+              </div>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  return null;
+};
+
 interface ActorPlacement {
   actor: ShotActor;
   member: CastMember | undefined;
@@ -930,24 +1342,58 @@ function computeShotSceneState(
   actorPlacements: ActorPlacement[];
   focus: Vec3;
   rig: { pos: Vec3; lookAt: Vec3; fov: number };
+  sceneDirection: SceneDirection | null | undefined;
+  effectiveSetId: string;
 } {
-  const setId = shot.set_id || "office_interior";
+  const sceneDir = shot.scene_direction;
+  const effectiveSetId = sceneDir?.set || shot.set_id || "office_interior";
   const rawActors =
     shot.actors && shot.actors.length > 0
       ? shot.actors
       : [
           {
             cast_id: cast[0]?.id || "bunty",
-            anchor: Object.keys(SET_ANCHORS[setId] || SET_ANCHORS.office_interior)[0],
+            anchor: Object.keys(SET_ANCHORS[effectiveSetId] || SET_ANCHORS.office_interior)[0],
             expression: "neutral",
             action: "talk",
             facing: "camera",
           },
         ];
-  const actorPlacements: ActorPlacement[] = rawActors.map((actor, idx) => ({
+
+  // Apply scene_direction blocking to actor positions
+  let actorsWithBlocking = [...rawActors];
+  if (sceneDir?.blocking) {
+    if (sceneDir.blocking === "solo_focus" && actorsWithBlocking.length > 1) {
+      // Keep only the first (primary) actor
+      actorsWithBlocking = [actorsWithBlocking[0]];
+    } else if (sceneDir.blocking === "foreground_bg_blur" && actorsWithBlocking.length >= 2) {
+      // Push second actor back and scale down slightly
+      actorsWithBlocking = actorsWithBlocking.map((a, idx) =>
+        idx === 1 ? { ...a, anchor: a.anchor + "_bg" } : a
+      );
+    }
+    // two_shot keeps both actors side by side (default behavior)
+  }
+
+  // Apply character_poses from scene_direction
+  if (sceneDir?.character_poses) {
+    actorsWithBlocking = actorsWithBlocking.map((a) => {
+      const poseInfo = sceneDir.character_poses![a.cast_id];
+      if (poseInfo) {
+        return {
+          ...a,
+          expression: poseInfo.expression || a.expression,
+          action: poseInfo.pose || a.action,
+        };
+      }
+      return a;
+    });
+  }
+
+  const actorPlacements: ActorPlacement[] = actorsWithBlocking.map((actor, idx) => ({
     actor,
     member: cast.find((c) => c.id === actor.cast_id) || cast[0],
-    position: resolveAnchor(setId, actor.anchor, idx, rawActors.length),
+    position: resolveAnchor(effectiveSetId, actor.anchor, idx, actorsWithBlocking.length),
   }));
 
   const sum = actorPlacements.reduce(
@@ -959,6 +1405,16 @@ function computeShotSceneState(
 
   const baseRig = computeCameraRig(shot.camera_preset, focus, t, kickX);
   let rig = baseRig;
+
+  // Apply scene_direction lighting to camera rig
+  if (sceneDir?.lighting === "spotlight") {
+    // Narrow FOV for spotlight effect
+    rig = { ...rig, fov: Math.max(25, rig.fov - 10) };
+  } else if (sceneDir?.lighting === "dramatic_dim") {
+    // Slightly wider, more dramatic angle
+    rig = { ...rig, fov: rig.fov + 5 };
+  }
+
   if (actorPlacements.length > 1) {
     const maxDx = Math.max(
       ...actorPlacements.map((p) => Math.abs(p.position[0] - focus[0]) + 0.55),
@@ -973,7 +1429,7 @@ function computeShotSceneState(
       };
     }
   }
-  return { actorPlacements, focus, rig };
+  return { actorPlacements, focus, rig, sceneDirection: sceneDir, effectiveSetId };
 }
 
 function formatCharacterLabel(member: CastMember | undefined, castId: string): string {
@@ -1156,7 +1612,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
 }) => {
   const { scene, camera, gl } = useThree();
   const light = shot.light === "golden" ? "golden" : "day";
-  const setId = shot.set_id || "office_interior";
+  const baseSetId = shot.set_id || "office_interior";
 
   useEffect(() => {
     gl.toneMapping = THREE.NeutralToneMapping;
@@ -1166,22 +1622,44 @@ const WorldStage: React.FC<WorldStageProps> = ({
     camera.layers.enable(NOINK);
   }, [gl, camera]);
 
-  const RegistrySet = getSetComponent(setId);
+  const frameAspect = width / Math.max(1, height);
+  const { actorPlacements, focus, rig, sceneDirection, effectiveSetId } = useMemo(
+    () => computeShotSceneState(shot, cast, kickX, t, frameAspect),
+    [shot, cast, kickX, t, frameAspect],
+  );
+
+  const RegistrySet = getSetComponent(effectiveSetId);
   const setGroup = useMemo(
-    () => (RegistrySet ? null : buildSet(setId, light)),
-    [RegistrySet, setId, light],
+    () => (RegistrySet ? null : buildSet(effectiveSetId, light)),
+    [RegistrySet, effectiveSetId, light],
   );
 
   useEffect(() => {
     syncLightingUniforms(light);
     applyLightPreset(scene, light);
-  }, [scene, light]);
-
-  const frameAspect = width / Math.max(1, height);
-  const { actorPlacements, focus, rig } = useMemo(
-    () => computeShotSceneState(shot, cast, kickX, t, frameAspect),
-    [shot, cast, kickX, t, frameAspect],
-  );
+    
+    // Apply scene_direction lighting overrides
+    const sceneDir = shot.scene_direction;
+    if (sceneDir?.lighting === "spotlight") {
+      // Add dramatic spotlight on active speaker area
+      const spotLight = new THREE.SpotLight(0xffffff, 2.5, 20, Math.PI / 6, 0.5, 1);
+      spotLight.position.set(focus[0], focus[1] + 5, focus[2] - 5);
+      spotLight.target.position.set(focus[0], focus[1], focus[2]);
+      spotLight.castShadow = true;
+      spotLight.shadow.mapSize.width = 1024;
+      spotLight.shadow.mapSize.height = 1024;
+      scene.add(spotLight);
+      scene.add(spotLight.target);
+      return () => {
+        scene.remove(spotLight);
+        scene.remove(spotLight.target);
+        spotLight.dispose();
+      };
+    } else if (sceneDir?.lighting === "dramatic_dim") {
+      // Reduce ambient light for dramatic effect
+      gl.toneMappingExposure = 0.7;
+    }
+  }, [scene, light, shot.scene_direction]);
 
   const propPlacements = useMemo(() => {
     type PropPlacement =
@@ -1194,9 +1672,14 @@ const WorldStage: React.FC<WorldStageProps> = ({
       0,
       frameAspect,
     );
-    const keys = (shot.props || [])
+    const baseProps = (shot.props || [])
       .map((p) => String(p || "").trim().toLowerCase())
       .filter(Boolean)
+      .slice(0, 3);
+    // Add scene_direction props
+    const sceneDirProps = sceneDirection?.props || [];
+    const keys = [...baseProps, ...sceneDirProps]
+      .filter((k, idx, arr) => arr.indexOf(k) === idx)
       .slice(0, 3);
     if (keys.length === 0) return [] as PropPlacement[];
     const seen = new Set<string>();
@@ -1206,7 +1689,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       return true;
     });
     const baseY = staticActorPlacements.length > 0 ? Math.min(...staticActorPlacements.map((p) => p.position[1])) : staticFocus[1];
-    const streetRoadY = setId === "indian_street_view" ? 0.01 : baseY;
+    const streetRoadY = effectiveSetId === "indian_street_view" ? 0.01 : baseY;
     let vehicleIdx = 0;
     let smallIdx = 0;
     const smallSlots: Array<[number, number, number]> = [
@@ -1232,7 +1715,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       if (isVehicle) {
         const side = vehicleIdx % 2 === 0 ? -1 : 1;
         px = staticFocus[0] + side * (2.15 + vehicleIdx * 0.65);
-        if (setId === "indian_street_view") {
+        if (effectiveSetId === "indian_street_view") {
           // Sit vehicles cleanly on the asphalt road lane (x in [-3.4 .. +3.4]) rather than on raised sidewalk tiles.
           px = Math.max(-3.4, Math.min(3.4, px));
           py = streetRoadY;
@@ -1253,7 +1736,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
         const dz = pz - ap.position[2];
         if (Math.hypot(dx, dz) < 0.85) {
           px += dx >= 0 ? 0.72 : -0.72;
-          if (isVehicle && setId === "indian_street_view") {
+          if (isVehicle && effectiveSetId === "indian_street_view") {
             px = Math.max(-3.4, Math.min(3.4, px));
           }
         }
@@ -1278,7 +1761,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       meshGroup.rotation.y = rotY;
       return { key, kind: "mesh", meshGroup };
     });
-  }, [shot.id, setId, cast]);
+  }, [shot.id, effectiveSetId, cast]);
 
   useEffect(() => {
     return () => {
@@ -1370,7 +1853,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
         color={light === "golden" ? "#a5b4fc" : "#bae6fd"}
       />
       <Sequence
-        key={`${shot.id}-${setId}`}
+        key={`${shot.id}-${effectiveSetId}`}
         from={shot.a}
         durationInFrames={Math.max(1, shot.b - shot.a)}
         layout="none"
@@ -1606,6 +2089,16 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
         />
       )}
       <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} height={height} />
+      <VisualInsertOverlay
+        insert={activeShot.visual_insert}
+        shotStartSec={shotStartSec}
+        shotEndSec={shotEndSec}
+        nowSec={nowSec}
+        localFrame={localFrame}
+        fps={fpsSafe}
+        width={width}
+        height={height}
+      />
       {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} height={height} />}
     </AbsoluteFill>
   );

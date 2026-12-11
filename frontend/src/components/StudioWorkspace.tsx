@@ -2873,6 +2873,12 @@ export const StudioWorkspace: React.FC<Props> = ({
                         <th style={{ width: 115 }}>Expression</th>
                         <th style={{ width: 100 }}>Action</th>
                         <th style={{ width: 70 }}>Dur (s)</th>
+                        {isCartoon3DActive && (
+                          <>
+                            <th style={{ width: 200 }}>Visual Insert</th>
+                            <th style={{ width: 200 }}>3D Scene Dir</th>
+                          </>
+                        )}
                         <th style={{ width: 42 }}></th>
                       </tr>
                     </thead>
@@ -2981,6 +2987,97 @@ export const StudioWorkspace: React.FC<Props> = ({
                               onChange={(e) => updateScene(idx, { duration: Number(e.target.value) || 5 })}
                             />
                           </td>
+                          {isCartoon3DActive && (
+                            <>
+                              <td>
+                                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                                  <select
+                                    style={{ fontSize: 11 }}
+                                    value={(sc as StoryboardScene & { visual_insert?: { type: string } }).visual_insert?.type || ""}
+                                    onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, type: e.target.value } } as any)}
+                                  >
+                                    <option value="">— None —</option>
+                                    <option value="whatsapp_chat">WhatsApp Chat</option>
+                                    <option value="notification">Notification</option>
+                                    <option value="checklist_card">Checklist Card</option>
+                                    <option value="law_card">Law Card</option>
+                                  </select>
+                                  <input
+                                    style={{ fontSize: 11, marginTop: 2 }}
+                                    placeholder="Title (e.g., Management Group)"
+                                    value={(sc as any).visual_insert?.title || ""}
+                                    onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, title: e.target.value } } as any)}
+                                  />
+                                  <input
+                                    style={{ fontSize: 11, marginTop: 2 }}
+                                    placeholder="Sender (optional)"
+                                    value={(sc as any).visual_insert?.sender || ""}
+                                    onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, sender: e.target.value } } as any)}
+                                  />
+                                  <textarea
+                                    style={{ fontSize: 11, marginTop: 2, minHeight: 40 }}
+                                    placeholder="Lines (one per line)"
+                                    value={(sc as any).visual_insert?.lines?.join("\n") || ""}
+                                    onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, lines: e.target.value.split("\n").filter(Boolean) } } as any)}
+                                  />
+                                  <div style={{ display: "flex", gap: 4, marginTop: 2, fontSize: 11 }}>
+                                    <input type="number" step={0.5} min={0} max={30} placeholder="Start (s)" style={{ width: 60 }} value={(sc as any).visual_insert?.start_offset_s || 0} onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, start_offset_s: Number(e.target.value) || 0 } } as any)} />
+                                    <input type="number" step={0.5} min={0.5} max={30} placeholder="Dur (s)" style={{ width: 60 }} value={(sc as any).visual_insert?.duration_s || 4} onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, duration_s: Number(e.target.value) || 4 } } as any)} />
+                                  </div>
+                                </div>
+                              </td>
+                              <td>
+                                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                                  <input
+                                    style={{ fontSize: 11 }}
+                                    placeholder="Set override (e.g., boardroom)"
+                                    value={(sc as any).scene_direction?.set || ""}
+                                    onChange={(e) => updateScene(idx, { scene_direction: { ...(sc as any).scene_direction, set: e.target.value } } as any)}
+                                  />
+                                  <input
+                                    style={{ fontSize: 11, marginTop: 2 }}
+                                    placeholder="Props (comma-separated)"
+                                    value={(sc as any).scene_direction?.props?.join(", ") || ""}
+                                    onChange={(e) => updateScene(idx, { scene_direction: { ...(sc as any).scene_direction, props: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) } } as any)}
+                                  />
+                                  <select
+                                    style={{ fontSize: 11, marginTop: 2 }}
+                                    value={(sc as any).scene_direction?.lighting || "normal"}
+                                    onChange={(e) => updateScene(idx, { scene_direction: { ...(sc as any).scene_direction, lighting: e.target.value } } as any)}
+                                  >
+                                    <option value="normal">Lighting: Normal</option>
+                                    <option value="spotlight">Lighting: Spotlight</option>
+                                    <option value="dramatic_dim">Lighting: Dramatic Dim</option>
+                                  </select>
+                                  <select
+                                    style={{ fontSize: 11, marginTop: 2 }}
+                                    value={(sc as any).scene_direction?.blocking || "two_shot"}
+                                    onChange={(e) => updateScene(idx, { scene_direction: { ...(sc as any).scene_direction, blocking: e.target.value } } as any)}
+                                  >
+                                    <option value="two_shot">Blocking: Two Shot</option>
+                                    <option value="solo_focus">Blocking: Solo Focus</option>
+                                    <option value="foreground_bg_blur">Blocking: FG/BG Blur</option>
+                                  </select>
+                                  <input
+                                    style={{ fontSize: 11, marginTop: 2 }}
+                                    placeholder="Poses: cast_id=pose,expr;..."
+                                    value={(sc as any).scene_direction?.character_poses ? Object.entries((sc as any).scene_direction.character_poses).map(([k, v]: [string, any]) => `${k}=${v.pose || ""},${v.expression || ""}`).join("; ") : ""}
+                                    onChange={(e) => {
+                                      const poses: Record<string, { pose?: string; expression?: string }> = {};
+                                      e.target.value.split(";").forEach((part) => {
+                                        const [id, rest] = part.split("=");
+                                        if (id && rest) {
+                                          const [pose, expr] = rest.split(",");
+                                          poses[id.trim()] = { pose: pose?.trim() || undefined, expression: expr?.trim() || undefined };
+                                        }
+                                      });
+                                      updateScene(idx, { scene_direction: { ...(sc as any).scene_direction, character_poses: poses } } as any);
+                                    }}
+                                  />
+                                </div>
+                              </td>
+                            </>
+                          )}
                           <td>
                             <Btn variant="danger" sm onClick={() => deleteScene(idx)} title="Delete scene">
                               ✕

@@ -62,6 +62,8 @@ export interface StoryboardScene {
   prompt: string;
   duration: number;
   image_prompt?: string;
+  visual_insert?: VisualInsert;
+  scene_direction?: SceneDirection;
 }
 
 export interface ScriptData {

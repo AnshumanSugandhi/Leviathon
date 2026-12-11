@@ -89,6 +89,17 @@ export interface HudBadge {
   tone?: "good" | "bad" | "gold" | "info";
 }
 
+export type VisualInsertType = "whatsapp_chat" | "notification" | "checklist_card" | "law_card";
+
+export interface VisualInsert {
+  type: VisualInsertType;
+  title: string;
+  sender?: string;
+  lines: string[];
+  start_offset_s: number;
+  duration_s: number;
+}
+
 export interface ShotSpec {
   id: string;
   a: number;
@@ -114,6 +125,16 @@ export interface ShotSpec {
   camera_shake?: number;
   speaker_role?: SpeakerRole;
   set_sign_text?: string;
+  visual_insert?: VisualInsert;
+  scene_direction?: SceneDirection;
+}
+
+export interface SceneDirection {
+  set?: string;
+  props?: string[];
+  lighting?: "normal" | "spotlight" | "dramatic_dim";
+  blocking?: "two_shot" | "solo_focus" | "foreground_bg_blur";
+  character_poses?: Record<string, { pose?: string; expression?: string }>;
 }
 
 export interface DirectorScore {

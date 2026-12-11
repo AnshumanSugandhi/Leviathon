@@ -564,3 +564,215 @@ def test_align_audio_groq_whisper_short_prompt_and_chunking(tmp_path: Path):
     assert words[-1]["e"] > 25.0  # second chunk shifted by +25.0s!
 
 
+# ------------------------------------------------------------------ Layer 01: Visual Insert & 3D Scene Direction Parsing
+def test_visual_insert_parsing_whatsapp_chat():
+    from backend.app.layers.story import _parse_visual_insert
+
+    # Test WhatsApp Chat parsing - using the expected format with Type: prefix
+    result = _parse_visual_insert(
+        "Type: whatsapp_chat | title: Management Group | sender: Rohan | lines: ✅ Server live / ✅ Zero downtime / ✅ Client deck ready | start: 5.0 | dur: 4.0"
+    )
+    assert result["type"] == "whatsapp_chat"
+    assert result["title"] == "Management Group"
+    assert result["sender"] == "Rohan"
+    assert result["lines"] == ["✅ Server live", "✅ Zero downtime", "✅ Client deck ready"]
+    assert result["start_offset_s"] == 5.0
+    assert result["duration_s"] == 4.0
+
+
+def test_visual_insert_parsing_notification():
+    from backend.app.layers.story import _parse_visual_insert
+
+    result = _parse_visual_insert(
+        "Type: notification | title: System Alert | lines: New message from Boss / Appraisal cycle started | start: 2.5 | dur: 3.0"
+    )
+    assert result["type"] == "notification"
+    assert result["title"] == "System Alert"
+    assert result["sender"] == ""
+    assert result["lines"] == ["New message from Boss", "Appraisal cycle started"]
+    assert result["start_offset_s"] == 2.5
+    assert result["duration_s"] == 3.0
+
+
+def test_visual_insert_parsing_checklist_card():
+    from backend.app.layers.story import _parse_visual_insert
+
+    result = _parse_visual_insert(
+        "Type: checklist_card | title: Sprint Goals | lines: Finish API design / Write tests / Deploy to staging | start: 0.0 | dur: 5.0"
+    )
+    assert result["type"] == "checklist_card"
+    assert result["title"] == "Sprint Goals"
+    assert result["lines"] == ["Finish API design", "Write tests", "Deploy to staging"]
+
+
+def test_visual_insert_parsing_law_card():
+    from backend.app.layers.story import _parse_visual_insert
+
+    result = _parse_visual_insert(
+        "Type: law_card | title: Labor Law Section 42 | lines: Employee rights protected / No retaliation allowed | start: 10.0 | dur: 6.0"
+    )
+    assert result["type"] == "law_card"
+    assert result["title"] == "Labor Law Section 42"
+    assert result["lines"] == ["Employee rights protected", "No retaliation allowed"]
+
+
+def test_visual_insert_type_inference():
+    from backend.app.layers.story import _parse_visual_insert
+
+    # Test type inference from title when type not explicitly provided
+    result = _parse_visual_insert("WhatsApp Group Chat | lines: Hello / World")
+    assert result["type"] == "whatsapp_chat"
+    assert result["title"] == "WhatsApp Group Chat"
+
+    result = _parse_visual_insert("System Notification | lines: Alert")
+    assert result["type"] == "notification"
+
+    result = _parse_visual_insert("My Checklist Card | lines: Item 1")
+    assert result["type"] == "checklist_card"
+
+    # "law" is checked after "card" in inference, so use "Legal Law" without "Card"
+    result = _parse_visual_insert("Legal Law | lines: Clause 1")
+    assert result["type"] == "law_card"
+
+
+def test_scene_direction_parsing_full():
+    from backend.app.layers.story import _parse_scene_direction
+
+    result = _parse_scene_direction(
+        "set: boardroom | props: coffee_cup,phone,laptop | lighting: spotlight | blocking: foreground_bg_blur | pose: bunty=leaning,boss=presenting | expr: bunty=smirk,boss=stressed"
+    )
+    assert result["set"] == "boardroom"
+    assert result["props"] == ["coffee_cup", "phone", "laptop"]
+    assert result["lighting"] == "spotlight"
+    assert result["blocking"] == "foreground_bg_blur"
+    assert result["character_poses"]["bunty"] == {"pose": "leaning", "expression": "smirk"}
+    assert result["character_poses"]["boss"] == {"pose": "presenting", "expression": "stressed"}
+
+
+def test_scene_direction_parsing_partial():
+    from backend.app.layers.story import _parse_scene_direction
+
+    # Test with only some fields
+    result = _parse_scene_direction("set: indian_street_view | lighting: dramatic_dim")
+    assert result["set"] == "indian_street_view"
+    assert result["lighting"] == "dramatic_dim"
+    assert "blocking" not in result
+    assert "props" not in result
+    assert "character_poses" not in result
+
+
+def test_scene_direction_parsing_props_normalization():
+    from backend.app.layers.story import _parse_scene_direction
+
+    result = _parse_scene_direction("props: Coffee Cup, Phone, Laptop Stand")
+    # Props should be lowercased and spaces replaced with underscores
+    assert result["props"] == ["coffee_cup", "phone", "laptop_stand"]
+
+
+def test_scene_direction_parsing_blocking_validation():
+    from backend.app.layers.story import _parse_scene_direction
+
+    result = _parse_scene_direction("blocking: solo_focus")
+    assert result["blocking"] == "solo_focus"
+
+    # Invalid blocking should be ignored
+    result = _parse_scene_direction("blocking: invalid_value")
+    assert "blocking" not in result
+
+
+def test_scene_direction_parsing_lighting_validation():
+    from backend.app.layers.story import _parse_scene_direction
+
+    result = _parse_scene_direction("lighting: spotlight")
+    assert result["lighting"] == "spotlight"
+
+    result = _parse_scene_direction("lighting: invalid")
+    assert "lighting" not in result
+
+
+def test_scene_direction_parsing_character_poses_with_only_expr():
+    from backend.app.layers.story import _parse_scene_direction
+
+    result = _parse_scene_direction("expr: bunty=happy,boss=angry")
+    assert result["character_poses"]["bunty"] == {"expression": "happy"}
+    assert result["character_poses"]["boss"] == {"expression": "angry"}
+
+
+def test_scene_direction_parsing_character_poses_with_only_pose():
+    from backend.app.layers.story import _parse_scene_direction
+
+    result = _parse_scene_direction("pose: bunty=sitting,boss=standing")
+    assert result["character_poses"]["bunty"] == {"pose": "sitting"}
+    assert result["character_poses"]["boss"] == {"pose": "standing"}
+
+
+def test_integration_parse_raw_script_with_visual_inserts_and_scene_directions(tmp_path: Path):
+    from backend.app.layers.story import parse_raw_script_to_storyboard, _split_raw_script_deterministic
+
+    # Create a mock script with visual inserts and scene directions
+    raw_script = """# EPISODE: Test Episode
+## HOOK
+Bunty: "Office mein aaj kuch alag hai."
+
+## SHOCK
+Boss: "Bunty, tumne appraisal kaise maanga?!"
+
+Visual Insert: Type: whatsapp_chat | title: Management Group | sender: Rohan | lines: ✅ Server live / ✅ Zero downtime / ✅ Client deck ready | start: 5.0 | dur: 4.0
+
+Visual / 3D Scene: set: boardroom | props: coffee_cup,phone,laptop | lighting: spotlight | blocking: foreground_bg_blur | pose: bunty=leaning,boss=presenting | expr: bunty=smirk,boss=stressed
+
+## RESOLUTION
+Bunty: "Sir, maine toh sirf chai maangi thi."
+"""
+
+    # Test the deterministic splitting directly to verify visual inserts and scene directions are extracted
+    locked_beats, meta, speaker_names, visual_inserts, scene_directions = _split_raw_script_deterministic(raw_script)
+    
+    # Check visual inserts were parsed
+    assert len(visual_inserts) == 1
+    vi = visual_inserts[0]
+    assert vi["type"] == "whatsapp_chat"
+    assert vi["title"] == "Management Group"
+    assert vi["sender"] == "Rohan"
+    assert vi["lines"] == ["✅ Server live", "✅ Zero downtime", "✅ Client deck ready"]
+    assert vi["start_offset_s"] == 5.0
+    assert vi["duration_s"] == 4.0
+
+    # Check scene directions were parsed
+    assert len(scene_directions) == 1
+    sd = scene_directions[0]
+    assert sd["set"] == "boardroom"
+    assert sd["props"] == ["coffee_cup", "phone", "laptop"]
+    assert sd["lighting"] == "spotlight"
+    assert sd["blocking"] == "foreground_bg_blur"
+    assert sd["character_poses"]["bunty"] == {"pose": "leaning", "expression": "smirk"}
+    assert sd["character_poses"]["boss"] == {"pose": "presenting", "expression": "stressed"}
+
+    # Now test the full parse with mocked LLM
+    with patch("backend.app.layers.story.call_json_llm") as mock_llm:
+        # Mock LLM to return a simple structured response
+        mock_llm.return_value = {
+            "scenes": [
+                {"index": 0, "chapter": "HOOK", "speaker": "bunty", "voiceover": "Office mein aaj kuch alag hai.", "expr": "curious", "action": "talk", "light": "day", "prompt": "Bunty enters office", "duration": 3.0},
+                {"index": 1, "chapter": "SHOCK", "speaker": "boss", "voiceover": "Bunty, tumne appraisal kaise maanga?!", "expr": "shocked", "action": "talk", "light": "day", "prompt": "Boss reacts", "duration": 4.0},
+                {"index": 2, "chapter": "RESOLUTION", "speaker": "bunty", "voiceover": "Sir, maine toh sirf chai maangi thi.", "expr": "smug", "action": "talk", "light": "day", "prompt": "Bunty smirks", "duration": 3.0},
+            ],
+            "cast": [
+                {"id": "bunty", "name": "Bunty", "role": "protagonist", "outfit_color": "#E05A36"},
+                {"id": "boss", "name": "Boss", "role": "antagonist", "outfit_color": "#2B4C7E"},
+            ],
+        }
+
+        result, _, _, _ = parse_raw_script_to_storyboard(
+            raw_script=raw_script,
+            verbal_hook="Office ke sabse shant employee Bunty ne aaj sabko shock",
+            text_hook="ZERO APPRAISAL SCAM",
+        )
+
+    # Check that the result has the expected structure
+    scenes = result["scenes"]
+    assert len(scenes) >= 3  # At least the 3 main scenes
+    # The visual inserts and scene directions should be merged into the appropriate scenes
+    # by the LLM processing (which we mocked)
+
+

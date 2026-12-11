@@ -269,6 +269,15 @@ _SPEAKER_COLON_RE = re.compile(
     flags=re.I,
 )
 
+_VISUAL_INSERT_RE = re.compile(
+    r"^\s*Visual Insert\s*:\s*(.+)$",
+    flags=re.I,
+)
+_SCENE_DIRECTION_RE = re.compile(
+    r"^\s*Visual\s*/\s*3D\s*Scene\s*:\s*(.+)$",
+    flags=re.I,
+)
+
 _SPEAKER_MAP: dict[str, tuple[str, str | None]] = {
     "rahul": ("narrator", None),
     "viraj": ("narrator", None),
@@ -341,11 +350,13 @@ def _split_text_into_beats(text: str, min_words: int = 10, max_words: int = 17) 
 def _split_raw_script_deterministic(
     raw_clean: str,
     hook_clean: str = "",
-) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]:
-    """Deterministically parse raw script headers, speaker turns, and 10-20 word beats preserving every word."""
+) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Deterministically parse raw script headers, speaker turns, Visual Inserts, and 3D Scene Directions."""
     meta: dict[str, str] = {}
     speaker_names: dict[str, str] = {}
     turns: list[tuple[str, list[str]]] = []
+    visual_inserts: list[dict[str, Any]] = []
+    scene_directions: list[dict[str, Any]] = []
     current_speaker = "narrator"
     buffer: list[str] = []
 
@@ -364,6 +375,20 @@ def _split_raw_script_deterministic(
         hm = _HEADER_META_RE.match(line)
         if hm:
             meta[hm.group(1).lower()] = hm.group(2).strip()
+            continue
+
+        vi_match = _VISUAL_INSERT_RE.match(line)
+        if vi_match:
+            _flush()
+            vi_content = vi_match.group(1).strip()
+            visual_inserts.append(_parse_visual_insert(vi_content))
+            continue
+
+        sd_match = _SCENE_DIRECTION_RE.match(line)
+        if sd_match:
+            _flush()
+            sd_content = sd_match.group(1).strip()
+            scene_directions.append(_parse_scene_direction(sd_content))
             continue
 
         bm = _SPEAKER_BRACKET_RE.match(line)
@@ -424,7 +449,111 @@ def _split_raw_script_deterministic(
             for idx, b in enumerate(locked_beats):
                 b["index"] = idx
 
-    return locked_beats, meta, speaker_names
+    return locked_beats, meta, speaker_names, visual_inserts, scene_directions
+
+
+def _parse_visual_insert(content: str) -> dict[str, Any]:
+    """Parse a Visual Insert line into structured data.
+    Format: Type: title | sender: Name | lines: line1 / line2 / line3 | start: 2.5 | dur: 3.0
+    Example: WhatsApp Chat: Management Group | sender: Rohan | lines: ✅ Server live / ✅ Zero downtime / ✅ Client deck ready | start: 5.0 | dur: 4.0
+    """
+    result = {
+        "type": "whatsapp_chat",
+        "title": "",
+        "sender": "",
+        "lines": [],
+        "start_offset_s": 0.0,
+        "duration_s": 3.0,
+    }
+    # Split by | for fields
+    parts = [p.strip() for p in content.split("|")]
+    for part in parts:
+        if part.lower().startswith("type:"):
+            type_val = part[5:].strip().lower().replace(" ", "_")
+            if type_val in ("whatsapp_chat", "notification", "checklist_card", "law_card"):
+                result["type"] = type_val
+        elif part.lower().startswith("title:"):
+            result["title"] = part[6:].strip()
+        elif part.lower().startswith("sender:"):
+            result["sender"] = part[7:].strip()
+        elif part.lower().startswith("lines:"):
+            lines_str = part[6:].strip()
+            result["lines"] = [l.strip() for l in lines_str.split("/") if l.strip()]
+        elif part.lower().startswith("start:"):
+            try:
+                result["start_offset_s"] = float(part[6:].strip())
+            except ValueError:
+                pass
+        elif part.lower().startswith("dur:") or part.lower().startswith("duration:"):
+            key = "dur:" if part.lower().startswith("dur:") else "duration:"
+            try:
+                result["duration_s"] = float(part[len(key):].strip())
+            except ValueError:
+                pass
+    # If no explicit type, infer from title/content
+    if not result["title"] and parts:
+        first = parts[0].strip()
+        if "whatsapp" in first.lower() or "chat" in first.lower():
+            result["type"] = "whatsapp_chat"
+            result["title"] = first
+        elif "notification" in first.lower() or "toast" in first.lower():
+            result["type"] = "notification"
+            result["title"] = first
+        elif "checklist" in first.lower() or "card" in first.lower():
+            result["type"] = "checklist_card"
+            result["title"] = first
+        elif "law" in first.lower():
+            result["type"] = "law_card"
+            result["title"] = first
+        else:
+            result["title"] = first
+    return result
+
+
+def _parse_scene_direction(content: str) -> dict[str, Any]:
+    """Parse a Visual / 3D Scene line into structured data.
+    Format: set: boardroom | props: coffee_cup,phone,laptop | lighting: spotlight | blocking: foreground_bg_blur | pose: bunty=leaning,boss=presenting | expr: bunty=smirk,boss=stressed
+    """
+    result: dict[str, Any] = {}
+    parts = [p.strip() for p in content.split("|")]
+    for part in parts:
+        if part.lower().startswith("set:"):
+            result["set"] = part[4:].strip()
+        elif part.lower().startswith("props:"):
+            props_str = part[6:].strip()
+            result["props"] = [p.strip().lower().replace(" ", "_") for p in props_str.split(",") if p.strip()]
+        elif part.lower().startswith("lighting:"):
+            light_val = part[9:].strip().lower()
+            if light_val in ("normal", "spotlight", "dramatic_dim"):
+                result["lighting"] = light_val
+        elif part.lower().startswith("blocking:"):
+            block_val = part[9:].strip().lower()
+            if block_val in ("two_shot", "solo_focus", "foreground_bg_blur"):
+                result["blocking"] = block_val
+        elif part.lower().startswith("pose:"):
+            poses_str = part[5:].strip()
+            result["character_poses"] = {}
+            for pose_pair in poses_str.split(","):
+                if "=" in pose_pair:
+                    cid, pose = pose_pair.split("=", 1)
+                    cid = cid.strip().lower()
+                    pose = pose.strip()
+                    if cid and pose:
+                        result["character_poses"][cid] = {"pose": pose}
+        elif part.lower().startswith("expr:"):
+            exprs_str = part[5:].strip()
+            if "character_poses" not in result:
+                result["character_poses"] = {}
+            for expr_pair in exprs_str.split(","):
+                if "=" in expr_pair:
+                    cid, expr = expr_pair.split("=", 1)
+                    cid = cid.strip().lower()
+                    expr = expr.strip()
+                    if cid and expr:
+                        if cid not in result["character_poses"]:
+                            result["character_poses"][cid] = {}
+                        result["character_poses"][cid]["expression"] = expr
+    return result
 
 
 def parse_raw_script_to_storyboard(
@@ -451,13 +580,26 @@ def parse_raw_script_to_storyboard(
 
     hook_clean = _clean_turn_text(verbal_hook)
     text_hook_clean = strip_ai_slop(text_hook)
-    locked_beats, header_meta, speaker_names = _split_raw_script_deterministic(raw_clean, hook_clean=hook_clean)
+    locked_beats, header_meta, speaker_names, visual_inserts, scene_directions = _split_raw_script_deterministic(raw_clean, hook_clean=hook_clean)
     if not locked_beats:
         raise ValueError("No spoken dialogue lines found in the pasted script.")
 
     beats_summary = "\n".join(
         f"Beat {b['index']} [{b['speaker']}]: {b['voiceover']}" for b in locked_beats
     )
+    
+    visual_inserts_summary = ""
+    if visual_inserts:
+        visual_inserts_summary = "\nVISUAL INSERTS (parsed verbatim - include in output as visual_insert):\n" + "\n".join(
+            f"  Beat ~{vi.get('start_offset_s', 0)}s: {vi['type'].upper()} - {vi['title']} - {vi['lines']}" for vi in visual_inserts
+        )
+    
+    scene_directions_summary = ""
+    if scene_directions:
+        scene_directions_summary = "\n3D SCENE DIRECTIONS (parsed verbatim - include in output as scene_direction):\n" + "\n".join(
+            f"  {sd}" for sd in scene_directions
+        )
+
     meta_hint = ""
     if header_meta:
         meta_hint = "SCRIPT HEADERS: " + ", ".join(f"{k}={v}" for k, v in header_meta.items() if v) + "\n"
@@ -474,8 +616,12 @@ For each index i in 0..{len(locked_beats) - 1}, return:
 - "light": "day" or "golden"
 - "prompt": 12-22 word English visual staging prompt describing who is talking to whom
 - "image_prompt": 12-20 word English key art prompt
+- "visual_insert": optional object with type (whatsapp_chat|notification|checklist_card|law_card), title, sender, lines[], start_offset_s, duration_s
+- "scene_direction": optional object with set, props[], lighting (normal|spotlight|dramatic_dim), blocking (two_shot|solo_focus|foreground_bg_blur), character_poses{{id: {{pose, expression}}}}
 
 {meta_hint}{cast_lines}
+{visual_inserts_summary}
+{scene_directions_summary}
 ACTIVE SKILLS:
 {skill_block}
 
@@ -536,7 +682,7 @@ Return ONE JSON object:
         vis = by_idx.get(i) or {}
         sp = beat["speaker"]
         default_prompt = f"{sp.title()} speaks expressively inside {header_meta.get('set') or 'studio set'}."
-        merged_scenes.append({
+        scene = {
             "chapter": str(vis.get("chapter") or f"BEAT {i + 1}").strip()[:32],
             "prompt": str(vis.get("prompt") or default_prompt).strip()[:240],
             "image_prompt": str(vis.get("image_prompt") or vis.get("prompt") or default_prompt).strip()[:240],
@@ -546,7 +692,12 @@ Return ONE JSON object:
             "action": str(vis.get("action") or "talk").strip().lower(),
             "light": str(vis.get("light") or "day").strip().lower(),
             "duration": beat["duration"],
-        })
+        }
+        if vis.get("visual_insert"):
+            scene["visual_insert"] = vis["visual_insert"]
+        if vis.get("scene_direction"):
+            scene["scene_direction"] = vis["scene_direction"]
+        merged_scenes.append(scene)
 
     default_cast_specs = [
         {"id": "bunty", "name": speaker_names.get("bunty") or "Bunty", "role": "protagonist", "outfit_color": "#E05A36", "hat": "curly", "scale": 1.0},
@@ -573,6 +724,10 @@ Return ONE JSON object:
         "cast": list(cast_by_id.values()),
         "scenes": merged_scenes,
     }
+    if visual_inserts:
+        result["visual_inserts"] = visual_inserts
+    if scene_directions:
+        result["scene_directions"] = scene_directions
     if header_meta.get("set"):
         result["set_id"] = header_meta["set"].strip()
     if header_meta.get("channel"):
