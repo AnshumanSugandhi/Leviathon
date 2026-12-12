@@ -22,7 +22,14 @@ const CHANNEL_PROVIDERS = [
   { id: "groq", label: "Groq API Key Override" },
   { id: "gemini", label: "Google Gemini Key Override" },
   { id: "openrouter", label: "OpenRouter Key Override" },
+  { id: "google_ai_studio", label: "Google AI Studio Key Pool Override" },
 ] as const;
+
+const countPoolKeys = (value: string): number =>
+  new Set((value || "").split(/[\s,]+/).map((p) => p.trim()).filter(Boolean)).size;
+
+const normalizePoolValue = (value: string): string =>
+  [...new Set((value || "").split(/[\s,]+/).map((p) => p.trim()).filter(Boolean))].join(",");
 
 const CHANNEL_IDS: ChannelId[] = ["chupchaap", "deadlock", "clipper"];
 
@@ -122,7 +129,8 @@ export const SettingsPage: React.FC = () => {
   }, [showRemoteGpu, refreshWorker]);
 
   const saveKey = async (provider: string) => {
-    const value = (keyInputs[provider] || "").trim();
+    const rawValue = keyInputs[provider] || "";
+    const value = provider === "google_ai_studio" ? normalizePoolValue(rawValue) : rawValue.trim();
     if (!value) {
       notify("Paste a key first.", "err");
       return;
@@ -148,7 +156,8 @@ export const SettingsPage: React.FC = () => {
     try {
       const apiKeysPayload: Record<string, string> = {};
       for (const [prov, val] of Object.entries(chApiKeys)) {
-        if (val.trim()) apiKeysPayload[prov] = val.trim();
+        const cleaned = prov === "google_ai_studio" ? normalizePoolValue(val) : val.trim();
+        if (cleaned) apiKeysPayload[prov] = cleaned;
       }
       await api.updateChannel(editChannel, {
         label: chLabel.trim() || undefined,
@@ -530,19 +539,38 @@ export const SettingsPage: React.FC = () => {
           {!settings && <div className="skeleton" style={{ height: 100 }} />}
           {settings && (
             <>
-              {(settings.keys || []).map((k) => (
+              {(settings.keys || []).map((k) => {
+                const isGooglePool = k.provider === "google_ai_studio";
+                const pastedCount = isGooglePool ? countPoolKeys(keyInputs[k.provider] || "") : 0;
+                const poolCount = pastedCount > 0 ? pastedCount : (k.pool_count || 0);
+                return (
                 <div key={k.provider} style={{ marginBottom: 14 }}>
                   <div className="row-between" style={{ marginBottom: 6 }}>
                     <span style={{ fontSize: 12.5, fontWeight: 600 }}>{k.label}</span>
-                    {k.configured ? <Pill tone="ok">configured</Pill> : <Pill tone="warn">missing</Pill>}
+                    {isGooglePool && poolCount > 0 ? (
+                      <Pill tone="ok">{poolCount} {poolCount === 1 ? "key" : "keys"} active in pool</Pill>
+                    ) : k.configured ? <Pill tone="ok">configured</Pill> : <Pill tone="warn">missing</Pill>}
                   </div>
                   <div className="row">
-                    <input
-                      type="password"
-                      placeholder={k.configured ? `•••••••• (${k.length} chars)` : `Paste ${k.env_key}`}
-                      value={keyInputs[k.provider] || ""}
-                      onChange={(e) => setKeyInputs((prev) => ({ ...prev, [k.provider]: e.target.value }))}
-                    />
+                    {isGooglePool ? (
+                      <textarea
+                        rows={3}
+                        placeholder={
+                          k.configured
+                            ? `•••••••• (${k.length} chars) — paste comma/newline-separated keys to replace pool`
+                            : "Paste one key or comma/newline-separated Google AI Studio keys (GOOGLE_API_KEYS pool)"
+                        }
+                        value={keyInputs[k.provider] || ""}
+                        onChange={(e) => setKeyInputs((prev) => ({ ...prev, [k.provider]: e.target.value }))}
+                      />
+                    ) : (
+                      <input
+                        type="password"
+                        placeholder={k.configured ? `•••••••• (${k.length} chars)` : `Paste ${k.env_key}`}
+                        value={keyInputs[k.provider] || ""}
+                        onChange={(e) => setKeyInputs((prev) => ({ ...prev, [k.provider]: e.target.value }))}
+                      />
+                    )}
                     <Btn
                       variant="ghost"
                       sm
@@ -552,8 +580,14 @@ export const SettingsPage: React.FC = () => {
                       {keyBusy === k.provider ? <Spinner /> : "Save"}
                     </Btn>
                   </div>
+                  {isGooglePool && (
+                    <div className="tiny" style={{ marginTop: 4 }}>
+                      Multiple keys are worked round-robin with 429 cooldown failover; leave an existing pool unchanged unless replacing it.
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
               <div className="kv" style={{ marginTop: 10 }}>
                 <span>Story model</span>
                 <span>{settings.models.story}</span>
@@ -674,27 +708,44 @@ export const SettingsPage: React.FC = () => {
               <label className="field">Per-Channel API Key Overrides (optional)</label>
               {CHANNEL_PROVIDERS.map((prov) => {
                 const status = currentPreset?.api_keys?.[prov.id];
+                const isGooglePool = prov.id === "google_ai_studio";
+                const pastedCount = isGooglePool ? countPoolKeys(chApiKeys[prov.id] || "") : 0;
                 return (
                   <div key={prov.id} style={{ marginBottom: 10 }}>
                     <div className="row-between" style={{ marginBottom: 4 }}>
                       <span className="tiny" style={{ fontWeight: 600 }}>{prov.label}</span>
-                      {status?.configured ? (
+                      {isGooglePool && pastedCount > 0 ? (
+                        <Pill tone="ok">{pastedCount} {pastedCount === 1 ? "key" : "keys"} active in pool</Pill>
+                      ) : status?.configured ? (
                         <Pill tone="ok">override ({status.length} chars)</Pill>
                       ) : (
                         <Pill>using global</Pill>
                       )}
                     </div>
                     <div className="row" style={{ gap: 6 }}>
-                      <input
-                        type="password"
-                        value={chApiKeys[prov.id] || ""}
-                        onChange={(e) => setChApiKeys((prev) => ({ ...prev, [prov.id]: e.target.value }))}
-                        placeholder={
-                          status?.configured
-                            ? `•••••••• (${status.length} chars) — enter new key to replace`
-                            : "Leave blank to inherit global key"
-                        }
-                      />
+                      {isGooglePool ? (
+                        <textarea
+                          rows={3}
+                          value={chApiKeys[prov.id] || ""}
+                          onChange={(e) => setChApiKeys((prev) => ({ ...prev, [prov.id]: e.target.value }))}
+                          placeholder={
+                            status?.configured
+                              ? `•••••••• (${status.length} chars) — paste comma/newline-separated keys to replace pool`
+                              : "Leave blank to inherit global pool, or paste comma/newline-separated keys"
+                          }
+                        />
+                      ) : (
+                        <input
+                          type="password"
+                          value={chApiKeys[prov.id] || ""}
+                          onChange={(e) => setChApiKeys((prev) => ({ ...prev, [prov.id]: e.target.value }))}
+                          placeholder={
+                            status?.configured
+                              ? `•••••••• (${status.length} chars) — enter new key to replace`
+                              : "Leave blank to inherit global key"
+                          }
+                        />
+                      )}
                       {status?.configured && (
                         <Btn
                           variant="ghost"

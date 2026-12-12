@@ -55,6 +55,8 @@ export const CastWardrobeForm: React.FC<CastWardrobeFormProps> = ({
   const [role, setRole] = useState("");
   const [voiceId, setVoiceId] = useState("");
   const [voiceProvider, setVoiceProvider] = useState("elevenlabs");
+  const [voiceName, setVoiceName] = useState("");
+  const [stylePrompt, setStylePrompt] = useState("");
   const [outfitStyle, setOutfitStyle] = useState("tshirt");
   const [outfitColor, setOutfitColor] = useState("#E05A36");
   const [accentColor, setAccentColor] = useState("#F8FAFC");
@@ -77,6 +79,8 @@ export const CastWardrobeForm: React.FC<CastWardrobeFormProps> = ({
     setRole(initial?.role || "Custom character");
     setVoiceId(initial?.voice_id || initial?.default_voice_id || "");
     setVoiceProvider(initial?.provider || "elevenlabs");
+    setVoiceName(initial?.voice_name || "");
+    setStylePrompt(initial?.style_prompt || "");
     setOutfitStyle(initial?.outfit_style || "tshirt");
     setOutfitColor(initial?.outfit_color || "#E05A36");
     setAccentColor(initial?.accent_color || "#F8FAFC");
@@ -157,6 +161,8 @@ export const CastWardrobeForm: React.FC<CastWardrobeFormProps> = ({
     accessories,
     voice_id: voiceId.trim(),
     provider: voiceProvider,
+    voice_name: voiceName.trim(),
+    style_prompt: stylePrompt.trim(),
     scale,
   });
 
@@ -312,6 +318,7 @@ export const CastWardrobeForm: React.FC<CastWardrobeFormProps> = ({
               { id: "elevenlabs", label: "ElevenLabs" },
               { id: "sarvam", label: "Sarvam" },
               { id: "edge", label: "Edge TTS" },
+              { id: "google_ai_studio", label: "Google AI Studio (Gemini TTS)" },
             ].map((p) => (
               <button
                 key={p.id}
@@ -324,6 +331,37 @@ export const CastWardrobeForm: React.FC<CastWardrobeFormProps> = ({
             ))}
           </div>
         </div>
+
+        {voiceProvider === "google_ai_studio" && (
+          <>
+            <div style={{ display: "grid", gap: 4 }}>
+              <span className="tiny">Voice Name (Gemini Prebuilt)</span>
+              <select
+                value={voiceName}
+                onChange={(e) => setVoiceName(e.target.value)}
+                style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid var(--line)", background: "var(--bg)", color: "var(--fg)" }}
+              >
+                <option value="">Select a voice…</option>
+                <option value="Puck">Puck</option>
+                <option value="Charon">Charon</option>
+                <option value="Fenrir">Fenrir</option>
+                <option value="Kore">Kore</option>
+                <option value="Zephyr">Zephyr</option>
+                <option value="Orus">Orus</option>
+              </select>
+            </div>
+
+            <div style={{ display: "grid", gap: 4 }}>
+              <span className="tiny">Style Prompt (optional)</span>
+              <input
+                value={stylePrompt}
+                onChange={(e) => setStylePrompt(e.target.value)}
+                placeholder="e.g. Warm, energetic, street-smart delivery with a playful edge."
+                maxLength={200}
+              />
+            </div>
+          </>
+        )}
 
         <div style={{ display: "grid", gap: 6 }}>
           <span className="tiny">Outfit Style</span>

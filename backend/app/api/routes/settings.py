@@ -17,6 +17,7 @@ ENV_FILE = REPO_ROOT / ".env"
 KEY_FIELDS: dict[str, tuple[str, str, str]] = {
     "groq": ("groq_api_key", "GROQ_API_KEY", "Groq (Story / Director / SEO)"),
     "gemini": ("gemini_api_key", "GEMINI_API_KEY", "Google Gemini (LLM fallback)"),
+    "google_ai_studio": ("google_ai_studio_api_key", "GOOGLE_API_KEYS", "Google AI Studio (Gemini TTS)"),
     "openrouter": ("openrouter_api_key", "OPENROUTER_API_KEY", "OpenRouter (LLM fallback)"),
     "elevenlabs": ("elevenlabs_api_key", "ELEVENLABS_API_KEY", "ElevenLabs (voice fallback)"),
     "sarvam": ("sarvam_api_key", "SARVAM_API_KEY", "Sarvam (voice)"),
@@ -46,13 +47,21 @@ def get_settings_snapshot():
     keys = []
     for provider, (attr, env_key, label) in KEY_FIELDS.items():
         value = str(getattr(settings, attr) or "")
-        keys.append({
+        entry = {
             "provider": provider,
             "env_key": env_key,
             "label": label,
             "configured": bool(value),
             "length": len(value),
-        })
+        }
+        if provider == "google_ai_studio":
+            try:
+                from ...core.providers import google_ai_studio_keys
+
+                entry["pool_count"] = len(google_ai_studio_keys())
+            except Exception:
+                entry["pool_count"] = len([p for p in re.split(r"[,\s]+", value) if p])
+        keys.append(entry)
     return {
         "app": settings.app_name,
         "version": settings.app_version,
@@ -80,10 +89,20 @@ def update_key(req: KeyUpdate):
         raise HTTPException(400, f"Unknown provider '{req.provider}'.")
     attr, env_key, _label = field
     value = req.value.strip()
+    if env_key == "GOOGLE_API_KEYS":
+        # Pool values may be pasted comma- or newline-separated; .env stores one line.
+        value = ",".join(part for part in re.split(r"[,\s]+", value) if part)
     if value and len(value) < 8:
         raise HTTPException(400, "That key looks too short to be valid.")
 
     setattr(settings, attr, value)
+    if req.provider.strip().lower() in ("google_ai_studio", "gemini"):
+        try:
+            from ...core.providers import reset_gemini_key_pool
+
+            reset_gemini_key_pool()
+        except Exception:
+            pass
     try:
         _write_env_value(env_key, value)
         persisted = True

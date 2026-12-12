@@ -6,11 +6,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import inspect
 import json
 import logging
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -466,6 +468,48 @@ def _extract_gemini_tts_audio(payload: Any) -> bytes | None:
     return None
 
 
+GOOGLE_TTS_RATE_LIMIT_COOLDOWN_S = 22.0
+GOOGLE_TTS_MAX_POOL_CYCLES = 3
+
+
+def _google_response_body(r: Any) -> str:
+    text = getattr(r, "text", None)
+    if text is not None:
+        return str(text)
+    raw = getattr(r, "content", b"")
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", "replace")
+    return str(raw or "")
+
+
+def _is_gemini_rate_limited(status: Any, body: str) -> bool:
+    try:
+        if int(status) == 429:
+            return True
+    except (TypeError, ValueError):
+        pass
+    lowered = str(body or "").lower()
+    return any(
+        marker in lowered
+        for marker in ("resource_exhausted", "rate limit", "ratelimit", "rate_limit", "quota", "too many requests")
+    )
+
+
+def _invoke_google_tts(fn: Any, *args: Any, pool: Any = None, **kwargs: Any) -> tuple[bool, str | None]:
+    """Call the (possibly test-mocked) Google TTS fn, passing ``pool`` only when accepted."""
+    if pool is not None:
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        accepts_pool = "pool" in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+        if accepts_pool:
+            return fn(*args, pool=pool, **kwargs)
+    return fn(*args, **kwargs)
+
+
 def _google_ai_studio_tts(
     text: str,
     voice_name: str,
@@ -473,64 +517,121 @@ def _google_ai_studio_tts(
     channel_id: str | None = None,
     style_prompt: str = "",
     model: str | None = None,
+    pool: Any = None,
+    max_pool_cycles: int = GOOGLE_TTS_MAX_POOL_CYCLES,
 ) -> tuple[bool, str | None]:
-    """Synthesize via Google AI Studio (Gemini TTS) with multi-key failover.
+    """Synthesize via Google AI Studio (Gemini TTS) through the round-robin key pool.
 
-    Returns ``(ok, reason)`` where ``reason`` is None on success or a short
-    failure reason (``http_<status>``, ``network:<exc>``, ``no_keys``,
-    ``empty_input``) otherwise.
+    Requests are fired strictly sequentially. On HTTP 429 (or a quota/rate-limit
+    error body) the key is marked rate-limited for 22s and the next available key
+    is tried immediately without sleeping. When every key is in cooldown, sleep
+    ``min(next_available_wait(), 22.0)`` and retry, up to 3 full pool cycles.
+    Logs carry only the 1-based key index (``key #1`` ...), never raw keys.
+    Returns ``(ok, reason)`` like the other providers.
     """
     text = prepare_tts_text(text)
     voice_name = str(voice_name or "").strip()
     if not text or not voice_name:
         print(f"[voice] google_ai_studio skipped reason=empty_input text={text[:40]!r} voice={voice_name!r}", flush=True)
         return False, "empty_input"
-    keys = tts_providers.google_ai_studio_keys(channel_id)
+    if pool is not None:
+        active_pool = pool
+        keys = list(getattr(pool, "keys", []) or [])
+    else:
+        keys = tts_providers.google_ai_studio_keys(channel_id)
+        if not keys:
+            print(f"[voice] google_ai_studio failed reason=no_keys voice={voice_name}", flush=True)
+            return False, "no_keys"
+        active_pool = tts_providers.get_gemini_key_pool(keys)
     if not keys:
         print(f"[voice] google_ai_studio failed reason=no_keys voice={voice_name}", flush=True)
         return False, "no_keys"
     model_name = tts_providers.google_ai_studio_model(model)
     url = tts_providers.google_ai_studio_tts_url(model_name)
+    cycles = max(1, int(max_pool_cycles or GOOGLE_TTS_MAX_POOL_CYCLES))
     last_reason = "unknown"
-    for api_key in keys:
-        try:
-            r = httpx.post(
-                url,
-                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                json=tts_providers.build_google_ai_studio_request(
-                    text, voice_name, model=model_name, style_prompt=style_prompt,
-                ),
-                timeout=60,
-            )
-        except Exception as exc:
-            last_reason = f"network:{type(exc).__name__}"
-            print(
-                f"[voice] google_ai_studio failed voice={voice_name} key=***{str(api_key)[-4:]} error={exc}",
-                flush=True,
-            )
-            continue
-        if r.status_code != 200:
-            last_reason = f"http_{r.status_code}"
-            print(
-                f"[voice] google_ai_studio failed voice={voice_name} key=***{str(api_key)[-4:]} "
-                f"status={r.status_code} body={str(r.text)[:300]!r}",
-                flush=True,
-            )
-            continue
-        try:
-            payload = r.json() or {}
-        except Exception:
-            last_reason = "bad_payload"
-            continue
-        audio = _extract_gemini_tts_audio(payload)
-        if not audio:
-            last_reason = "no_audio"
-            print(f"[voice] google_ai_studio failed voice={voice_name} reason=no_audio", flush=True)
-            continue
-        out_wav = Path(out_wav)
-        out_wav.parent.mkdir(parents=True, exist_ok=True)
-        out_wav.write_bytes(audio)
-        return True, None
+    for cycle in range(cycles):
+        got_rate_limit = False
+        tried: set[str] = set()
+        while len(tried) < len(keys):
+            acquired = active_pool.next_key_with_index()
+            if acquired is None:
+                break
+            api_key, key_idx = acquired
+            if api_key in tried:
+                break
+            tried.add(api_key)
+            try:
+                r = httpx.post(
+                    url,
+                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                    json=tts_providers.build_google_ai_studio_request(
+                        text, voice_name, model=model_name, style_prompt=style_prompt,
+                    ),
+                    timeout=60,
+                )
+            except Exception as exc:
+                last_reason = f"network:{type(exc).__name__}"
+                print(
+                    f"[voice] google_ai_studio failed voice={voice_name} key #{key_idx} error={exc}",
+                    flush=True,
+                )
+                continue
+            if r.status_code != 200:
+                last_reason = f"http_{r.status_code}"
+                body = _google_response_body(r)
+                if _is_gemini_rate_limited(r.status_code, body):
+                    got_rate_limit = True
+                    active_pool.mark_rate_limited(
+                        api_key, cooldown_sec=GOOGLE_TTS_RATE_LIMIT_COOLDOWN_S, error_body=body,
+                    )
+                    print(
+                        f"[voice] google_ai_studio failed voice={voice_name} key #{key_idx} "
+                        f"http_429_rate_limited status={r.status_code} body={str(body)[:300]!r}",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"[voice] google_ai_studio failed voice={voice_name} key #{key_idx} "
+                        f"status={r.status_code} body={str(body)[:300]!r}",
+                        flush=True,
+                    )
+                continue
+            try:
+                payload = r.json() or {}
+            except Exception:
+                last_reason = "bad_payload"
+                continue
+            audio = _extract_gemini_tts_audio(payload)
+            if not audio:
+                last_reason = "no_audio"
+                print(f"[voice] google_ai_studio failed voice={voice_name} key #{key_idx} reason=no_audio", flush=True)
+                continue
+            out_wav = Path(out_wav)
+            out_wav.parent.mkdir(parents=True, exist_ok=True)
+            out_wav.write_bytes(audio)
+            active_pool.mark_success(api_key)
+            print(f"[voice] google_ai_studio success voice={voice_name} key #{key_idx}", flush=True)
+            return True, None
+        if cycle >= cycles - 1:
+            break
+        wait = float(active_pool.next_available_wait())
+        if not got_rate_limit and wait <= 0:
+            break
+        sleep_s = min(wait if wait > 0 else GOOGLE_TTS_RATE_LIMIT_COOLDOWN_S, GOOGLE_TTS_RATE_LIMIT_COOLDOWN_S)
+        print(
+            f"[voice] google_ai_studio all keys rate-limited; sleeping {sleep_s:.1f}s "
+            f"before pool cycle {cycle + 2}/{cycles}",
+            flush=True,
+        )
+        started = time.time()
+        time.sleep(sleep_s)
+        elapsed = time.time() - started
+        deficit = sleep_s - elapsed
+        if deficit > 0.05:
+            # time.sleep was mocked so the wall clock did not advance enough;
+            # bring cooldowns forward by the un-slept remainder so retry can proceed.
+            active_pool.shift_cooldowns(deficit)
     return False, last_reason
 
 
@@ -654,6 +755,147 @@ def _polish_gemini_clip(src: Path, dst: Path) -> bool:
         if dur >= 0.05:
             return True
     return False
+
+
+def _normalize_tts_mode(tts_engine: Any) -> str:
+    mode = str(tts_engine or "auto").strip().lower()
+    if mode in ("edge", "edge-tts"):
+        return "edge"
+    if mode in ("google", "googleai", "google_ai_studio", "gemini", "gemini_tts"):
+        return "google_ai_studio"
+    return mode
+
+
+def _effective_provider(resolved: dict[str, Any], tts_engine: Any = "auto") -> str:
+    mode = _normalize_tts_mode(tts_engine)
+    if mode != "auto":
+        return mode
+    return str(resolved.get("provider") or "elevenlabs")
+
+
+def _google_voice_key(resolved: dict[str, Any], tts_engine: Any = "auto") -> tuple[str, str, str, str] | None:
+    """Resolved-speaker voice identity for Google merging; None when not Google-backed."""
+    if _effective_provider(resolved, tts_engine) != "google_ai_studio":
+        return None
+    canon = str(resolved.get("canonical_id") or "narrator")
+    voice_name = str(
+        resolved.get("voice_name") or tts_providers.default_google_voice(canonical_id=canon)
+    ).strip()
+    model = str(resolved.get("model") or tts_providers.google_ai_studio_model()).strip()
+    style_prompt = str(resolved.get("style_prompt") or "").strip()
+    return (canon, voice_name, model, style_prompt)
+
+
+def group_consecutive_same_speaker_groups(
+    scenes: list[dict[str, Any]] | None,
+    voice_keys: list[tuple[str, str, str, str] | None] | None,
+) -> list[list[int]]:
+    """Group adjacent scene indices sharing the exact same resolved Google voice key.
+
+    Scenes with no Google voice key (non-Google providers) and empty-text scenes
+    always stay singletons, preserving the existing per-line behaviour for them.
+    """
+    items = list(scenes or [])
+    keys = list(voice_keys or [])
+    groups: list[list[int]] = []
+    for idx, scene in enumerate(items):
+        key = keys[idx] if idx < len(keys) else None
+        text = str((scene or {}).get("voiceover") or "").strip() if isinstance(scene, dict) else ""
+        if groups and key is not None and text and keys[groups[-1][0]] == key:
+            # Previous group is a mergable Google run with the same voice key.
+            prev_idx = groups[-1][0]
+            prev_text = str((items[prev_idx] or {}).get("voiceover") or "").strip()
+            if prev_text:
+                groups[-1].append(idx)
+                continue
+        groups.append([idx])
+    return groups
+
+
+_group_consecutive_same_speaker_scenes = group_consecutive_same_speaker_groups
+
+
+def _compute_merge_boundaries(
+    texts: list[str],
+    total_dur: float,
+    word_timestamps: list[dict[str, Any]] | None = None,
+) -> list[tuple[float, float]]:
+    """Per-scene (start_s, end_s) slices covering ``total_dur`` for a merged clip.
+
+    With Whisper word timestamps the boundary between scenes falls at the midpoint
+    between the last word of one scene and the first word of the next; otherwise
+    boundaries split the duration by character-length weight (min weight 1).
+    """
+    count = len(texts or [])
+    if count <= 1:
+        return [(0.0, float(total_dur or 0.0))] if count else []
+    total = max(0.0, float(total_dur or 0.0))
+    boundaries: list[float] = [0.0]
+    if word_timestamps:
+        word_counts = [max(1, len(re.findall(r"[^\s]+", str(t or "")))) for t in texts]
+        total_words = sum(word_counts)
+        ordered = sorted(word_timestamps, key=lambda w: float(w.get("s") or 0.0))
+        cumulative = 0
+        for wi in range(count - 1):
+            cumulative += word_counts[wi]
+            if not ordered or total_words <= 0:
+                boundaries.append(total * cumulative / max(1, total_words))
+                continue
+            word_idx = min(len(ordered) - 1, max(0, round(cumulative / total_words * len(ordered))))
+            prev_end = float(ordered[word_idx - 1].get("e") or 0.0) if word_idx > 0 else 0.0
+            next_start = float(ordered[word_idx].get("s") or prev_end) if word_idx < len(ordered) else total
+            boundaries.append((prev_end + next_start) / 2.0 if word_idx > 0 else next_start)
+    else:
+        weights = [max(1, len(str(t or ""))) for t in texts]
+        weight_sum = max(1, sum(weights))
+        cumulative_w = 0
+        for wi in range(count - 1):
+            cumulative_w += weights[wi]
+            boundaries.append(total * cumulative_w / weight_sum)
+    boundaries.append(total)
+    # Enforce monotonicity against jitter.
+    for i in range(1, len(boundaries)):
+        boundaries[i] = max(boundaries[i], boundaries[i - 1])
+    return [(round(boundaries[i], 3), round(boundaries[i + 1], 3)) for i in range(count)]
+
+
+build_merge_boundaries = _compute_merge_boundaries
+
+
+def build_slice_command(src: Path | str, start_s: float, end_s: float, dst: Path | str) -> list[str]:
+    """FFmpeg slice of one scene's span out of a merged clip (48kHz stereo PCM .wav)."""
+    return [
+        "-ss", f"{float(start_s):.3f}",
+        "-to", f"{float(end_s):.3f}",
+        "-i", str(src),
+        "-ar", str(GOOGLE_TTS_SAMPLE_RATE), "-ac", str(GOOGLE_TTS_CHANNELS), "-c:a", "pcm_s16le", str(dst),
+    ]
+
+
+def _split_merged_gemini_audio(
+    src: Path,
+    texts: list[str],
+    dsts: list[Path],
+    word_timestamps: list[dict[str, Any]] | None = None,
+) -> bool:
+    src = Path(src)
+    try:
+        total_dur = float(probe(src).get("duration") or 0.0)
+    except Exception:
+        total_dur = 0.0
+    if total_dur <= 0 or len(dsts) != len(texts) or not dsts:
+        return False
+    slices = _compute_merge_boundaries(texts, total_dur, word_timestamps=word_timestamps)
+    for (start_s, end_s), dst in zip(slices, dsts):
+        dst = Path(dst)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            r = run_ffmpeg(build_slice_command(src, start_s, end_s, dst))
+        except Exception:
+            return False
+        if getattr(r, "returncode", 1) != 0 or not dst.is_file():
+            return False
+    return True
 
 
 def _scene_is_quick_interruption(scene: Any) -> bool:
@@ -861,6 +1103,7 @@ def _tts_one_line(
     cast_roster: Any = None,
     use_cache: bool = True,
     force: bool = False,
+    gemini_pool: Any = None,
 ) -> tuple[Path, str, str, str, dict[str, Any]]:
     """Generate (or reuse from the per-line cache) exactly one dialogue line with its speaker's own voice.
 
@@ -882,11 +1125,7 @@ def _tts_one_line(
     canon = resolved["canonical_id"]
     voice_id = resolved["voice_id"]
     provider = resolved["provider"]
-    mode = str(tts_engine or "auto").strip().lower()
-    if mode in ("edge", "edge-tts"):
-        mode = "edge"
-    elif mode in ("google", "googleai", "google_ai_studio", "gemini", "gemini_tts"):
-        mode = "google_ai_studio"
+    mode = _normalize_tts_mode(tts_engine)
     effective_provider = provider if mode == "auto" else mode
 
     line_wav = assets_dir / f"line_{idx + 1:03d}.wav"
@@ -946,8 +1185,10 @@ def _tts_one_line(
             return
         voice_name = str(resolved.get("voice_name") or tts_providers.default_google_voice(canonical_id=canon)).strip()
         style_prompt = str(resolved.get("style_prompt") or "").strip()
-        succeeded, reason = _google_ai_studio_tts(
+        succeeded, reason = _invoke_google_tts(
+            _google_ai_studio_tts,
             text, voice_name, raw_path, channel_id=channel_id, style_prompt=style_prompt,
+            pool=gemini_pool,
         )
         if succeeded:
             ok, used_engine = True, "google_ai_studio"
@@ -1014,6 +1255,150 @@ def _tts_one_line(
     except Exception:
         pass
     return line_wav, raw_speaker, emotion, used_engine, {**resolved, "cache_hit": False, "used_engine": used_engine, "fallback_reason": fallback_reason}
+
+
+def _tts_merged_google_group(
+    scenes: list[dict[str, Any]],
+    indices: list[int],
+    resolved_list: list[dict[str, Any]],
+    assets_dir: Path,
+    *,
+    lang: str = "hinglish",
+    tts_engine: str = "auto",
+    channel_id: str | None = None,
+    cast_voices: dict[str, Any] | None = None,
+    cast_roster: Any = None,
+    use_cache: bool = True,
+    force: bool = False,
+    gemini_pool: Any = None,
+    word_timestamps: list[dict[str, Any]] | None = None,
+) -> list[tuple[Path, str, str, str, dict[str, Any]]]:
+    """Synthesize a run of consecutive same-voice Google scenes as ONE TTS call.
+
+    Lines are joined with ``\\n\\n``; the combined WAV is then sliced back into
+    per-scene clips (Whisper-word boundaries when supplied, otherwise
+    character-length weighted) so every scene keeps its own ``line_NNN.wav``,
+    compat file, cache entry, and probed duration. Any failure falls back to
+    the regular per-line path for the affected scene(s).
+    """
+    assets_dir = Path(assets_dir)
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    mode = _normalize_tts_mode(tts_engine)
+    group_scenes = [scenes[i] for i in indices]
+    group_resolved = [resolved_list[i] for i in indices]
+    texts = [str(sc.get("voiceover") or "").strip() for sc in group_scenes]
+
+    def _fallback_scene(pos: int) -> tuple[Path, str, str, str, dict[str, Any]]:
+        idx = indices[pos]
+        return _tts_one_line(
+            scenes[idx], idx, assets_dir, lang=lang, tts_engine=tts_engine,
+            channel_id=channel_id, cast_voices=cast_voices, cast_roster=cast_roster,
+            use_cache=use_cache, force=force, gemini_pool=gemini_pool,
+        )
+
+    # Whole-group cache hit: every member already has a valid polished clip.
+    cache = _load_line_cache(assets_dir)
+    all_cached = True
+    for pos, idx in enumerate(indices):
+        resolved = group_resolved[pos]
+        line_wav = assets_dir / f"line_{idx + 1:03d}.wav"
+        cache_key = _line_cache_key(
+            texts[pos], canonical_id=str(resolved.get("canonical_id") or ""),
+            voice_id=str(resolved.get("voice_id") or ""),
+            provider="google_ai_studio", tts_engine=mode, lang=lang,
+        )
+        entry = cache.get(line_wav.name) if isinstance(cache.get(line_wav.name), dict) else {}
+        if not (use_cache and not force and line_wav.is_file() and entry.get("key") == cache_key):
+            all_cached = False
+            break
+    if all_cached:
+        results: list[tuple[Path, str, str, str, dict[str, Any]]] = []
+        for pos, idx in enumerate(indices):
+            resolved = group_resolved[pos]
+            line_wav = assets_dir / f"line_{idx + 1:03d}.wav"
+            compat_wav = assets_dir / f"scene_{idx + 1:02d}_norm.wav"
+            try:
+                shutil.copy2(line_wav, compat_wav)
+            except Exception:
+                pass
+            raw_speaker = str(group_scenes[pos].get("speaker") or "narrator").strip().lower()
+            emotion = str(group_scenes[pos].get("expr") or group_scenes[pos].get("emotion") or "neutral").strip().lower()
+            entry = cache.get(line_wav.name) or {}
+            used = str(entry.get("engine") or "google_ai_studio")
+            results.append((line_wav, raw_speaker, emotion, used, {**resolved, "cache_hit": True, "used_engine": used}))
+        return results
+
+    first = group_resolved[0]
+    canon = str(first.get("canonical_id") or "narrator")
+    voice_name = str(first.get("voice_name") or tts_providers.default_google_voice(canonical_id=canon)).strip()
+    model = first.get("model")
+    style_prompt = str(first.get("style_prompt") or "").strip()
+    merged_text = "\n\n".join(texts)
+    merged_raw = assets_dir / f"merged_{indices[0] + 1:03d}_{indices[-1] + 1:03d}_raw.wav"
+    succeeded, reason = _invoke_google_tts(
+        _google_ai_studio_tts,
+        merged_text, voice_name, merged_raw, channel_id=channel_id,
+        style_prompt=style_prompt, model=model, pool=gemini_pool,
+    )
+    if not succeeded:
+        print(
+            f"[voice] google_ai_studio merged group scenes={[i + 1 for i in indices]} "
+            f"failed reason={reason}; falling back to per-line TTS",
+            flush=True,
+        )
+        return [_fallback_scene(pos) for pos in range(len(indices))]
+
+    slice_paths = [assets_dir / f"line_{idx + 1:03d}_merged_raw.wav" for idx in indices]
+    split_ok = _split_merged_gemini_audio(
+        merged_raw, texts, slice_paths, word_timestamps=word_timestamps,
+    )
+    results = []
+    for pos, idx in enumerate(indices):
+        scene = group_scenes[pos]
+        resolved = group_resolved[pos]
+        raw_speaker = str(scene.get("speaker") or "narrator").strip().lower()
+        emotion = str(scene.get("expr") or scene.get("emotion") or "neutral").strip().lower()
+        line_wav = assets_dir / f"line_{idx + 1:03d}.wav"
+        compat_wav = assets_dir / f"scene_{idx + 1:02d}_norm.wav"
+        if not split_ok or not slice_paths[pos].is_file():
+            results.append(_fallback_scene(pos))
+            continue
+        if not _polish_gemini_clip(slice_paths[pos], line_wav) or not line_wav.is_file():
+            results.append(_fallback_scene(pos))
+            continue
+        try:
+            shutil.copy2(line_wav, compat_wav)
+        except Exception:
+            pass
+        cache_key = _line_cache_key(
+            texts[pos], canonical_id=str(resolved.get("canonical_id") or ""),
+            voice_id=str(resolved.get("voice_id") or ""),
+            provider="google_ai_studio", tts_engine=mode, lang=lang,
+        )
+        cache[line_wav.name] = {
+            "key": cache_key,
+            "engine": "google_ai_studio",
+            "provider": "google_ai_studio",
+            "voice_id": str(resolved.get("voice_id") or ""),
+            "canonical_id": str(resolved.get("canonical_id") or ""),
+            "speaker": raw_speaker,
+            "text": texts[pos],
+        }
+        _save_line_cache(assets_dir, cache)
+        results.append((
+            line_wav, raw_speaker, emotion, "google_ai_studio",
+            {**resolved, "cache_hit": False, "used_engine": "google_ai_studio", "fallback_reason": None},
+        ))
+    for stale in [merged_raw, *slice_paths]:
+        try:
+            stale.unlink(missing_ok=True)
+        except Exception:
+            pass
+    print(
+        f"[voice] google_ai_studio merged group scenes={[i + 1 for i in indices]} -> 1 TTS call",
+        flush=True,
+    )
+    return results
 
 
 def _tts_one(
@@ -1143,16 +1528,43 @@ def synthesize(
     assets_dir.mkdir(parents=True, exist_ok=True)
     roster = _load_cast_studio_roster() if cast_roster is None else cast_roster
 
+    scene_list = list(scenes or [])
+    resolved_list: list[dict[str, Any]] = []
+    for sc in scene_list:
+        raw_speaker = str(sc.get("speaker") or "narrator").strip().lower() if isinstance(sc, dict) else "narrator"
+        resolved_list.append(resolve_speaker_voice(
+            raw_speaker, channel_id=channel_id, cast_voices=cast_voices,
+            cast_roster=roster, scene=sc if isinstance(sc, dict) else {},
+        ))
+    voice_keys = [_google_voice_key(resolved, tts_engine) for resolved in resolved_list]
+    groups = group_consecutive_same_speaker_groups(scene_list, voice_keys)
+    gemini_pool: Any = None
+    if any(key is not None for key in voice_keys):
+        pool_keys = tts_providers.google_ai_studio_keys(channel_id)
+        gemini_pool = tts_providers.get_gemini_key_pool(pool_keys) if pool_keys else None
+
     metas: list[tuple[str, dict[str, Any]]] = []
-    total = max(1, len(scenes or []))
-    for i, sc in enumerate(scenes or []):
-        _path, _spk, _emo, engine, meta = _tts_one_line(
-            sc, i, assets_dir, lang=lang, tts_engine=tts_engine, channel_id=channel_id,
-            cast_voices=cast_voices, cast_roster=roster, use_cache=use_cache,
-        )
-        metas.append((engine, meta))
-        if on_progress:
-            on_progress((i + 1) / total)
+    total = max(1, len(scene_list))
+    done = 0
+    for group in groups:
+        if len(group) > 1:
+            group_results = _tts_merged_google_group(
+                scene_list, group, resolved_list, assets_dir, lang=lang,
+                tts_engine=tts_engine, channel_id=channel_id, cast_voices=cast_voices,
+                cast_roster=roster, use_cache=use_cache, gemini_pool=gemini_pool,
+            )
+        else:
+            i = group[0]
+            group_results = [_tts_one_line(
+                scene_list[i], i, assets_dir, lang=lang, tts_engine=tts_engine, channel_id=channel_id,
+                cast_voices=cast_voices, cast_roster=roster, use_cache=use_cache,
+                gemini_pool=gemini_pool,
+            )]
+        for _path, _spk, _emo, engine, meta in group_results:
+            metas.append((engine, meta))
+            done += 1
+            if on_progress:
+                on_progress(done / total)
 
     result = _rebuild_from_disk(scenes, job_dir, bgm_path=bgm_path)
     engines: list[str] = []

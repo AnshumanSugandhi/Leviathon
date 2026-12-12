@@ -45,7 +45,7 @@ DEFAULT_SKILLS = ["cartoon_3d_short", "ig_reel", "youtube_publishing"]
 CAST_ROLES = ["narrator", "viraj", "bunty", "boss", "coworker"]
 
 ChannelId = Literal["chupchaap", "deadlock", "clipper"]
-TtsEngine = Literal["auto", "edge", "edge-tts", "elevenlabs", "sarvam"]
+TtsEngine = Literal["auto", "edge", "edge-tts", "elevenlabs", "sarvam", "google_ai_studio"]
 AspectRatio = Literal["9:16", "16:9", "1:1"]
 
 
@@ -244,7 +244,7 @@ class VideoUploadRequest(BaseModel):
 class AutoBatchRequest(BaseModel):
     channel_id: ChannelId = "chupchaap"
     topics: list[str] = Field(default_factory=list)
-    voice_engine: str = "edge_tts"  # elevenlabs | edge_tts | auto | edge
+    voice_engine: str = "google_ai_studio"  # elevenlabs | edge_tts | auto | edge | sarvam | google_ai_studio
     caption_font: str = "Poppins ExtraBold"
     caption_anim: str = "pop"  # pop | box | fill | none | bold | pill | karaoke | minimal
     caption_position: str = "bottom"
@@ -2152,7 +2152,11 @@ def api_studio_auto_batch(req: AutoBatchRequest):
     lang = str(req.lang or ("hinglish" if req.channel_id == "chupchaap" else "english"))
     skill_ids = list(preset.get("default_skills") or DEFAULT_SKILLS)
     tts_engine = "elevenlabs" if req.voice_engine == "elevenlabs" else (
-        "edge" if req.voice_engine in ("edge_tts", "edge") else "auto"
+        "edge" if req.voice_engine in ("edge_tts", "edge") else (
+            "sarvam" if req.voice_engine == "sarvam" else (
+                "google_ai_studio" if req.voice_engine == "google_ai_studio" else "auto"
+            )
+        )
     )
     style = _CAPTION_ANIM_TO_STYLE.get(str(req.caption_anim or "pop").lower(), "bold")
     quality = req.quality.lower() if req.quality.lower() in ("draft", "hd") else "hd"

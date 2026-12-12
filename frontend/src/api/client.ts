@@ -238,6 +238,8 @@ export interface CatalogCharacterItem {
   hat: string;
   voice_id?: string;
   provider?: string;
+  voice_name: string;
+  style_prompt: string;
   default_voice_id: string;
   scale?: number;
   preview_url: string | null;
@@ -255,6 +257,8 @@ export interface CastMemberInput {
   accessories: string[];
   voice_id: string;
   provider?: string;
+  voice_name: string;
+  style_prompt: string;
   scale: number;
 }
 
@@ -752,7 +756,7 @@ export interface QaReport {
 export interface AutoBatchPayload {
   channel_id: ChannelId;
   topics: string[];
-  voice_engine: "elevenlabs" | "edge_tts" | "auto" | "edge";
+  voice_engine: "elevenlabs" | "edge_tts" | "auto" | "edge" | "sarvam" | "google_ai_studio";
   caption_font: string;
   caption_anim: "pop" | "box" | "fill" | "none";
   caption_position?: CaptionPosition;
@@ -907,6 +911,7 @@ export interface SettingsSnapshot {
     label: string;
     configured: boolean;
     length: number;
+    pool_count?: number;
   }>;
   models: { story: string; director: string; seo: string };
   quality: { draft_scale: number; hd_scale: number };

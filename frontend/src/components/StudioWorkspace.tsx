@@ -483,7 +483,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [scenesDirty, setScenesDirty] = useState(false);
 
   // Layer 02 state
-  const [ttsEngine, setTtsEngine] = useState<"edge" | "elevenlabs">("elevenlabs");
+  const [ttsEngine, setTtsEngine] = useState<"edge" | "elevenlabs" | "sarvam" | "google_ai_studio">("google_ai_studio");
   const [voiceovers, setVoiceovers] = useState<VoiceoverScene[]>([]);
   const [masterAudioUrl, setMasterAudioUrl] = useState("");
   const [voiceEngine, setVoiceEngine] = useState("");
@@ -596,7 +596,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   // Mode toggle & Phase 3 1-Click Auto Pipeline state
   const [studioMode, setStudioMode] = useState<"stepper" | "auto">("stepper");
   const [batchTopicsText, setBatchTopicsText] = useState("");
-  const [autoVoiceEngine, setAutoVoiceEngine] = useState<"edge_tts" | "elevenlabs">("edge_tts");
+  const [autoVoiceEngine, setAutoVoiceEngine] = useState<"edge_tts" | "elevenlabs" | "sarvam" | "google_ai_studio">("google_ai_studio");
   const [autoCaptionFont, setAutoCaptionFont] = useState<string>("Poppins ExtraBold");
   const [autoCaptionAnim, setAutoCaptionAnim] = useState<"pop" | "box" | "fill" | "none">("pop");
   const [autoSnapToBeat, setAutoSnapToBeat] = useState<boolean>(true);
@@ -968,13 +968,13 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (o.quality === "draft" || o.quality === "hd") setQuality(o.quality);
     const jobAspect = o.aspect_ratio || o.aspect || activeJob.blueprint?.aspect;
     if (jobAspect) setAspectRatio(normalizeAspectRatio(jobAspect));
-    if (o.tts_engine === "edge" || o.tts_engine === "elevenlabs") {
+    if (o.tts_engine === "edge" || o.tts_engine === "elevenlabs" || o.tts_engine === "sarvam" || o.tts_engine === "google_ai_studio") {
       setTtsEngine(o.tts_engine);
     }
     const jobVoiceEngine = String(activeJob.layers?.voice?.engine || "");
     if (o.tts_engine === "custom_vo" || jobVoiceEngine.startsWith("custom-vo")) {
       setIsCustomVo(true);
-    } else if (o.tts_engine === "edge" || o.tts_engine === "elevenlabs") {
+    } else if (o.tts_engine === "edge" || o.tts_engine === "elevenlabs" || o.tts_engine === "sarvam" || o.tts_engine === "google_ai_studio") {
       setIsCustomVo(false);
     }
     if (
@@ -2564,10 +2564,12 @@ export const StudioWorkspace: React.FC<Props> = ({
                   <Field label="Voice Engine (Channel Voices)">
                     <select
                       value={autoVoiceEngine}
-                      onChange={(e) => setAutoVoiceEngine(e.target.value as "edge_tts" | "elevenlabs")}
+                      onChange={(e) => setAutoVoiceEngine(e.target.value as "edge_tts" | "elevenlabs" | "sarvam" | "google_ai_studio")}
                     >
-                      <option value="edge_tts">Edge TTS (Fast, Free)</option>
+                      <option value="google_ai_studio">Google AI Studio (Gemini TTS)</option>
                       <option value="elevenlabs">ElevenLabs (Expressive Cast)</option>
+                      <option value="sarvam">Sarvam AI (Bulbul)</option>
+                      <option value="edge_tts">Edge TTS (Fast, Free)</option>
                     </select>
                   </Field>
                   <Field label="Caption Animation Preset">
@@ -3413,7 +3415,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           <Card
             className="hero"
             title="Layer 02 · Voiceover & Cast Timing"
-            sub="Choose ElevenLabs API, Edge-TTS, or upload a custom voiceover (.mp3/.wav) aligned with Groq whisper-large-v3-turbo."
+            sub="Choose Google AI Studio (Gemini TTS), ElevenLabs API, Sarvam AI (Bulbul), Edge-TTS, or upload a custom voiceover (.mp3/.wav) aligned with Groq whisper-large-v3-turbo."
             right={
               <Btn variant="ghost" sm onClick={refreshGlobalCast} disabled={busyAction !== "" || isRunning} title="Reload Cast Studio roster (voice profiles) into Voice Lab speaker dropdowns">
                 {busyAction === "sync_cast" ? <Spinner /> : "Sync Cast Studio"}
@@ -3431,7 +3433,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                   <div className="row" style={{ flexWrap: "wrap", gap: 7 }}>
                     {(
                       [
+                        { id: "google_ai_studio", label: "Google AI Studio (Gemini TTS)" },
                         { id: "elevenlabs", label: "ElevenLabs API" },
+                        { id: "sarvam", label: "Sarvam AI (Bulbul)" },
                         { id: "edge", label: "Edge-TTS (Fast Draft)" },
                       ] as const
                     ).map((eng) => (
