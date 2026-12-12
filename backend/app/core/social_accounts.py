@@ -19,8 +19,13 @@ from typing import Any
 from urllib.parse import urlencode
 
 import httpx
+from dotenv import load_dotenv
 
-from .config import ALLOWED_CHANNELS, settings
+from .config import ALLOWED_CHANNELS, REPO_ROOT, settings
+
+for _env_file in (REPO_ROOT / ".env", REPO_ROOT / "backend" / ".env"):
+    if _env_file.is_file():
+        load_dotenv(str(_env_file), override=False)
 
 _lock = threading.RLock()
 _states: dict[str, tuple[float, str, str]] = {}  # state -> (created_at, platform, channel_id)
@@ -387,7 +392,17 @@ def _write_accounts(items: list[dict[str, Any]]) -> None:
 
 
 def get(account_id: str) -> dict[str, Any] | None:
-    return next((a for a in _all_raw() if a.get("id") == account_id), None)
+    acc = next((a for a in _all_raw() if a.get("id") == account_id), None)
+    if acc is not None:
+        return acc
+    aid = str(account_id or "")
+    if aid.startswith("ig_env_"):
+        uid = aid[len("ig_env_"):]
+        for cid in ALLOWED_CHANNELS:
+            env_acc = _ig_account_from_env(cid)
+            if env_acc and str(env_acc.get("user_id") or "") == uid:
+                return env_acc
+    return None
 
 
 def _put(acc: dict[str, Any]) -> None:
@@ -448,11 +463,52 @@ def channel_bindings() -> dict[str, dict[str, str | None]]:
         for cid in acc.get("channels") or []:
             if cid in bindings:
                 bindings[cid][plat] = acc["id"]
+    for cid in ALLOWED_CHANNELS:
+        env_acc = _ig_account_from_env(cid)
+        if env_acc and not bindings[cid]["instagram"]:
+            bindings[cid]["instagram"] = env_acc["id"]
     return bindings
+
+
+def _ig_env_credentials(channel_id: str) -> tuple[str | None, str | None]:
+    """(user_id, access_token) from per-channel env vars, then global IG env vars."""
+    upper = str(channel_id or "").strip().upper()
+    token = (
+        os.environ.get(f"IG_TOKEN_{upper}")
+        or os.environ.get(f"IG_ACCESS_TOKEN_{upper}")
+        or os.environ.get("IG_TOKEN")
+        or os.environ.get("IG_ACCESS_TOKEN")
+        or None
+    )
+    uid = os.environ.get(f"IG_USER_ID_{upper}") or os.environ.get("IG_USER_ID") or None
+    if not uid or not token:
+        return None, None
+    return uid, token
+
+
+def _ig_account_from_env(channel_id: str) -> dict[str, Any] | None:
+    """Synthesize an Instagram account from .env credentials for a channel."""
+    uid, token = _ig_env_credentials(channel_id)
+    if not uid or not token:
+        return None
+    token_s = str(token or "")
+    return {
+        "id": f"ig_env_{uid}",
+        "platform": "instagram",
+        "api": "facebook" if token_s.startswith("EAA") else None,
+        "name": f"@{uid}",
+        "user_id": uid,
+        "token": token_s,
+        "token_time": time.time(),
+    }
 
 
 def account_for_channel(channel_id: str, platform: str) -> dict[str, Any] | None:
     cid = str(channel_id or "").strip().lower()
+    if platform == "instagram":
+        env_acc = _ig_account_from_env(cid)
+        if env_acc:
+            return env_acc
     for acc in _all_raw():
         if acc.get("platform") == platform and cid in (acc.get("channels") or []):
             return acc
@@ -472,8 +528,16 @@ def _public_account(a: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_accounts() -> dict[str, Any]:
+    stored = [_public_account(a) for a in _all_raw()]
+    seen = {a["id"] for a in stored}
+    env_accounts = []
+    for cid in ALLOWED_CHANNELS:
+        env_acc = _ig_account_from_env(cid)
+        if env_acc and env_acc["id"] not in seen:
+            seen.add(env_acc["id"])
+            env_accounts.append(_public_account(env_acc))
     return {
-        "accounts": [_public_account(a) for a in _all_raw()],
+        "accounts": stored + env_accounts,
         "bindings": channel_bindings(),
     }
 

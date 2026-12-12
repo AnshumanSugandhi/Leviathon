@@ -128,7 +128,16 @@ def test_update_schedule_false_only_moves_the_job(isolated_job):
     assert job_store.get(job_id)["channel_id"] == "clipper"
 
 
-def test_unschedulable_rows_fail_instead_of_publishing_to_old_channel(isolated_job):
+def test_unschedulable_rows_fail_instead_of_publishing_to_old_channel(isolated_job, monkeypatch: pytest.MonkeyPatch):
+    for var in (
+        "IG_TOKEN_DEADLOCK",
+        "IG_ACCESS_TOKEN_DEADLOCK",
+        "IG_USER_ID_DEADLOCK",
+        "IG_TOKEN",
+        "IG_ACCESS_TOKEN",
+        "IG_USER_ID",
+    ):
+        monkeypatch.delenv(var, raising=False)
     client, job_id, _ = isolated_job
     with upload_scheduler._lock:
         upload_scheduler._items.extend(

@@ -19,6 +19,7 @@ KEY_FIELDS: dict[str, tuple[str, str, str]] = {
     "gemini": ("gemini_api_key", "GEMINI_API_KEY", "Google Gemini (LLM fallback)"),
     "openrouter": ("openrouter_api_key", "OPENROUTER_API_KEY", "OpenRouter (LLM fallback)"),
     "elevenlabs": ("elevenlabs_api_key", "ELEVENLABS_API_KEY", "ElevenLabs (voice fallback)"),
+    "sarvam": ("sarvam_api_key", "SARVAM_API_KEY", "Sarvam (voice)"),
 }
 
 

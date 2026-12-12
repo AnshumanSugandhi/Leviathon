@@ -17,6 +17,13 @@ def _lang_label(lang: str) -> str:
     return "English"
 
 
+CHUPCHAAP_SPEECH_FORMAT_RULE = (
+    "ChupChaap scripts: write spoken dialogue in clean Devanagari Hindi, "
+    "keeping natural corporate/modern English words (like promotion, credit, salary, manager, deadline) "
+    "in English Latin script so TTS reads them naturally without clutter."
+)
+
+
 _SPEAKER_PREFIX_RE = re.compile(
     r"^(?:narrator|boss|bunty|coworker|manager|colleague|character\s*\d+)\s*:\s*",
     flags=re.I,
@@ -167,6 +174,8 @@ STRICT CRAFT RULES:
 5. CAST & ACTING ALIGNMENT: Every scene MUST pick the exact `speaker` (`narrator` | `bunty` | `boss` | `coworker`), matching `expr` (`smug`, `angry`, `worried`, `deadpan`, `shocked`, `proud`), and `action` (`talk`, `point`, `idle`, `wave`), plus a concrete English `prompt` stating who is talking to whom and where. NEVER start `voiceover` with `Boss:` or `Bunty:` — the `speaker` field already tracks who speaks.
 6. IRONIC REVERSAL / TRAP: The story MUST have a genuine ironic reversal or trap (never a mundane "I already sent the email" resolution).
 
+7. CHUPCHAAP SPEECH FORMATTING: {CHUPCHAAP_SPEECH_FORMAT_RULE}
+
 GOLD-STANDARD CHUPCHAAP HINGLISH TONE REFERENCE:
 - Hook (speaker="narrator", expr="deadpan"): "Monday subah Bunty ne galat Excel sheet screen-share kar di."
 - Escalation (speaker="boss", expr="angry"): "Bunty! Pure client call pe meri beizzati karwa raha hai kya?!"
@@ -190,7 +199,7 @@ Return ONE JSON object:
       "speaker": "narrator|bunty|boss|coworker",
       "expr": "smug|angry|worried|deadpan|shocked|proud",
       "action": "talk|point|idle|wave",
-      "light": "day|golden",
+      "light": "day|golden|night",
       "duration": 5.0
     }},
     {{
@@ -201,7 +210,7 @@ Return ONE JSON object:
       "speaker": "boss|bunty|coworker|narrator",
       "expr": "angry|worried|shocked|smug|deadpan|proud",
       "action": "talk|point|idle|wave",
-      "light": "day|golden",
+      "light": "day|golden|night",
       "duration": 5.0
     }}
     /* ... continue with Scene 3 through Scene {scenes} so scenes[] has ALL {scenes} objects */
@@ -259,7 +268,8 @@ Return ONE JSON object:
     return out, model, provider, tokens
 
 
-_HEADER_META_RE = re.compile(r"^(title|channel|set|topic|style|aspect|duration)\s*:\s*(.*)$", flags=re.I)
+_HEADER_META_RE = re.compile(r"^(title|channel|set|topic|style|aspect|duration|law)\s*:\s*(.*)$", flags=re.I)
+_BEAT_HEADER_RE = re.compile(r"^\[\s*\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\s*\]\s*BEAT\s+\d+.*$", flags=re.I)
 _SPEAKER_BRACKET_RE = re.compile(
     r"^\[([A-Za-z][A-Za-z0-9 _.-]{1,22})\]\s*(.*)$",
     flags=re.I,
@@ -274,7 +284,7 @@ _VISUAL_INSERT_RE = re.compile(
     flags=re.I,
 )
 _SCENE_DIRECTION_RE = re.compile(
-    r"^\s*Visual\s*/\s*3D\s*Scene\s*:\s*(.+)$",
+    r"^\s*(?:Visual\s*/\s*)?3D\s*Scene\s*Direction\s*:\s*(.+)$",
     flags=re.I,
 )
 
@@ -282,8 +292,10 @@ _SPEAKER_MAP: dict[str, tuple[str, str | None]] = {
     "rahul": ("narrator", None),
     "viraj": ("narrator", None),
     "narrator": ("narrator", "Rahul"),
+    "kabir": ("narrator", "Kabir"),
     "coworker": ("coworker", "Coworker"),
     "colleague": ("coworker", "Coworker"),
+    "rohan": ("coworker", "Rohan"),
     "bunty": ("bunty", "Bunty"),
     "boss": ("boss", "Boss"),
     "manager": ("boss", "Boss"),
@@ -370,6 +382,10 @@ def _split_raw_script_deterministic(
         line = raw_line.strip()
         if not line:
             _flush()
+            continue
+
+        # Skip beat headers like [0:00-0:07] BEAT 1: ...
+        if _BEAT_HEADER_RE.match(line):
             continue
 
         hm = _HEADER_META_RE.match(line)
@@ -524,7 +540,7 @@ def _parse_scene_direction(content: str) -> dict[str, Any]:
             result["props"] = [p.strip().lower().replace(" ", "_") for p in props_str.split(",") if p.strip()]
         elif part.lower().startswith("lighting:"):
             light_val = part[9:].strip().lower()
-            if light_val in ("normal", "spotlight", "dramatic_dim"):
+            if light_val in ("normal", "spotlight", "dramatic_dim", "golden", "night"):
                 result["lighting"] = light_val
         elif part.lower().startswith("blocking:"):
             block_val = part[9:].strip().lower()
@@ -613,7 +629,7 @@ For each index i in 0..{len(locked_beats) - 1}, return:
 - "chapter": 2-3 UPPERCASE WORDS
 - "expr": one of ["neutral", "smug", "proud", "shocked", "angry", "deadpan", "worried"]
 - "action": one of ["talk", "point", "idle", "wave", "walk"]
-- "light": "day" or "golden"
+- "light": "day", "golden", or "night"
 - "prompt": 12-22 word English visual staging prompt describing who is talking to whom
 - "image_prompt": 12-20 word English key art prompt
 - "visual_insert": optional object with type (whatsapp_chat|notification|checklist_card|law_card), title, sender, lines[], start_offset_s, duration_s

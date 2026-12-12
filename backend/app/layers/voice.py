@@ -7,6 +7,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -16,6 +17,7 @@ from typing import Any, Callable
 import httpx
 
 from ..core.config import get_channel_api_key, get_channel_voices, settings
+from ..core import providers as tts_providers
 from ..core.media import probe, run_ffmpeg
 
 try:
@@ -84,7 +86,9 @@ def _normalize_provider(value: Any) -> str:
     prov = str(value or "").strip().lower()
     if prov in ("edge-tts", "edge_tts"):
         return "edge"
-    return prov or "elevenlabs"
+    if not prov:
+        return "elevenlabs"
+    return tts_providers.normalize_provider_token(prov)
 
 
 def _entry_voice_and_provider(entry: Any) -> tuple[str, str, bool]:
@@ -149,10 +153,12 @@ def resolve_speaker_voice(
     canon = canonical_speaker_id(raw_key)
 
     explicit_vid, explicit_prov, explicit_prov_set = "", "", False
+    explicit_entry: Any = None
     if isinstance(cast_voices, dict):
         for key, val in cast_voices.items():
             if canonical_speaker_id(key) == canon:
                 explicit_vid, explicit_prov, explicit_prov_set = _entry_voice_and_provider(val)
+                explicit_entry = val
                 break
 
     roster = _normalize_roster_map(_load_cast_studio_roster() if cast_roster is None else cast_roster)
@@ -188,12 +194,35 @@ def resolve_speaker_voice(
     if not provider and roster_prov_set:
         provider = roster_prov
 
-    return {
+    result: dict[str, Any] = {
         "speaker": raw_key,
         "canonical_id": canon,
         "voice_id": voice_id,
         "provider": _normalize_provider(provider),
     }
+    if result["provider"] == "google_ai_studio":
+        # Per-character Gemini TTS spec: Cast Studio voice_name (e.g. Fenrir, Puck,
+        # Charon, Zephyr, Kore) and optional style_prompt, with prebuilt defaults.
+        spec_input: dict[str, Any] = {"canonical_id": canon}
+        if explicit_vid:
+            spec_input["voice_name"] = explicit_vid
+        elif roster_vid:
+            spec_input["voice_name"] = roster_vid
+        elif channel_vid:
+            spec_input["voice_name"] = channel_vid
+        if isinstance(explicit_entry, dict):
+            for pk in ("voice_name", "style_prompt"):
+                if str(explicit_entry.get(pk) or "").strip():
+                    spec_input[pk] = str(explicit_entry[pk]).strip()
+        if isinstance(scene, dict) and str(scene.get("style_prompt") or "").strip():
+            spec_input["style_prompt"] = str(scene["style_prompt"]).strip()
+        if str(roster_rec.get("style_prompt") or "").strip():
+            spec_input["style_prompt"] = str(roster_rec["style_prompt"]).strip()
+        spec = tts_providers.resolve_voice_spec(spec_input, cast_roster=roster)
+        result["voice_name"] = spec["voice_name"]
+        result["model"] = spec["model"]
+        result["style_prompt"] = spec["style_prompt"]
+    return result
 
 
 resolve_cast_voice = resolve_speaker_voice
@@ -224,13 +253,25 @@ def _elevenlabs_api_keys(channel_id: str | None = None) -> list[str]:
     return keys
 
 
-def _elevenlabs_tts(text: str, voice_id: str, out_mp3: Path, channel_id: str | None = None) -> bool:
+def _elevenlabs_tts(
+    text: str, voice_id: str, out_mp3: Path, channel_id: str | None = None
+) -> tuple[bool, str | None]:
+    """Synthesize via ElevenLabs with multi-key failover.
+
+    Returns ``(ok, reason)`` where ``reason`` is None on success or a short
+    failure reason (``http_<status>``, ``network:<exc>``, ``no_keys``,
+    ``empty_input``) otherwise. Every failure is logged (status code, body,
+    voice_id) so fallbacks to Edge-TTS are never silent.
+    """
     if not str(voice_id or "").strip() or not text:
-        return False
+        print(f"[voice] elevenlabs skipped voice_id={voice_id!r} reason=empty_input", flush=True)
+        return False, "empty_input"
     keys = _elevenlabs_api_keys(channel_id)
     if not keys:
-        return False
+        print(f"[voice] elevenlabs failed voice_id={voice_id} reason=no_keys", flush=True)
+        return False, "no_keys"
     out_mp3 = Path(out_mp3)
+    last_reason = "unknown"
     for api_key in keys:
         try:
             r = httpx.post(
@@ -243,13 +284,30 @@ def _elevenlabs_tts(text: str, voice_id: str, out_mp3: Path, channel_id: str | N
                 },
                 timeout=60,
             )
-        except Exception:
+        except Exception as exc:
+            last_reason = f"network:{type(exc).__name__}"
+            print(
+                f"[voice] elevenlabs failed voice_id={voice_id} key=***{str(api_key)[-4:]} "
+                f"error={exc}",
+                flush=True,
+            )
             continue
         if r.status_code == 200 and len(r.content) > 500:
             out_mp3.parent.mkdir(parents=True, exist_ok=True)
             out_mp3.write_bytes(r.content)
-            return True
-    return False
+            return True, None
+        last_reason = f"http_{r.status_code}"
+        try:
+            body = r.text
+        except AttributeError:
+            raw = getattr(r, "content", b"")
+            body = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        print(
+            f"[voice] elevenlabs failed voice_id={voice_id} key=***{str(api_key)[-4:]} "
+            f"status={r.status_code} body={str(body)[:400]!r}",
+            flush=True,
+        )
+    return False, last_reason
 
 
 SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech"
@@ -281,6 +339,9 @@ def _sarvam_tts(
     channel_id: str | None = None,
     lang: str = "hinglish",
     canonical_id: str = "",
+    model: str = "bulbul:v3",
+    pace: float = 1.0,
+    pitch: float = 0.0,
 ) -> bool:
     if not str(text or "").strip():
         return False
@@ -304,19 +365,21 @@ def _sarvam_tts(
             headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
             json={
                 "inputs": [text],
-                "target_language_code": _sarvam_language_code(lang),
+                "target_language_code": "hi-IN",
                 "speaker": speaker,
-                "model": "saarika:v2",
-                "speech_sample_rate": 22050,
-                "enable_preprocessing": True,
+                "model": model or "bulbul:v3",
+                "pace": pace,
+                "pitch": pitch,
             },
             timeout=60,
         )
         if r.status_code != 200:
+            logging.getLogger(__name__).warning("Sarvam TTS HTTP %s: %s", r.status_code, r.text)
             return False
         payload = r.json() or {}
         audios = payload.get("audios") or []
         if not audios:
+            logging.getLogger(__name__).warning("Sarvam TTS empty audio response: %s", payload)
             return False
         raw = base64.b64decode(str(audios[0]))
         if len(raw) <= 500:
@@ -325,7 +388,8 @@ def _sarvam_tts(
         out_wav.parent.mkdir(parents=True, exist_ok=True)
         out_wav.write_bytes(raw)
         return True
-    except Exception:
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Sarvam TTS exception: %s", exc)
         return False
 
 
@@ -358,6 +422,116 @@ def _edge_tts(text: str, voice: str, out_mp3: Path) -> bool:
         return out_mp3.is_file() and out_mp3.stat().st_size > 200
     except Exception:
         return False
+
+
+# Google AI Studio (Gemini TTS) output: 48kHz stereo PCM .wav.
+GOOGLE_TTS_SAMPLE_RATE = 48000
+GOOGLE_TTS_CHANNELS = 2
+
+
+def prepare_tts_text(text: str) -> str:
+    """Validate TTS input: trim whitespace only, never strip or transliterate Unicode.
+
+    Mixed Devanagari Hindi + English corporate terms (e.g. "promotion", "deadline")
+    must reach the TTS model verbatim so pronunciation is not broken.
+    """
+    return str(text or "").strip()
+
+
+def _extract_gemini_tts_audio(payload: Any) -> bytes | None:
+    """Extract the first inline audio (base64) from a Gemini TTS generateContent response."""
+    if not isinstance(payload, dict):
+        return None
+    found: list[str] = []
+
+    def _walk(node: Any) -> None:
+        if isinstance(node, dict):
+            inline = node.get("inlineData")
+            if isinstance(inline, dict) and inline.get("data"):
+                found.append(str(inline["data"]))
+            for value in node.values():
+                _walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                _walk(value)
+
+    _walk(payload)
+    for data in found:
+        try:
+            raw = base64.b64decode(data)
+        except Exception:
+            continue
+        if raw:
+            return raw
+    return None
+
+
+def _google_ai_studio_tts(
+    text: str,
+    voice_name: str,
+    out_wav: Path,
+    channel_id: str | None = None,
+    style_prompt: str = "",
+    model: str | None = None,
+) -> tuple[bool, str | None]:
+    """Synthesize via Google AI Studio (Gemini TTS) with multi-key failover.
+
+    Returns ``(ok, reason)`` where ``reason`` is None on success or a short
+    failure reason (``http_<status>``, ``network:<exc>``, ``no_keys``,
+    ``empty_input``) otherwise.
+    """
+    text = prepare_tts_text(text)
+    voice_name = str(voice_name or "").strip()
+    if not text or not voice_name:
+        print(f"[voice] google_ai_studio skipped reason=empty_input text={text[:40]!r} voice={voice_name!r}", flush=True)
+        return False, "empty_input"
+    keys = tts_providers.google_ai_studio_keys(channel_id)
+    if not keys:
+        print(f"[voice] google_ai_studio failed reason=no_keys voice={voice_name}", flush=True)
+        return False, "no_keys"
+    model_name = tts_providers.google_ai_studio_model(model)
+    url = tts_providers.google_ai_studio_tts_url(model_name)
+    last_reason = "unknown"
+    for api_key in keys:
+        try:
+            r = httpx.post(
+                url,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=tts_providers.build_google_ai_studio_request(
+                    text, voice_name, model=model_name, style_prompt=style_prompt,
+                ),
+                timeout=60,
+            )
+        except Exception as exc:
+            last_reason = f"network:{type(exc).__name__}"
+            print(
+                f"[voice] google_ai_studio failed voice={voice_name} key=***{str(api_key)[-4:]} error={exc}",
+                flush=True,
+            )
+            continue
+        if r.status_code != 200:
+            last_reason = f"http_{r.status_code}"
+            print(
+                f"[voice] google_ai_studio failed voice={voice_name} key=***{str(api_key)[-4:]} "
+                f"status={r.status_code} body={str(r.text)[:300]!r}",
+                flush=True,
+            )
+            continue
+        try:
+            payload = r.json() or {}
+        except Exception:
+            last_reason = "bad_payload"
+            continue
+        audio = _extract_gemini_tts_audio(payload)
+        if not audio:
+            last_reason = "no_audio"
+            print(f"[voice] google_ai_studio failed voice={voice_name} reason=no_audio", flush=True)
+            continue
+        out_wav = Path(out_wav)
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        out_wav.write_bytes(audio)
+        return True, None
+    return False, last_reason
 
 
 def _estimate_words(text: str, start_s: float, dur_s: float, speaker: str = "narrator") -> list[dict[str, Any]]:
@@ -453,6 +627,33 @@ def _polish_clip(src: Path, dst: Path) -> bool:
     except Exception:
         return False
     return getattr(r2, "returncode", 1) == 0 and dst.is_file() and dst.stat().st_size > 0
+
+
+def build_google_wav_command(src: Path | str, dst: Path | str) -> list[str]:
+    """FFmpeg command for a Google AI Studio line clip: 48kHz stereo PCM .wav."""
+    return [
+        "-i", str(src),
+        "-af", POLISH_FILTER_CHAIN,
+        "-ar", str(GOOGLE_TTS_SAMPLE_RATE), "-ac", str(GOOGLE_TTS_CHANNELS), "-c:a", "pcm_s16le", str(dst),
+    ]
+
+
+def _polish_gemini_clip(src: Path, dst: Path) -> bool:
+    """Polish a Google AI Studio clip to 48kHz stereo PCM .wav (same trim/loudnorm chain)."""
+    src, dst = Path(src), Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = run_ffmpeg(build_google_wav_command(src, dst))
+    except Exception:
+        r = None
+    if r is not None and getattr(r, "returncode", 1) == 0 and dst.is_file() and dst.stat().st_size > 0:
+        try:
+            dur = float(probe(dst).get("duration") or 0.0)
+        except Exception:
+            dur = 0.0
+        if dur >= 0.05:
+            return True
+    return False
 
 
 def _scene_is_quick_interruption(scene: Any) -> bool:
@@ -637,13 +838,13 @@ def _save_line_cache(assets_dir: Path, cache: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def _silence_wav(dst: Path, scene: dict[str, Any]) -> None:
+def _silence_wav(dst: Path, scene: dict[str, Any], sample_rate: int = VOICE_SAMPLE_RATE) -> None:
     try:
         dur_fb = max(2.0, float(scene.get("duration") or 5.0))
     except (TypeError, ValueError):
         dur_fb = 5.0
     run_ffmpeg([
-        "-f", "lavfi", "-i", f"anullsrc=r={VOICE_SAMPLE_RATE}:cl=stereo",
+        "-f", "lavfi", "-i", f"anullsrc=r={sample_rate}:cl=stereo",
         "-t", f"{dur_fb:.2f}", "-c:a", "pcm_s16le", str(dst),
     ])
 
@@ -682,13 +883,17 @@ def _tts_one_line(
     voice_id = resolved["voice_id"]
     provider = resolved["provider"]
     mode = str(tts_engine or "auto").strip().lower()
-    if mode == "edge-tts":
+    if mode in ("edge", "edge-tts"):
         mode = "edge"
+    elif mode in ("google", "googleai", "google_ai_studio", "gemini", "gemini_tts"):
+        mode = "google_ai_studio"
     effective_provider = provider if mode == "auto" else mode
 
     line_wav = assets_dir / f"line_{idx + 1:03d}.wav"
     compat_wav = assets_dir / f"scene_{idx + 1:02d}_norm.wav"
-    raw_path = assets_dir / f"line_{idx + 1:03d}_raw.mp3"
+    use_google = effective_provider == "google_ai_studio"
+    raw_suffix = ".wav" if use_google else ".mp3"
+    raw_path = assets_dir / f"line_{idx + 1:03d}_raw{raw_suffix}"
 
     cache = _load_line_cache(assets_dir)
     cache_key = _line_cache_key(
@@ -709,13 +914,17 @@ def _tts_one_line(
     ok = False
     used_engine = "edge-tts"
     edge_voice = _engine_voice(lang, speaker=raw_speaker)
+    fallback_reason: str | None = None
 
     def _try_elevenlabs(vid: str) -> None:
-        nonlocal ok, used_engine
+        nonlocal ok, used_engine, fallback_reason
         if ok or not vid:
             return
-        if _elevenlabs_tts(text, vid, raw_path, channel_id=channel_id):
+        succeeded, reason = _elevenlabs_tts(text, vid, raw_path, channel_id=channel_id)
+        if succeeded:
             ok, used_engine = True, "elevenlabs"
+            return
+        fallback_reason = reason
 
     def _try_sarvam() -> None:
         nonlocal ok, used_engine
@@ -731,6 +940,20 @@ def _tts_one_line(
         if _edge_tts(_normalize_edge_hinglish(text, lang, edge_voice), edge_voice, raw_path):
             ok, used_engine = True, "edge-tts"
 
+    def _try_google() -> None:
+        nonlocal ok, used_engine, fallback_reason
+        if ok:
+            return
+        voice_name = str(resolved.get("voice_name") or tts_providers.default_google_voice(canonical_id=canon)).strip()
+        style_prompt = str(resolved.get("style_prompt") or "").strip()
+        succeeded, reason = _google_ai_studio_tts(
+            text, voice_name, raw_path, channel_id=channel_id, style_prompt=style_prompt,
+        )
+        if succeeded:
+            ok, used_engine = True, "google_ai_studio"
+            return
+        fallback_reason = reason
+
     if text:
         if mode == "edge":
             _try_edge()
@@ -741,6 +964,14 @@ def _tts_one_line(
         elif mode == "elevenlabs":
             _try_elevenlabs(_elevenlabs_voice_for(resolved) if provider == "sarvam" else voice_id)
             _try_edge()
+        elif mode == "google_ai_studio":
+            _try_google()
+            _try_elevenlabs(_elevenlabs_voice_for(resolved))
+            _try_edge()
+        elif provider == "google_ai_studio":
+            _try_google()
+            _try_elevenlabs(_elevenlabs_voice_for(resolved))
+            _try_edge()
         elif provider == "sarvam":
             _try_sarvam()
             _try_elevenlabs(_elevenlabs_voice_for(resolved))
@@ -749,11 +980,19 @@ def _tts_one_line(
             _try_elevenlabs(voice_id)
             _try_edge()
 
-    if not ok:
-        _silence_wav(raw_path, scene)
+    if used_engine != "edge-tts":
+        fallback_reason = None
 
-    if not _polish_clip(raw_path, line_wav) or not line_wav.is_file():
-        _silence_wav(line_wav, scene)
+    if not ok:
+        _silence_wav(raw_path, scene, sample_rate=GOOGLE_TTS_SAMPLE_RATE if use_google else VOICE_SAMPLE_RATE)
+
+    silence_rate = GOOGLE_TTS_SAMPLE_RATE if use_google else VOICE_SAMPLE_RATE
+    if used_engine == "google_ai_studio":
+        polish_ok = _polish_gemini_clip(raw_path, line_wav)
+    else:
+        polish_ok = _polish_clip(raw_path, line_wav)
+    if not polish_ok or not line_wav.is_file():
+        _silence_wav(line_wav, scene, sample_rate=silence_rate)
     try:
         shutil.copy2(line_wav, compat_wav)
     except Exception:
@@ -774,7 +1013,7 @@ def _tts_one_line(
         raw_path.unlink(missing_ok=True)
     except Exception:
         pass
-    return line_wav, raw_speaker, emotion, used_engine, {**resolved, "cache_hit": False, "used_engine": used_engine}
+    return line_wav, raw_speaker, emotion, used_engine, {**resolved, "cache_hit": False, "used_engine": used_engine, "fallback_reason": fallback_reason}
 
 
 def _tts_one(
@@ -917,14 +1156,20 @@ def synthesize(
 
     result = _rebuild_from_disk(scenes, job_dir, bgm_path=bgm_path)
     engines: list[str] = []
+    fallback: str | None = None
     for vo, (engine, meta) in zip(result["voiceovers"], metas):
         vo["voice_id"] = str(meta.get("voice_id") or "")
         vo["provider"] = engine
         vo["engine"] = engine
         vo["cache_hit"] = bool(meta.get("cache_hit"))
+        vo["fallback_reason"] = meta.get("fallback_reason")
+        if meta.get("fallback_reason") and fallback is None:
+            fallback = meta["fallback_reason"]
         if engine and engine not in engines:
             engines.append(engine)
     result["engine"] = "+".join(engines) if engines else "edge-tts"
+    result["provider_used"] = result["engine"]
+    result["fallback_reason"] = fallback
     return result
 
 
@@ -957,18 +1202,25 @@ def retake_scene(
     )
     result = _rebuild_from_disk(scenes, job_dir, bgm_path=bgm_path)
     cache = _load_line_cache(assets_dir)
+    fallback: str | None = meta.get("fallback_reason")
     for vo in result["voiceovers"]:
         if vo["scene"] == scene_idx + 1:
             vo["voice_id"] = str(meta.get("voice_id") or "")
             vo["engine"] = engine
             vo["provider"] = engine
             vo["cache_hit"] = False
+            vo["fallback_reason"] = meta.get("fallback_reason")
         else:
             entry = cache.get(Path(str(vo.get("path") or "")).name) or {}
             vo["voice_id"] = str(entry.get("voice_id") or "")
             vo["engine"] = str(entry.get("engine") or entry.get("provider") or "")
             vo["provider"] = vo["engine"]
+            vo["fallback_reason"] = entry.get("fallback_reason")
+            if entry.get("fallback_reason") and fallback is None:
+                fallback = entry["fallback_reason"]
     result["engine"] = engine
+    result["provider_used"] = result["engine"]
+    result["fallback_reason"] = fallback
     result["retake_index"] = scene_idx
     return result
 

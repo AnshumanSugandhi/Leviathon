@@ -374,8 +374,80 @@ export interface RenderStillRequest {
 
 export interface PublishPack {
   youtube?: { title: string; description: string; tags: string[] };
+  youtube_shorts?: { title: string; description: string; tags: string[]; hashtags: string[] };
   instagram?: { first_line: string; caption: string; hashtags: string[] };
+  instagram_reels?: { first_line: string; caption: string; hashtags: string[]; audio_name: string; cover_text: string };
   pinned_comment?: string;
+}
+
+export interface JobClipInfo {
+  filename: string;
+  size_bytes?: number;
+  duration?: number;
+  width?: number;
+  height?: number;
+  has_audio?: boolean;
+  normalized?: boolean;
+}
+
+export interface ClipUploadResponse {
+  ok: boolean;
+  job_id: string;
+  filename: string;
+  path: string;
+  size_bytes: number;
+  duration: number;
+  width: number;
+  height: number;
+  has_audio: boolean;
+}
+
+export interface Layer3StitchRequest {
+  output_name?: string;
+  /** Ordered uploaded-clip filenames to stitch (defaults to every uploaded clip). */
+  filenames?: string[];
+  clip_filenames?: string[];
+  watermark_crop?: boolean;
+  watermark_crop_pct?: number;
+  burn_subtitles?: boolean;
+  clip_audio_volume?: number;
+  bgm_volume?: number;
+  bgm_path?: string;
+}
+
+export interface Layer3StitchResponse {
+  ok: boolean;
+  job_id: string;
+  stitched_file: string;
+  stitched_path: string;
+  duration: number;
+  width: number;
+  height: number;
+  normalized_count: number;
+  failed_clips: string[];
+  video_url: string;
+  final_video_url?: string;
+  seo_unlocked?: boolean;
+  publish_unlocked?: boolean;
+}
+
+export interface CustomVideoUploadResponse {
+  ok: boolean;
+  job_id: string;
+  filename: string;
+  path: string;
+  duration: number;
+  width: number;
+  height: number;
+  has_audio: boolean;
+  video_url: string;
+  seo_unlocked: boolean;
+  publish_unlocked: boolean;
+}
+
+export interface JobClipsResponse {
+  job_id: string;
+  clips: Array<{ uploaded: JobClipInfo[]; stitched: boolean }> | JobClipInfo[];
 }
 
 export interface JobMetrics {
@@ -718,6 +790,8 @@ export interface WorkerStatus {
   kind?: string;
   url?: string;
   gpu?: string;
+  compute_mode?: "cpu" | "gpu";
+  concurrency?: number;
   reason?: string;
   checking?: boolean;
   age_s?: number;
@@ -1136,6 +1210,20 @@ export const api = {
       blueprint?: EpisodeBlueprint;
       video_url: string;
     }>(`/api/jobs/${jobId}/layer3-render`, jsonInit(payload)),
+  uploadJobClip: (jobId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<ClipUploadResponse>(`/api/jobs/${jobId}/clips/upload`, { method: "POST", body: fd });
+  },
+  listJobClips: (jobId: string) => req<JobClipsResponse>(`/api/jobs/${jobId}/clips`),
+  layer3Stitch: (jobId: string, payload: Layer3StitchRequest = {}) =>
+    req<Layer3StitchResponse>(`/api/jobs/${jobId}/layer3-stitch`, jsonInit({ job_id: jobId, ...payload })),
+  uploadCustomVideo: (jobId: string, file: File, useAsFinal = true) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("use_as_final", String(useAsFinal));
+    return req<CustomVideoUploadResponse>(`/api/jobs/${jobId}/video/upload`, { method: "POST", body: fd });
+  },
   layer4Thumbnail: (jobId: string, payload: Record<string, unknown>) =>
     req<{
       ok: boolean;
@@ -1242,10 +1330,10 @@ export const api = {
   // --- worker
   workerStatus: () => req<WorkerStatus>("/api/worker/status"),
   workerStatusFresh: () => req<WorkerStatus>("/api/worker/status?fresh=1"),
-  saveWorker: (worker_url: string, kind: "kaggle" | "colab") =>
+  saveWorker: (worker_url: string, kind: "kaggle" | "colab", opts?: { compute_mode?: "cpu" | "gpu"; concurrency?: number }) =>
     req<{ ok: boolean; worker_url: string; kind: string; slots: WorkerSlot; health: WorkerStatus }>(
       "/api/worker/config",
-      jsonInit({ worker_url, kind }),
+      jsonInit({ worker_url, kind, ...opts }),
     ),
   diagnoseWorker: () =>
     req<{ slots: WorkerSlot; kind: string; url: string; health: WorkerStatus; hint: string }>(
@@ -1513,10 +1601,11 @@ export const api = {
       `/api/series/${encodeURIComponent(channelId)}/episodes/${encodeURIComponent(episodeId)}/reject`,
       jsonInit(payload),
     ),
-  async uploadJobVideo(jobId: string, file: File): Promise<{ ok: boolean; video_url: string }> {
+  async uploadJobVideo(jobId: string, file: File): Promise<CustomVideoUploadResponse> {
     const fd = new FormData();
     fd.append("file", file);
-    const res = await fetch(`/api/jobs/${jobId}/upload-video`, {
+    fd.append("use_as_final", "true");
+    const res = await fetch(`/api/jobs/${jobId}/video/upload`, {
       method: "POST",
       body: fd,
     });

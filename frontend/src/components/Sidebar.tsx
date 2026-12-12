@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { THEMES, type ThemeId } from "../theme";
 import { CHANNEL_LIST, useChannel } from "../context/ChannelContext";
 import { useStudio } from "../context/StudioContext";
+import { FEATURE_FLAGS } from "../config/featureFlags";
 
 interface NavSpec {
   to: string;
@@ -145,7 +146,7 @@ export const Sidebar: React.FC<{
     },
     { to: "/cast", label: "Cast Studio", icon: icons.cast, group: "create" },
     { to: "/props", label: "Props Library", icon: icons.library, group: "create" },
-    { to: "/clipper", label: "Viral Clipper", icon: icons.clipper, group: "create" },
+    ...(FEATURE_FLAGS.SHOW_CLIPPING ? [{ to: "/clipper", label: "Viral Clipper", icon: icons.clipper, group: "create" as const }] : []),
     {
       to: editorPath,
       label: "Frame Editor",

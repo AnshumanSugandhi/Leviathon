@@ -23,6 +23,7 @@ CHANNEL_KEY_LABELS: dict[str, str] = {
     "openrouter": "OpenRouter (LLM)",
     "elevenlabs": "ElevenLabs (Voice)",
     "sarvam": "Sarvam (Voice)",
+    "google_ai_studio": "Google AI Studio (Gemini TTS)",
 }
 
 CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
@@ -31,13 +32,14 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
         "engine": "roundfolk",
         "default_set": "office_interior",
         "default_font": "Poppins ExtraBold",
+        # ChupChaap default TTS provider: Google AI Studio (Gemini TTS).
+        "default_provider": "google_ai_studio",
         "default_voices": {
-            "narrator/rahul": "P1bg08DkjqiVEzOn76yG",
-            "kabir/viraj": "P1bg08DkjqiVEzOn76yG",
-            "bunty": "FZkK3TvQ0pjyDmT8fzIW",
-            "boss": "ypnkIsDASPgHZuanrF0q",
-            "coworker/rohan": "OiDq2PXwmZTgNDudiUEo",
-            "female": "m8xuPUrPnV7Qel198nAA",
+            "narrator/rahul/kabir/viraj": "Kore",
+            "bunty": "Puck",
+            "boss": "Fenrir",
+            "coworker/rohan": "Charon",
+            "female": "Zephyr",
         },
     },
     "deadlock": {
@@ -77,9 +79,14 @@ class Settings(BaseSettings):
     # AI Provider keys (5-Layer Smart Model Router)
     groq_api_key: str = ""
     gemini_api_key: str = ""
+    google_api_key: str = ""
     openrouter_api_key: str = ""
     elevenlabs_api_key: str = ""
     sarvam_api_key: str = ""
+
+    # Remote Render Worker compute mode: "cpu" (swangle, --concurrency=2) or "gpu" (angle-egl).
+    remote_worker_compute_mode: str = "cpu"
+    remote_worker_concurrency: int = 2
 
     # Social OAuth apps (YouTube Google OAuth & Instagram Login / Graph API)
     google_client_id: str = ""
@@ -259,6 +266,16 @@ def set_worker_url(url: str, kind: str = "kaggle") -> str:
         _RUNTIME_ACTIVE = ""
         _write_text(ACTIVE_WORKER_FILE, "")
     return saved
+
+
+def set_worker_compute_mode(mode: str, concurrency: int | None = None) -> tuple[str, int]:
+    """Persist the remote worker compute mode ("cpu"|"gpu") and optional concurrency."""
+    global settings
+    mode = mode if mode in ("cpu", "gpu") else "cpu"
+    settings.remote_worker_compute_mode = mode
+    if concurrency is not None:
+        settings.remote_worker_concurrency = max(1, int(concurrency))
+    return mode, int(getattr(settings, "remote_worker_concurrency", 2))
 
 
 def worker_slots() -> dict[str, str]:

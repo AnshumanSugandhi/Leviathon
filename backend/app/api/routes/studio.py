@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 import traceback
@@ -33,7 +34,7 @@ from ...engines.remotion_3d.schema import (
     normalize_shot_props,
     validate_blueprint,
 )
-from ...layers import publish, story, thumbnail as thumbnail_layer, voice
+from ...layers import publish, story, thumbnail as thumbnail_layer, voice, clip_stitcher
 from ...pipeline import LAYER3_START, LAYER3_SPAN, _job_dir, _stage_writer, create_and_queue_job, run_pipeline
 from ...services import instagram_scheduler
 
@@ -218,6 +219,28 @@ class Layer5Request(BaseModel):
     skill_ids: list[str] | None = None
 
 
+class ClipUploadRequest(BaseModel):
+    job_id: str
+
+
+class ClipStitchRequest(BaseModel):
+    job_id: str
+    output_name: str = "stitched_clips.mp4"
+    filenames: list[str] | None = None
+    clip_filenames: list[str] | None = None
+    watermark_crop: bool = False
+    watermark_crop_pct: float = 8.0
+    burn_subtitles: bool = False
+    clip_audio_volume: float | None = None
+    bgm_volume: float | None = None
+    bgm_path: str | None = None
+
+
+class VideoUploadRequest(BaseModel):
+    job_id: str
+    use_as_final: bool = True  # when true, replace clips/final.mp4
+
+
 class AutoBatchRequest(BaseModel):
     channel_id: ChannelId = "chupchaap"
     topics: list[str] = Field(default_factory=list)
@@ -358,6 +381,16 @@ def _read_script(job: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(script, dict) or not script.get("scenes"):
         raise HTTPException(400, "Storyboard has no scenes.")
     return script
+
+
+def _read_script_or_video_fallback(job: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return _read_script(job)
+    except HTTPException:
+        if not (Path(job["dir"]) / "clips" / "final.mp4").is_file():
+            raise
+        title = str(job.get("title") or (job.get("options") or {}).get("topic") or "")
+        return {"title": title, "description": "", "scenes": []}
 
 
 def _read_blueprint(job: dict[str, Any]) -> dict[str, Any]:
@@ -991,6 +1024,8 @@ def api_layer2_voice(job_id: str, req: Layer2Request):
         "ok": True,
         "job_id": job_id,
         "engine": vo["engine"],
+        "provider_used": vo.get("provider_used"),
+        "fallback_reason": vo.get("fallback_reason"),
         "duration": vo["duration"],
         "words": vo["words"],
         "voiceovers": voiceovers,
@@ -1429,6 +1464,236 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
     }
 
 
+@router.post("/jobs/{job_id}/clips/upload")
+async def api_clips_upload(job_id: str, file: UploadFile = File(...)):
+    """Upload an external clip (mp4/mov/webm/etc.) to the job's external_clips/ folder."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    _guard_idle(job)
+
+    suffix = Path(file.filename or "").suffix.lower() or ".mp4"
+    allowed = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+    if suffix not in allowed:
+        raise HTTPException(400, f"Unsupported video format '{suffix}'. Allowed: {', '.join(sorted(allowed))}")
+
+    jdir = Path(job["dir"])
+    clip_dir = clip_stitcher._clip_dir(jdir)
+    clip_dir.mkdir(parents=True, exist_ok=True)
+
+    # Generate unique filename
+    stem = re.sub(r"[^a-z0-9_-]+", "_", Path(file.filename or "clip").stem.lower()).strip("_") or "clip"
+    candidate = clip_dir / f"{stem}{suffix}"
+    idx = 2
+    while candidate.exists():
+        candidate = clip_dir / f"{stem}_{idx}{suffix}"
+        idx += 1
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "Uploaded file is empty.")
+    candidate.write_bytes(content)
+
+    # Return clip info
+    info = clip_stitcher.get_clip_info(candidate)
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "filename": candidate.name,
+        "path": str(candidate),
+        "size_bytes": len(content),
+        "duration": info.get("duration", 0),
+        "width": info.get("width", 0),
+        "height": info.get("height", 0),
+        "has_audio": info.get("has_audio", False),
+    }
+
+
+@router.post("/jobs/{job_id}/layer3-stitch")
+def api_layer3_stitch(job_id: str, req: ClipStitchRequest):
+    """Normalize all uploaded clips to 1080x1920@30fps yuv420p 48kHz stereo and stitch them into one MP4."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    _guard_idle(job)
+
+    jdir = Path(job["dir"])
+    uploaded_all = clip_stitcher._list_uploaded_clips(jdir)
+    failed: list[str] = []
+    ordered_names = req.filenames or req.clip_filenames
+    if ordered_names:
+        by_name = {p.name: p for p in uploaded_all}
+        uploaded: list[Path] = []
+        for name in ordered_names:
+            base = Path(str(name)).name
+            candidate = by_name.get(base)
+            if candidate is not None and candidate not in uploaded:
+                uploaded.append(candidate)
+            elif base not in failed:
+                failed.append(base)
+    else:
+        uploaded = uploaded_all
+    if not uploaded:
+        raise HTTPException(400, "No clips uploaded. Upload clips first via /api/jobs/{job_id}/clips/upload")
+
+    normalized: list[Path] = []
+    for src in uploaded:
+        norm = clip_stitcher.normalize_clip(
+            src,
+            jdir,
+            watermark_crop=req.watermark_crop,
+            watermark_crop_pct=req.watermark_crop_pct,
+            clip_audio_volume=req.clip_audio_volume,
+        )
+        if norm:
+            normalized.append(norm)
+        else:
+            failed.append(src.name)
+
+    if not normalized:
+        raise HTTPException(500, f"All clips failed to normalize: {failed}")
+
+    out_name = Path(req.output_name or clip_stitcher.STITCHED_OUTPUT).name
+    stitched = clip_stitcher.stitch_clips(jdir, out_name, clips=normalized)
+    if not stitched:
+        raise HTTPException(500, "Stitching failed")
+
+    clips_dir = jdir / "clips"
+    clips_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(stitched, clips_dir / "final.mp4")
+    job["layers"]["visuals"].update(status="done", engine="clip-stitcher", render_mode="upload")
+    job["options"]["video_source"] = "external_clips"
+    job["options"]["layer3_stitch"] = {
+        "watermark_crop": req.watermark_crop,
+        "watermark_crop_pct": req.watermark_crop_pct,
+        "burn_subtitles": req.burn_subtitles,
+        "clip_audio_volume": req.clip_audio_volume,
+        "bgm_volume": req.bgm_volume,
+        "bgm_path": req.bgm_path,
+        "output_name": out_name,
+    }
+    job["has_video"] = True
+    job["video_url"] = f"/api/jobs/{job_id}/video"
+    job_store.save(job)
+
+    info = clip_stitcher.get_clip_info(stitched)
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "stitched_file": stitched.name,
+        "stitched_path": str(stitched),
+        "duration": info.get("duration", 0),
+        "width": info.get("width", 0),
+        "height": info.get("height", 0),
+        "normalized_count": len(normalized),
+        "failed_clips": failed,
+        "video_url": f"/api/jobs/{job_id}/clips/{stitched.name}",
+        "final_video_url": f"/api/jobs/{job_id}/video",
+        "seo_unlocked": True,
+        "publish_unlocked": True,
+    }
+
+
+@router.get("/jobs/{job_id}/clips")
+def api_list_job_clips(job_id: str):
+    """List all uploaded/normalized/stitched clips for a job."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    jdir = Path(job["dir"])
+    clips = clip_stitcher.list_job_clips(jdir)
+    return {"job_id": job_id, "clips": clips}
+
+
+@router.get("/jobs/{job_id}/clips/{filename}")
+def api_get_job_clip(job_id: str, filename: str):
+    """Serve a clip file (uploaded, normalized, or stitched)."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    jdir = Path(job["dir"])
+
+    # Check normalized first, then uploaded, then stitched
+    for base in (clip_stitcher._normalized_dir(jdir), clip_stitcher._clip_dir(jdir)):
+        f = base / filename
+        if f.is_file():
+            return FileResponse(f, media_type="video/mp4", headers={"Cache-Control": "no-store"})
+
+    raise HTTPException(404, "Clip not found.")
+
+
+@router.post("/jobs/{job_id}/video/upload")
+async def api_video_upload(job_id: str, file: UploadFile = File(...), use_as_final: bool = Form(True)):
+    """Upload a custom MP4 video to use as the final rendered output.
+    When use_as_final=true, replaces clips/final.mp4 and unlocks SEO/Publish layers."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    _guard_idle(job)
+
+    suffix = Path(file.filename or "").suffix.lower() or ".mp4"
+    if suffix not in {".mp4", ".mov", ".mkv", ".webm"}:
+        raise HTTPException(400, f"Unsupported video format '{suffix}'. Use MP4, MOV, MKV, or WebM.")
+
+    jdir = Path(job["dir"])
+    clips_dir = jdir / "clips"
+    clips_dir.mkdir(parents=True, exist_ok=True)
+
+    # Validate it's actually a video
+    tmp_path = clips_dir / f"_tmp_upload{suffix}"
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "Uploaded file is empty.")
+    tmp_path.write_bytes(content)
+
+    # Probe to verify
+    info = clip_stitcher.get_clip_info(tmp_path)
+    if info.get("duration", 0) <= 0.1:
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(400, "Uploaded file is not a valid video (no duration).")
+
+    # Move to final.mp4 if requested
+    if use_as_final:
+        final_mp4 = clips_dir / "final.mp4"
+        if final_mp4.exists():
+            final_mp4.unlink()
+        tmp_path.rename(final_mp4)
+        out_path = final_mp4
+        video_url = f"/api/jobs/{job_id}/video"
+    else:
+        # Keep with original name
+        stem = re.sub(r"[^a-z0-9_-]+", "_", Path(file.filename or "custom_video").stem.lower()).strip("_")
+        dst = clips_dir / f"{stem}{suffix}"
+        idx = 2
+        while dst.exists():
+            dst = clips_dir / f"{stem}_{idx}{suffix}"
+            idx += 1
+        tmp_path.rename(dst)
+        out_path = dst
+        video_url = f"/api/jobs/{job_id}/clips/{dst.name}"
+
+    # Update job to mark as having video (unlocks SEO/Publish)
+    job["layers"]["visuals"].update(status="done", engine="custom-upload", render_mode="upload")
+    job["options"]["video_source"] = "custom_upload"
+    job["has_video"] = True
+    job["video_url"] = video_url
+    job_store.save(job)
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "filename": out_path.name,
+        "path": str(out_path),
+        "duration": info.get("duration", 0),
+        "width": info.get("width", 0),
+        "height": info.get("height", 0),
+        "has_audio": info.get("has_audio", False),
+        "video_url": video_url,
+        "seo_unlocked": True,
+        "publish_unlocked": True,
+    }
+
+
 @router.post("/jobs/{job_id}/layer4-thumbnail")
 def api_layer4_thumbnail(job_id: str, req: Layer4Request):
     """Extract a frame from final.mp4 and burn a bold High-CTR headline onto clips/final.jpg & clips/thumbnail.jpg via Pillow."""
@@ -1441,7 +1706,7 @@ def api_layer4_thumbnail(job_id: str, req: Layer4Request):
     if not final_mp4.is_file():
         raise HTTPException(409, "No rendered MP4 yet — render Layer 3 first.")
 
-    script = _read_script(job)
+    script = _read_script_or_video_fallback(job)
     text = req.text if req.text is not None else str(script.get("thumbnail_text") or job["options"].get("topic") or "")
     at_sec = req.at_sec
     if at_sec is None or at_sec < 0:
@@ -1488,7 +1753,7 @@ def api_layer5_publish(job_id: str, req: Layer5Request):
     if not job:
         raise HTTPException(404, "Draft job not found.")
     _guard_idle(job)
-    script = _read_script(job)
+    script = _read_script_or_video_fallback(job)
     skill_ids = list(req.skill_ids or job["options"].get("skill_ids") or DEFAULT_SKILLS)
     lang = str(job["options"].get("lang") or "hinglish")
 
@@ -1498,7 +1763,7 @@ def api_layer5_publish(job_id: str, req: Layer5Request):
     job_store.save(job)
     try:
         pub = publish.optimize_publish_pack(
-            topic=str(job["options"].get("topic") or ""),
+            topic=str(job["options"].get("topic") or job.get("title") or ""),
             script=script,
             lang=lang,
             skill_ids=skill_ids,

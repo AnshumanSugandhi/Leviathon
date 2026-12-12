@@ -13,6 +13,9 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify, showAp
   const [kind, setKind] = useState<"kaggle" | "colab">(
     (worker.kind as "kaggle" | "colab") || "kaggle",
   );
+  const [computeMode, setComputeMode] = useState<"cpu" | "gpu">(
+    worker.compute_mode === "gpu" ? "gpu" : "cpu",
+  );
   const [url, setUrl] = useState(worker.slots?.[((worker.kind as "kaggle" | "colab") || "kaggle")] || worker.url || "");
   const [saving, setSaving] = useState(false);
   const [diag, setDiag] = useState<Record<string, unknown> | null>(null);
@@ -34,7 +37,7 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify, showAp
   const save = async () => {
     setSaving(true);
     try {
-      const res = await api.saveWorker(url.trim(), kind);
+      const res = await api.saveWorker(url.trim(), kind, { compute_mode: computeMode });
       notify(
         res.health.connected
           ? `Connected to ${kind} · ${res.health.gpu || "GPU ready"}`
@@ -88,8 +91,8 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify, showAp
       <div className="grid-2">
         <Card
           className="hero"
-          title="GPU Worker"
-          sub="Kaggle gives 30 GPU-hours/week on a T4 x2; Colab gives a free T4. Both speak the same worker protocol, so the pipeline just needs a reachable URL."
+          title="Remote Render Worker"
+          sub="Connect a CPU-only (swangle) or GPU (angle-egl) remote render worker. Both speak the same worker protocol, so the pipeline just needs a reachable URL."
           right={
             <span className={`pill ${connected ? "ok" : "warn"}`}>
               <Dot state={connected ? "ok" : "warn"} />
@@ -107,6 +110,23 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify, showAp
             <span className="tiny">
               saved: kaggle {worker.slots?.kaggle ? "✓" : "—"} · colab {worker.slots?.colab ? "✓" : "—"}
             </span>
+          </div>
+
+          <div className="row" style={{ marginBottom: 12, gap: 8 }}>
+            <span>Compute mode</span>
+            <button
+              className={`chip ${computeMode === "cpu" ? "active" : ""}`}
+              onClick={() => setComputeMode("cpu")}
+            >
+              CPU Only (swangle)
+            </button>
+            <button
+              className={`chip ${computeMode === "gpu" ? "active" : ""}`}
+              onClick={() => setComputeMode("gpu")}
+            >
+              GPU (angle-egl)
+            </button>
+            <span className="tiny">default: CPU Only (swangle)</span>
           </div>
 
           <Field
@@ -143,8 +163,10 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify, showAp
           <div className="kv" style={{ marginTop: 16 }}>
             <span>Status</span>
             <span>{connected ? "Connected" : worker.checking ? "Probing…" : worker.reason || "Not configured"}</span>
-            <span>GPU</span>
-            <span>{worker.gpu || "—"}</span>
+            <span>Compute mode</span>
+            <span>{computeMode === "cpu" ? "CPU Only (swangle)" : "GPU (angle-egl)"}</span>
+            <span>GL</span>
+            <span>{worker.gl || "—"}</span>
             <span>Render backend</span>
             <span>{worker.gl || (worker.remotion_ready ? "ready" : "—")}</span>
             <span>Remotion project</span>
@@ -215,11 +237,11 @@ export const GpuSettings: React.FC<Props> = ({ worker, onChanged, notify, showAp
           <Card title="Worker setup checklist">
             <div className="kv">
               <span>1 · Runtime</span>
-              <span>Accelerator: GPU T4 x2 (Kaggle) / T4 (Colab)</span>
+              <span>Remote worker compute mode: CPU Only (swangle) by default; GPU (angle-egl) optional</span>
               <span>2 · Internet</span>
               <span>Kaggle needs it ON (phone-verified account)</span>
               <span>3 · Cell 1</span>
-              <span>Node 20 + Chromium/EGL libs + FFmpeg + cloudflared</span>
+              <span>Node 20 + FFmpeg + cloudflared (CPU-only runtimes need no EGL/GPU libs)</span>
               <span>4 · Cell 2</span>
               <span>In-place git update + npm install (never deletes the repo)</span>
               <span>5 · Cell 4/5</span>

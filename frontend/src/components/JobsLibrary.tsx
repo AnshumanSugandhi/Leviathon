@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { api, type StudioJob } from "../api/client";
 import { Bar, Btn, Card, Empty, Pill, Spinner, fmtAgo, statusClass } from "./ui";
 
@@ -22,6 +22,8 @@ export const JobsLibrary: React.FC<Props> = ({ jobs, onOpenEditor, notify, onCha
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState("");
+  const [uploadJob, setUploadJob] = useState<StudioJob | null>(null);
+  const customVideoInputRef = useRef<HTMLInputElement | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -50,12 +52,37 @@ export const JobsLibrary: React.FC<Props> = ({ jobs, onOpenEditor, notify, onCha
     }
   };
 
+  const uploadCustomVideo = async (job: StudioJob, file: File) => {
+    setBusy(`${job.id}:custom`);
+    try {
+      await api.uploadCustomVideo(job.id, file, true);
+      notify(`Custom video attached to "${job.title}" — Publish unlocked.`, "ok");
+      onChanged();
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusy("");
+      setUploadJob(null);
+    }
+  };
+
   return (
     <Card
       title={`Jobs Library · ${jobs.length}`}
       sub="Every render keeps its script, voiceover, episode JSON and frame cache, so any job can be restyled or upgraded without re-running the pipeline."
       right={<input placeholder="Search jobs…" value={query} onChange={(e) => setQuery(e.target.value)} style={{ maxWidth: 240 }} />}
     >
+      <input
+        ref={customVideoInputRef}
+        type="file"
+        accept=".mp4,.mov,.mkv,.webm,video/mp4"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file && uploadJob) void uploadCustomVideo(uploadJob, file);
+        }}
+      />
       <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
         {FILTERS.map((f) => (
           <button key={f.key} className={`chip ${filter === f.key ? "active" : ""}`} onClick={() => setFilter(f.key)}>
@@ -102,6 +129,18 @@ export const JobsLibrary: React.FC<Props> = ({ jobs, onOpenEditor, notify, onCha
               className="row"
               style={{ gap: 6, flexWrap: "wrap", justifyContent: "flex-end", maxWidth: 340 }}
             >
+              <Btn
+                variant="ghost"
+                sm
+                disabled={busy === `${job.id}:custom` || running}
+                onClick={() => {
+                  setUploadJob(job);
+                  customVideoInputRef.current?.click();
+                }}
+                title="Attach a finished .mp4 as this job's final video"
+              >
+                {busy === `${job.id}:custom` ? <Spinner /> : "Upload Custom Video (.mp4)"}
+              </Btn>
               {job.has_video && (
                 <>
                   <Btn variant="primary" sm onClick={() => onOpenEditor(job.id)}>Open in Frame Editor</Btn>

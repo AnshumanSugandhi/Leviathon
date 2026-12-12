@@ -728,7 +728,7 @@ export const SettingsPage: React.FC = () => {
       >
         <div className="switch-row">
           <div>
-            <div style={{ fontWeight: 650, fontSize: 13.5 }}>Show Remote GPU Worker (Colab/Kaggle)</div>
+            <div style={{ fontWeight: 650, fontSize: 13.5 }}>Show Remote Render Worker (Colab/Kaggle)</div>
             <div className="tiny">
               Reveal the external Colab / Kaggle tunnel configuration panel and worker render target option.
             </div>

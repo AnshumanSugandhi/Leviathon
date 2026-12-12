@@ -1,4 +1,4 @@
-"""GPU Worker routes (Kaggle T4 x2 / Google Colab T4): connect and probe."""
+"""Remote Render Worker routes (Kaggle T4 x2 / Google Colab T4): connect and probe."""
 from __future__ import annotations
 
 import asyncio
@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from ...core.config import set_worker_url, worker_slots
+from ...core.config import set_worker_compute_mode, set_worker_url, worker_slots
 from ...engines import worker_client
 
 router = APIRouter(prefix="/api/worker", tags=["worker"])
@@ -23,6 +23,8 @@ _RENDER_JOBS: dict[str, dict[str, Any]] = {}
 class WorkerConfigRequest(BaseModel):
     worker_url: str
     kind: str = "kaggle"  # kaggle | colab
+    compute_mode: str | None = None
+    concurrency: int | None = None
 
 
 class RenderStartRequest(BaseModel):
@@ -42,6 +44,11 @@ def worker_status(fresh: bool = False):
 def worker_config(req: WorkerConfigRequest):
     kind = req.kind if req.kind in ("kaggle", "colab") else "kaggle"
     saved = set_worker_url(req.worker_url, kind=kind)
+    if req.compute_mode is not None or req.concurrency is not None:
+        if req.compute_mode is not None:
+            set_worker_compute_mode(req.compute_mode, req.concurrency)
+        elif req.concurrency is not None:
+            set_worker_compute_mode(worker_client.resolve_compute_mode(), req.concurrency)
     if not saved:
         return {
             "ok": True,

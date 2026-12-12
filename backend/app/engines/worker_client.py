@@ -6,13 +6,109 @@ and voice-reference sync (`/voices/upload`).
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Callable
 
 import httpx
 
-from ..core.config import active_worker_kind, get_worker_url, worker_slots
+from ..core.config import active_worker_kind, get_worker_url, settings, worker_slots
 from . import colab_client
+
+# Remote Render Worker compute modes: "cpu" (CPU + RAM only, swangle) vs "gpu" (angle-egl).
+CPU_ONLY_COMPUTE_MODES = ("cpu", "cpu-only", "swangle", "software", "linux")
+GPU_COMPUTE_MODES = ("gpu", "gpu-only", "angle-egl", "angle", "hardware")
+
+
+def normalize_compute_mode(value: Any) -> str:
+    """Normalize any compute-mode value to "cpu" or "gpu" (default cpu)."""
+    v = str(value or "").strip().lower()
+    if v in GPU_COMPUTE_MODES:
+        return "gpu"
+    return "cpu"
+
+
+def resolve_compute_mode(compute_mode: str | None = None) -> str:
+    """Resolve the compute mode: explicit value > settings (remote_worker_compute_mode)."""
+    if compute_mode is not None and str(compute_mode).strip():
+        return normalize_compute_mode(compute_mode)
+    try:
+        mode = str(getattr(settings, "remote_worker_compute_mode", "") or "cpu").strip().lower()
+    except Exception:
+        mode = "cpu"
+    return normalize_compute_mode(mode)
+
+
+def worker_compute_mode(compute_mode: str | None = None) -> str:
+    """The active remote worker compute mode (settings default: cpu)."""
+    return resolve_compute_mode(compute_mode)
+
+
+def _env_concurrency() -> int | None:
+    raw = os.environ.get("REMOTION_CONCURRENCY") or os.environ.get("COMPUTE_MODE_CONCURRENCY")
+    if not raw:
+        return None
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError):
+        return None
+
+
+def compute_concurrency(compute_mode: str | None = None) -> int:
+    """Safe CPU concurrency (default 2, configurable via REMOTION_CONCURRENCY env var)."""
+    if resolve_compute_mode(compute_mode) != "cpu":
+        return 1
+    conc = _env_concurrency()
+    if conc is not None:
+        return conc
+    try:
+        val = getattr(settings, "remote_worker_concurrency", None)
+        if val:
+            return max(1, int(val))
+    except Exception:
+        pass
+    return 2
+
+
+def compute_mode_flags(compute_mode: str | None = None) -> list[str]:
+    """Remotion flags for the compute mode: cpu -> --gl=swangle + --concurrency=2, gpu -> --gl=angle-egl."""
+    if resolve_compute_mode(compute_mode) == "cpu":
+        return ["--gl=swangle", f"--concurrency={compute_concurrency(compute_mode)}"]
+    return ["--gl=angle-egl"]
+
+
+def build_render_command(
+    project: str,
+    output: str,
+    *,
+    props: str | None = None,
+    codec: str = "h264",
+    crf: int = 18,
+    scale: float | None = None,
+    concurrency: int | None = None,
+    compute_mode: str | None = None,
+    extra_args: list[str] | None = None,
+) -> list[str]:
+    """Build the `npx remotion render ...` command for the remote worker.
+
+    CPU-only mode (default) passes `--gl=swangle` and `--concurrency=2`
+    (concurrency configurable via REMOTION_CONCURRENCY). GPU mode passes
+    `--gl=angle-egl`.
+    """
+    cmd = ["npx", "remotion", "render", str(project), str(output)]
+    if props:
+        cmd += ["--props", str(props)]
+    cmd += ["--codec", str(codec), "--crf", str(int(crf))]
+    if scale is not None:
+        cmd += ["--scale", str(scale)]
+    if resolve_compute_mode(compute_mode) == "cpu":
+        conc = concurrency if concurrency is not None else compute_concurrency(compute_mode)
+        cmd += ["--gl=swangle", f"--concurrency={conc}"]
+    else:
+        cmd += ["--gl=angle-egl"]
+    if extra_args:
+        cmd += [str(a) for a in extra_args]
+    return cmd
 
 
 def resolve(url: str | None = None) -> dict[str, Any]:
@@ -33,6 +129,7 @@ def status(url: str | None = None, force: bool = False, wait_s: float = 1.5) -> 
     data = colab_client.colab_status(base, wait_s=wait_s, force=force)
     data["kind"] = active_worker_kind() or "custom"
     data["slots"] = worker_slots()
+    data["compute_mode"] = worker_compute_mode()
     return data
 
 
@@ -42,6 +139,7 @@ def probe(url: str | None = None, timeout_s: float = 8.0) -> dict[str, Any]:
         return {"connected": False, "reason": "No GPU worker URL configured."}
     data = colab_client.probe_colab(base, timeout_s=timeout_s)
     data["kind"] = active_worker_kind() or "custom"
+    data["compute_mode"] = worker_compute_mode()
     return data
 
 
@@ -114,7 +212,7 @@ def render(
     """Queue an async render on the worker and download the MP4 when it lands."""
     base = (url or get_worker_url()).strip().rstrip("/")
     if not base:
-        raise RuntimeError("No GPU worker URL configured. Add one in the GPU Worker tab, or render locally.")
+        raise RuntimeError("No Remote Render Worker URL configured. Add one in the Remote Render Worker tab, or render locally.")
     return colab_client.render_on_colab(
         props_file=props_file,
         audio_wav=audio_wav,

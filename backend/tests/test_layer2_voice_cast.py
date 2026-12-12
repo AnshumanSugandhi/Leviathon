@@ -36,11 +36,11 @@ def _fake_probe(durations: dict[str, float]):
 
 
 def _fake_elevenlabs(calls: list[tuple[str, str]]):
-    def fake(text: str, voice_id: str, out_mp3: Path, channel_id: str | None = None) -> bool:
+    def fake(text: str, voice_id: str, out_mp3: Path, channel_id: str | None = None):
         calls.append((text, voice_id))
         Path(out_mp3).parent.mkdir(parents=True, exist_ok=True)
         Path(out_mp3).write_bytes(b"fake-mp3-bytes")
-        return True
+        return True, None
 
     return fake
 
@@ -49,7 +49,7 @@ def _fake_edge(calls: list[tuple[str, str]]):
     def fake(text: str, voice: str, out_mp3: Path) -> bool:
         calls.append((text, voice))
         Path(out_mp3).parent.mkdir(parents=True, exist_ok=True)
-        Path(out_mp3).write_bytes(b"fake-edge-bytes")
+        Path(out_mp3).write_bytes(b"fake-edge-bytes" * 16)
         return True
 
     return fake
@@ -131,10 +131,49 @@ def test_elevenlabs_multi_key_failover(tmp_path: Path):
         patch.object(voice_layer.settings, "elevenlabs_api_key", ""),
         patch.object(voice_layer.httpx, "post", side_effect=fake_post),
     ):
-        ok = voice_layer._elevenlabs_tts("hello line", "anyVoiceId1234567890", out, channel_id="chupchaap")
+        ok, _reason = voice_layer._elevenlabs_tts("hello line", "anyVoiceId1234567890", out, channel_id="chupchaap")
     assert ok is True
     assert seen_keys == ["key-one", "key-two"]
     assert out.is_file() and out.stat().st_size == 900
+
+
+def test_elevenlabs_selection_and_visible_fallback_reason(tmp_path: Path):
+    el_calls: list[tuple[str, str]] = []
+    edge_calls: list[tuple[str, str]] = []
+    ffmpeg_calls: list[list[str]] = []
+    durations = {"line_001.wav": 2.0}
+
+    def failing_elevenlabs(text: str, voice_id: str, out_mp3: Path, channel_id: str | None = None):
+        el_calls.append((text, voice_id))
+        return False, "http_401"
+
+    scenes = [
+        {"speaker": "kabir", "voiceover": "Kabir speaks here", "expr": "neutral", "duration": 2.0},
+    ]
+    job_dir = tmp_path / "job"
+    with (
+        patch.object(voice_layer, "_elevenlabs_tts", side_effect=failing_elevenlabs),
+        patch.object(voice_layer, "_edge_tts", side_effect=_fake_edge(edge_calls)),
+        patch.object(voice_layer, "run_ffmpeg", side_effect=_fake_ffmpeg(ffmpeg_calls)),
+        patch.object(voice_layer, "probe", side_effect=_fake_probe(durations)),
+        patch.object(voice_layer, "get_channel_voices", return_value={}),
+    ):
+        result = voice_layer.synthesize(
+            scenes, job_dir, channel_id="chupchaap", cast_roster={}, tts_engine="elevenlabs",
+        )
+
+    # ElevenLabs was selected and attempted for the resolved cast voice.
+    assert el_calls == [("Kabir speaks here", "P1bg08DkjqiVEzOn76yG")]
+    # The silent Edge-TTS fallback must now be visible.
+    assert edge_calls == [("Kabir speaks here", "hi-IN-MadhurNeural")]
+    assert result["provider_used"] == "edge-tts"
+    assert result["engine"] == "edge-tts"
+    assert result["fallback_reason"] == "http_401"
+    vo = result["voiceovers"][0]
+    assert vo["provider"] == "edge-tts"
+    assert vo["engine"] == "edge-tts"
+    assert vo["fallback_reason"] == "http_401"
+    assert vo["voice_id"] == "P1bg08DkjqiVEzOn76yG"
 
 
 def test_sarvam_tts_decodes_audio_and_maps_speaker(tmp_path: Path):
@@ -387,3 +426,119 @@ def test_cast_record_provider_roundtrip():
 
     payload = CastMemberPayload(name="Boss", voice_id="v1", provider="sarvam")
     assert _normalize_cast_record(payload.model_dump())["provider"] == "sarvam"
+
+
+# --- New tests for upgrades ---
+
+def test_clip_stitcher_normalize_and_concat_commands(tmp_path: Path):
+    from backend.app.layers import clip_stitcher as cs
+
+    src = tmp_path / "input.mp4"
+    dst = tmp_path / "output_norm.mp4"
+    src.write_bytes(b"fake")
+
+    # Test normalize command structure
+    norm_cmd = cs.build_normalize_command(src, dst)
+    joined = " ".join(norm_cmd)
+    assert f"scale={cs.TARGET_WIDTH}:{cs.TARGET_HEIGHT}" in joined
+    assert f"pad={cs.TARGET_WIDTH}:{cs.TARGET_HEIGHT}" in joined
+    assert f"fps={cs.TARGET_FPS}" in joined
+    assert f"format={cs.TARGET_PIX_FMT}" in joined
+    assert f"-r {cs.TARGET_FPS}" in joined
+    assert "-c:v" in norm_cmd and norm_cmd[norm_cmd.index("-c:v") + 1] == cs.TARGET_VIDEO_CODEC
+    assert "-c:a" in norm_cmd and norm_cmd[norm_cmd.index("-c:a") + 1] == cs.TARGET_AUDIO_CODEC
+    assert "-ar" in norm_cmd and norm_cmd[norm_cmd.index("-ar") + 1] == str(cs.TARGET_AUDIO_RATE)
+    assert "-ac" in norm_cmd and norm_cmd[norm_cmd.index("-ac") + 1] == str(cs.TARGET_AUDIO_CHANNELS)
+
+    # Test concat command structure (copy mode)
+    clip1 = tmp_path / "clip1_norm.mp4"
+    clip2 = tmp_path / "clip2_norm.mp4"
+    clip1.write_bytes(b"x")
+    clip2.write_bytes(b"x")
+    out = tmp_path / "stitched.mp4"
+    concat_cmd = cs.build_concat_command([clip1, clip2], out)
+    joined = " ".join(concat_cmd)
+    assert "-f concat" in joined
+    assert "-safe 0" in joined
+    assert "-c copy" in joined
+
+    # Test concat re-encode fallback
+    reencode_cmd = cs.build_concat_reencode_command([clip1, clip2], out)
+    joined = " ".join(reencode_cmd)
+    assert "-c:v" in reencode_cmd
+    assert "-c:a" in reencode_cmd
+
+
+def test_seo_metadata_generator_structure():
+    from backend.app.layers import publish as pub
+
+    # Test sanitize_publish_pack produces all new fields
+    raw_pack = {
+        "youtube": {"title": "Test Title", "description": "Test Desc", "tags": ["tag1", "tag2"]},
+        "youtube_shorts": {
+            "title": "Shorts Title",
+            "description": "Shorts Desc",
+            "tags": ["shorts1", "shorts2"],
+            "hashtags": ["shorts", "viral", "trending"],
+        },
+        "instagram": {"first_line": "IG Hook", "caption": "IG Body", "hashtags": ["ig1", "ig2"]},
+        "instagram_reels": {
+            "first_line": "Reels Hook",
+            "caption": "Reels Body",
+            "hashtags": ["reels1", "reels2", "reels3", "reels4", "reels5"],
+            "audio_name": "Trending Audio",
+            "cover_text": "COVER TEXT",
+        },
+        "pinned_comment": "Pinned comment here",
+    }
+
+    sanitized = pub.sanitize_publish_pack(raw_pack, fallback_title="Fallback")
+
+    # Verify YouTube fields
+    assert sanitized["youtube"]["title"] == "Test Title"
+    assert sanitized["youtube"]["description"] == "Test Desc"
+    assert sanitized["youtube"]["tags"] == ["tag1", "tag2"]
+
+    # Verify YouTube Shorts fields
+    assert sanitized["youtube_shorts"]["title"] == "Shorts Title"
+    assert sanitized["youtube_shorts"]["description"] == "Shorts Desc"
+    assert sanitized["youtube_shorts"]["tags"] == ["shorts1", "shorts2"]
+    assert sanitized["youtube_shorts"]["hashtags"] == ["shorts", "viral", "trending"]
+
+    # Verify Instagram fields
+    assert sanitized["instagram"]["first_line"] == "IG Hook"
+    assert sanitized["instagram"]["caption"] == "IG Body"
+    assert sanitized["instagram"]["hashtags"] == ["ig1", "ig2"]
+
+    # Verify Instagram Reels fields
+    assert sanitized["instagram_reels"]["first_line"] == "Reels Hook"
+    assert sanitized["instagram_reels"]["caption"] == "Reels Body"
+    assert sanitized["instagram_reels"]["hashtags"] == ["reels1", "reels2", "reels3", "reels4", "reels5"]
+    assert sanitized["instagram_reels"]["audio_name"] == "Trending Audio"
+    assert sanitized["instagram_reels"]["cover_text"] == "COVER TEXT"
+
+    # Verify pinned comment
+    assert sanitized["pinned_comment"] == "Pinned comment here"
+
+
+def test_seo_fallback_includes_new_fields():
+    from backend.app.layers import publish as pub
+
+    # Test fallback path includes all new fields
+    fallback = pub.sanitize_publish_pack(
+        {
+            "youtube": {"title": "Fallback Title", "description": "Fallback Desc", "tags": ["fallback"]},
+            "instagram": {"first_line": "Fallback IG", "caption": "Fallback IG Body", "hashtags": ["fallback"]},
+        },
+        fallback_title="Fallback Title",
+    )
+
+    # All new fields should exist with empty/derived values
+    assert "youtube_shorts" in fallback
+    assert "instagram_reels" in fallback
+    assert fallback["youtube_shorts"]["title"] == "Fallback Title"
+    assert fallback["youtube_shorts"]["hashtags"] == ["fallback"]
+    assert fallback["instagram_reels"]["first_line"] == "Fallback IG"  # falls back to IG first_line
+    assert fallback["instagram_reels"]["hashtags"] == ["fallback"]
+    assert fallback["instagram_reels"]["audio_name"] == ""
+    assert fallback["instagram_reels"]["cover_text"] == ""

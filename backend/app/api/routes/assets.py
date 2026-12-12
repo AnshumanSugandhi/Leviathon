@@ -79,6 +79,9 @@ CAST_PRESETS: list[dict[str, Any]] = [
         "accessory": "curly hair",
         "hat": "curly",
         "scale": 1.0,
+        "provider": "google_ai_studio",
+        "voice_name": "Puck",
+        "style_prompt": "Warm, energetic, street-smart delivery with a playful edge.",
     },
     {
         "id": "viraj",
@@ -93,6 +96,9 @@ CAST_PRESETS: list[dict[str, Any]] = [
         "accessory": "glasses & blazer",
         "hat": "short",
         "scale": 1.0,
+        "provider": "google_ai_studio",
+        "voice_name": "Kore",
+        "style_prompt": "Warm, calm narrator delivery, clear corporate Hindi/English speech.",
     },
     {
         "id": "boss",
@@ -107,6 +113,9 @@ CAST_PRESETS: list[dict[str, Any]] = [
         "accessory": "suit / tie",
         "hat": "bald",
         "scale": 1.06,
+        "provider": "google_ai_studio",
+        "voice_name": "Fenrir",
+        "style_prompt": "Authoritative, commanding, calm under pressure.",
     },
     {
         "id": "coworker",
@@ -121,11 +130,14 @@ CAST_PRESETS: list[dict[str, Any]] = [
         "accessory": "bun / badge",
         "hat": "bun",
         "scale": 0.96,
+        "provider": "google_ai_studio",
+        "voice_name": "Charon",
+        "style_prompt": "Neutral, pragmatic, office-smart delivery.",
     },
 ]
 
 _VALID_OUTFITS = {"tshirt", "shirt", "coat", "hoodie"}
-_VALID_VOICE_PROVIDERS = {"elevenlabs", "sarvam", "edge"}
+_VALID_VOICE_PROVIDERS = {"elevenlabs", "sarvam", "edge", "google_ai_studio"}
 _VALID_HAIRS = {"none", "short", "messy", "slick", "bun", "long", "curly", "bald"}
 _VALID_ACCESSORIES = {"glasses", "sunglasses", "tie", "lanyard", "headphones", "cap", "beard"}
 
@@ -161,9 +173,13 @@ def _normalize_cast_record(raw: dict[str, Any], default_id: str | None = None) -
         scale = 1.0
     voice_id = str(raw.get("voice_id") or "").strip()
     provider_raw = str(raw.get("provider") or raw.get("voice_provider") or raw.get("tts_provider") or "").strip().lower()
-    if provider_raw == "edge-tts":
+    if provider_raw in ("edge-tts", "edge_tts"):
         provider_raw = "edge"
+    if provider_raw in ("google-ai-studio", "googleai", "google_gemini_tts", "gemini_tts"):
+        provider_raw = "google_ai_studio"
     provider = provider_raw if provider_raw in _VALID_VOICE_PROVIDERS else "elevenlabs"
+    voice_name = str(raw.get("voice_name") or "").strip()
+    style_prompt = str(raw.get("style_prompt") or "").strip()
     acc_summary = ", ".join(accessories) if accessories else hair_style
     return {
         "id": cid,
@@ -179,6 +195,8 @@ def _normalize_cast_record(raw: dict[str, Any], default_id: str | None = None) -
         "hat": hair_style,
         "voice_id": voice_id,
         "provider": provider,
+        "voice_name": voice_name,
+        "style_prompt": style_prompt,
         "scale": scale,
     }
 
@@ -348,6 +366,8 @@ class CastMemberPayload(BaseModel):
     accessories: list[str] = Field(default_factory=list)
     voice_id: str = ""
     provider: str | None = None
+    voice_name: str = ""
+    style_prompt: str = ""
     scale: float = 1.0
 
 ACTION_CATALOG: list[dict[str, Any]] = [

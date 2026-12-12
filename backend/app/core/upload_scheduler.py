@@ -206,6 +206,11 @@ def enqueue_schedule(
             acc = social_accounts.get(aid)
             if acc and (not wanted_platforms or acc["platform"] in wanted_platforms):
                 targets.append(acc)
+        if not targets:
+            for plat in wanted_platforms or ["youtube", "instagram"]:
+                acc = social_accounts.account_for_channel(channel_id, plat)
+                if acc and acc["id"] not in {t["id"] for t in targets}:
+                    targets.append(acc)
     else:
         for plat in wanted_platforms:
             acc = social_accounts.account_for_channel(channel_id, plat)

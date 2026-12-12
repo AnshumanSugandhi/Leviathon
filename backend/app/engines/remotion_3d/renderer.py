@@ -201,32 +201,48 @@ def _mix_audio(
     )
 
     if proc_sfx_wav or resolved_bgm:
-        cmd = ["-i", str(base_wav)]
-        filter_parts: list[str] = []
-        bus_inputs = ["[0:a]"]
-        next_idx = 1
+        def _build_mix_cmd(duck_bgm: bool) -> list[str]:
+            cmd = ["-i", str(base_wav)]
+            filter_parts: list[str] = []
+            ducking = bool(duck_bgm and resolved_bgm)
+            bus_inputs = ["[vo]"] if ducking else ["[0:a]"]
+            if ducking:
+                filter_parts.append("[0:a]asplit=2[vo][sc]")
+            next_idx = 1
 
-        if proc_sfx_wav:
-            cmd += ["-i", str(proc_sfx_wav)]
-            filter_parts.append(f"[{next_idx}:a]volume=-11dB[sfxgain]")
-            bus_inputs.append("[sfxgain]")
-            next_idx += 1
+            if proc_sfx_wav:
+                cmd += ["-i", str(proc_sfx_wav)]
+                filter_parts.append(f"[{next_idx}:a]volume=-11dB[sfxgain]")
+                bus_inputs.append("[sfxgain]")
+                next_idx += 1
 
-        if resolved_bgm:
-            cmd += ["-i", str(resolved_bgm)]
-            fade_out_st = max(0.0, dur - 0.45)
+            if resolved_bgm:
+                cmd += ["-i", str(resolved_bgm)]
+                fade_out_st = max(0.0, dur - 0.45)
+                bgm_chain = (
+                    f"[{next_idx}:a]atrim=duration={dur:.3f},afade=t=out:st={fade_out_st:.3f}:d=0.45,"
+                    "aformat=channel_layouts=stereo"
+                )
+                if ducking:
+                    filter_parts.append(
+                        bgm_chain
+                        + ",volume=-10dB[bgmpre];[bgmpre][sc]sidechaincompress="
+                        "threshold=0.02:ratio=12:attack=20:release=300[bgmgain]"
+                    )
+                else:
+                    filter_parts.append(bgm_chain + ",volume=-20dB[bgmgain]")
+                bus_inputs.append("[bgmgain]")
+                next_idx += 1
+
             filter_parts.append(
-                f"[{next_idx}:a]atrim=duration={dur:.3f},afade=t=out:st={fade_out_st:.3f}:d=0.45,"
-                "aformat=channel_layouts=stereo,volume=-20dB[bgmgain]"
+                f"{''.join(bus_inputs)}amix=inputs={len(bus_inputs)}:duration=first:normalize=0[aout]"
             )
-            bus_inputs.append("[bgmgain]")
-            next_idx += 1
+            cmd += ["-filter_complex", ";".join(filter_parts), "-map", "[aout]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)]
+            return cmd
 
-        filter_parts.append(
-            f"{''.join(bus_inputs)}amix=inputs={len(bus_inputs)}:duration=first:normalize=0[aout]"
-        )
-        cmd += ["-filter_complex", ";".join(filter_parts), "-map", "[aout]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)]
-        mix_res = run_ffmpeg(cmd)
+        mix_res = run_ffmpeg(_build_mix_cmd(duck_bgm=True))
+        if mix_res.returncode != 0 or not out_wav.is_file():
+            mix_res = run_ffmpeg(_build_mix_cmd(duck_bgm=False))
         if proc_sfx_wav:
             proc_sfx_wav.unlink(missing_ok=True)
         if mix_res.returncode == 0 and out_wav.is_file():
@@ -355,6 +371,11 @@ def resolve_episode_duration(
     sum_voiceovers = sum(float(v.get("duration") or 0.0) for v in (voiceovers or []))
     if sum_voiceovers <= 0.0 and (job_dir / "assets").is_dir():
         scene_wavs = sorted((job_dir / "assets").glob("scene_*_norm.wav"))
+        if not scene_wavs:
+            scene_wavs = sorted(
+                p for p in (job_dir / "assets").glob("line_*.wav")
+                if "_raw" not in p.name and "_with_bgm" not in p.name
+            )
         if scene_wavs:
             sum_voiceovers = sum(float(probe(p).get("duration") or 0.0) for p in scene_wavs)
 
@@ -576,6 +597,10 @@ def render_from_props(
     # A configured GPU worker means the user expects GPU-quality output. Fail fast with the exact
     # remote error by default instead of silently dropping to a slow local CPU render.
     fail_fast = bool(worker_url) if strict_gpu is None else bool(strict_gpu)
+    # CPU-only remote workers (swangle) must connect and render without GPU availability
+    # assertions, so never fail fast on them.
+    if worker_client.worker_compute_mode() == "cpu":
+        fail_fast = False
 
     if use_worker:
         if on_progress:

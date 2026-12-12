@@ -18,6 +18,7 @@ import {
   type EpisodeBlueprint,
   type HookOption,
   type InstagramQueueItem,
+  type JobClipInfo,
   type PublishPack,
   type SkillItem,
   type StoryboardScene,
@@ -53,14 +54,18 @@ function normalizeAspectRatio(value?: string | null): AspectRatio {
   return value === "16:9" || value === "1:1" ? value : "9:16";
 }
 
-function buildInstagramCaption(firstLine: string, body: string, hashtags: string): string {
-  const formattedTags = hashtags
+function buildInstagramCaption(firstLine: string, body: string, hashtags: string, reelsFirstLine?: string, reelsBody?: string, reelsHashtags?: string): string {
+  const useReels = Boolean(reelsFirstLine || reelsBody || reelsHashtags);
+  const fl = useReels ? (reelsFirstLine || firstLine) : firstLine;
+  const bd = useReels ? (reelsBody || body) : body;
+  const ht = useReels ? (reelsHashtags || hashtags) : hashtags;
+  const formattedTags = ht
     .split(/[\s,]+/)
     .map((tag) => tag.replace(/^#/, "").trim())
     .filter(Boolean)
     .map((tag) => `#${tag}`)
     .join(" ");
-  return [firstLine.trim(), body.trim(), formattedTags].filter(Boolean).join("\n\n").slice(0, 2200);
+  return [fl.trim(), bd.trim(), formattedTags].filter(Boolean).join("\n\n").slice(0, 2200);
 }
 
 const STEPS: Array<{ num: StepNum; code: string; title: string; layerKey: string }> = [
@@ -405,7 +410,7 @@ const DEFAULT_CATALOG: AssetCatalog = {
       default_light: "golden",
     },
   },
-  lighting_presets: ["day", "golden"],
+  lighting_presets: ["day", "golden", "night"],
   expressions: [
     "neutral", "smug", "proud", "curious", "worried", "shocked", "panicked",
     "deadpan", "happy", "angry", "confused", "determined", "relieved", "awkward",
@@ -516,6 +521,24 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [strictGpu, setStrictGpu] = useState(false);
   const [videoBust, setVideoBust] = useState(() => Date.now());
   const [caption, setCaption] = useState<CaptionConfig>({ ...DEFAULT_CAPTION });
+  const [layer3Mode, setLayer3Mode] = useState<"standard" | "stitcher">("standard");
+  const [externalClips, setExternalClips] = useState<Array<JobClipInfo & { localId: string }>>([]);
+  const [stitchWatermarkCrop, setStitchWatermarkCrop] = useState(true);
+  const [stitchBurnSubtitles, setStitchBurnSubtitles] = useState(true);
+  const [stitchClipVolume, setStitchClipVolume] = useState("0.15");
+  const [stitchBgmVolume, setStitchBgmVolume] = useState("0.12");
+  const [stitchBusy, setStitchBusy] = useState(false);
+  const [stitchError, setStitchError] = useState("");
+  const [stitchResultUrl, setStitchResultUrl] = useState("");
+  const [stitchDragOver, setStitchDragOver] = useState(false);
+  const [stitchUploadProgress, setStitchUploadProgress] = useState("");
+  const stitchClipInputRef = useRef<HTMLInputElement | null>(null);
+  const [customVideoUrl, setCustomVideoUrl] = useState("");
+  const [customVideoError, setCustomVideoError] = useState("");
+  const [customVideoDragOver, setCustomVideoDragOver] = useState(false);
+  const [customVideoDragOverPublish, setCustomVideoDragOverPublish] = useState(false);
+  const customVideoInputRef = useRef<HTMLInputElement | null>(null);
+  const customVideoPublishInputRef = useRef<HTMLInputElement | null>(null);
 
   // Layer 04 state
   const [thumbnailText, setThumbnailText] = useState("");
@@ -528,9 +551,20 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [ytTitle, setYtTitle] = useState("");
   const [ytDesc, setYtDesc] = useState("");
   const [ytTags, setYtTags] = useState("");
+  // YouTube Shorts specific
+  const [ytShortsTitle, setYtShortsTitle] = useState("");
+  const [ytShortsDesc, setYtShortsDesc] = useState("");
+  const [ytShortsTags, setYtShortsTags] = useState("");
+  const [ytShortsHashtags, setYtShortsHashtags] = useState("");
   const [igFirstLine, setIgFirstLine] = useState("");
   const [igCaption, setIgCaption] = useState("");
   const [igHashtags, setIgHashtags] = useState("");
+  // Instagram Reels specific
+  const [igReelsFirstLine, setIgReelsFirstLine] = useState("");
+  const [igReelsCaption, setIgReelsCaption] = useState("");
+  const [igReelsHashtags, setIgReelsHashtags] = useState("");
+  const [igReelsAudioName, setIgReelsAudioName] = useState("");
+  const [igReelsCoverText, setIgReelsCoverText] = useState("");
   const [igPublishCaption, setIgPublishCaption] = useState<string | null>(null);
   const [igPublishMode, setIgPublishMode] = useState<"now" | "schedule">("now");
   const [igScheduledAt, setIgScheduledAt] = useState("");
@@ -758,6 +792,8 @@ export const StudioWorkspace: React.FC<Props> = ({
     return jobs.find((j) => j.id === studioJobId) || (latestJob?.id === studioJobId ? latestJob : undefined);
   }, [jobs, latestJob, studioJobId]);
 
+  const hasFinalVideo = Boolean(activeJob?.has_video || customVideoUrl || stitchResultUrl);
+
   useEffect(() => {
     if (step !== 5) return;
     let alive = true;
@@ -862,6 +898,57 @@ export const StudioWorkspace: React.FC<Props> = ({
       window.removeEventListener("leviation:cast-updated", onUpdated);
     };
   }, []);
+
+  const refreshGlobalCast = async () => {
+    setBusyAction("sync_cast");
+    try {
+      const res = await api.listCast();
+      setGlobalCast(res.characters || []);
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  useEffect(() => {
+    setStitchResultUrl("");
+    setStitchError("");
+    setCustomVideoUrl("");
+    setCustomVideoError("");
+    if (!studioJobId) {
+      setExternalClips([]);
+      return;
+    }
+    let alive = true;
+    api
+      .listJobClips(studioJobId)
+      .then((res) => {
+        if (!alive) return;
+        const raw: unknown = res.clips;
+        let uploaded: JobClipInfo[] = [];
+        if (Array.isArray(raw) && raw.length > 0) {
+          const first = raw[0] as { uploaded?: JobClipInfo[] } | JobClipInfo;
+          uploaded = Array.isArray((first as { uploaded?: JobClipInfo[] }).uploaded)
+            ? (first as { uploaded: JobClipInfo[] }).uploaded
+            : (raw as JobClipInfo[]);
+        }
+        setExternalClips((prev) => {
+          if (prev.length === 0) {
+            return uploaded.map((c, i) => ({ ...c, localId: `${c.filename}-${i}` }));
+          }
+          const known = new Set(prev.map((c) => c.filename));
+          const extras = uploaded
+            .filter((c) => !known.has(c.filename))
+            .map((c, i) => ({ ...c, localId: `${c.filename}-srv-${i}` }));
+          return extras.length > 0 ? [...prev, ...extras] : prev;
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [studioJobId]);
 
   // If no studioJobId yet, adopt an actively running job if one exists.
   useEffect(() => {
@@ -978,6 +1065,10 @@ export const StudioWorkspace: React.FC<Props> = ({
     setIgPublishCaption(null);
     setPinnedComment(job.seo?.pinned_comment || "");
     setSeoDirty(false);
+    setStitchResultUrl("");
+    setStitchError("");
+    setCustomVideoUrl("");
+    setCustomVideoError("");
     setAudioBust(Date.now());
     setVideoBust(Date.now());
     setThumbBust(Date.now());
@@ -1020,6 +1111,11 @@ export const StudioWorkspace: React.FC<Props> = ({
     setIgPublishCaption(null);
     setPinnedComment("");
     setSeoDirty(false);
+    setExternalClips([]);
+    setStitchResultUrl("");
+    setStitchError("");
+    setCustomVideoUrl("");
+    setCustomVideoError("");
     notify("Started a fresh 5-layer episode draft.", "ok");
   };
 
@@ -1042,12 +1138,15 @@ export const StudioWorkspace: React.FC<Props> = ({
   }, [scenes, voiceovers]);
 
   const sceneSpeakers = useMemo(() => {
-    const base = ["narrator", "viraj", "bunty", "boss", "coworker", "female"];
+    const base: string[] = [];
+    for (const c of globalCast) {
+      if (c.id) base.push(c.id);
+    }
     for (const s of scenes) {
       if (s.speaker) base.push(s.speaker.toLowerCase());
     }
     return Array.from(new Set(base));
-  }, [scenes]);
+  }, [scenes, globalCast]);
 
   const ensureDraftJob = async (): Promise<string> => {
     if (studioJobId && activeJob) return studioJobId;
@@ -1067,6 +1166,30 @@ export const StudioWorkspace: React.FC<Props> = ({
       quality,
       tts_engine: ttsEngine,
       script: scenes.length > 0 ? { title: scriptTitle || topic, thumbnail_text: thumbnailText, scenes } : undefined,
+      notes,
+      caption_config: caption,
+      run: false,
+    });
+    setStudioJobId(job.id);
+    onLaunched(job);
+    return job.id;
+  };
+
+  const ensureUploadJob = async (fallbackTitle: string): Promise<string> => {
+    if (studioJobId && activeJob) return studioJobId;
+    const { job } = await api.createJob({
+      channel_id: channelId,
+      topic: topic.trim() || scriptTitle.trim() || fallbackTitle,
+      duration,
+      scenes: Math.max(4, scenes.length || sceneCount),
+      lang,
+      aspect: aspectRatio, aspect_ratio: aspectRatio,
+      chosen_hook: chosenHook,
+      skill_ids: activeSkills,
+      render_mode: showRemoteGpu ? renderMode : "auto",
+      quality,
+      tts_engine: ttsEngine,
+      script: scenes.length > 0 ? { title: scriptTitle || topic || fallbackTitle, thumbnail_text: thumbnailText, scenes } : undefined,
       notes,
       caption_config: caption,
       run: false,
@@ -1767,16 +1890,145 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
   };
 
+  // --- Layer 03: External Clips Stitcher + Direct Custom Video Upload
+  const handleUploadExternalClips = async (files: FileList | File[]) => {
+    const list = Array.from(files).filter((f) => /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name));
+    if (list.length === 0) {
+      setStitchError("Choose at least one video clip (.mp4, .mov, .mkv, .webm, .avi, or .m4v).");
+      notify("Choose at least one video clip (.mp4, .mov, .mkv, or .webm).", "err");
+      return;
+    }
+    setStitchBusy(true);
+    setStitchError("");
+    try {
+      const jid = await ensureUploadJob("External Clips Stitch");
+      for (let i = 0; i < list.length; i += 1) {
+        const file = list[i];
+        setStitchUploadProgress(`Uploading clip ${i + 1}/${list.length}: ${file.name}`);
+        const res = await api.uploadJobClip(jid, file);
+        const entry = {
+          filename: res.filename,
+          size_bytes: res.size_bytes,
+          duration: res.duration,
+          width: res.width,
+          height: res.height,
+          has_audio: res.has_audio,
+          localId: `${res.filename}-${Date.now()}-${i}`,
+        };
+        setExternalClips((prev) => {
+          const existingIdx = prev.findIndex((c) => c.filename === res.filename);
+          if (existingIdx >= 0) {
+            return prev.map((c, idx) => (idx === existingIdx ? entry : c));
+          }
+          return [...prev, entry];
+        });
+      }
+      notify(`Uploaded ${list.length} external clip${list.length === 1 ? "" : "s"} to this job.`, "ok");
+    } catch (e) {
+      setStitchError(String(e));
+      notify(String(e), "err");
+    } finally {
+      setStitchBusy(false);
+      setStitchUploadProgress("");
+    }
+  };
+
+  const moveExternalClip = (idx: number, dir: -1 | 1) => {
+    setExternalClips((prev) => {
+      const next = [...prev];
+      const target = idx + dir;
+      if (target < 0 || target >= next.length) return prev;
+      const tmp = next[idx];
+      next[idx] = next[target];
+      next[target] = tmp;
+      return next;
+    });
+  };
+
+  const removeExternalClip = (localId: string) => {
+    setExternalClips((prev) => prev.filter((c) => c.localId !== localId));
+  };
+
+  const handleStitchClips = async () => {
+    if (externalClips.length === 0) {
+      setStitchError("Upload at least one clip before stitching.");
+      notify("Upload at least one clip before stitching.", "err");
+      return;
+    }
+    setStitchBusy(true);
+    setStitchError("");
+    setStitchResultUrl("");
+    try {
+      const jid = await ensureUploadJob("External Clips Stitch");
+      const clipVol = Number.parseFloat(stitchClipVolume);
+      const bgmVol = Number.parseFloat(stitchBgmVolume);
+      const res = await api.layer3Stitch(jid, {
+        output_name: "stitched_clips.mp4",
+        filenames: externalClips.map((c) => c.filename),
+        watermark_crop: stitchWatermarkCrop,
+        watermark_crop_pct: 8,
+        burn_subtitles: stitchBurnSubtitles,
+        clip_audio_volume: Number.isFinite(clipVol) ? clipVol : 0.15,
+        bgm_volume: Number.isFinite(bgmVol) ? bgmVol : 0.12,
+      });
+      const url = res.final_video_url || res.video_url || "";
+      setStitchResultUrl(url);
+      setVideoBust(Date.now());
+      onRefreshJobs?.();
+      notify(
+        res.failed_clips?.length
+          ? `Final Short stitched (${res.normalized_count} clip${res.normalized_count === 1 ? "" : "s"}, ${res.failed_clips.length} skipped).`
+          : "Final Short stitched — preview ready and Publish unlocked.",
+        "ok",
+      );
+    } catch (e) {
+      setStitchError(String(e));
+      notify(String(e), "err");
+    } finally {
+      setStitchBusy(false);
+    }
+  };
+
+  const handleUploadCustomVideoFile = async (file: File) => {
+    if (!/\.(mp4|mov|mkv|webm)$/i.test(file.name)) {
+      setCustomVideoError("Upload a video file (.mp4, .mov, .mkv, or .webm).");
+      notify("Upload a video file (.mp4, .mov, .mkv, or .webm).", "err");
+      return;
+    }
+    setBusyAction("custom_video");
+    setCustomVideoError("");
+    try {
+      const jid = await ensureUploadJob("Custom Video Upload");
+      const res = await api.uploadCustomVideo(jid, file, true);
+      setCustomVideoUrl(res.video_url);
+      setVideoBust(Date.now());
+      onRefreshJobs?.();
+      notify("Custom video attached as the final video — SEO & Publish unlocked.", "ok");
+    } catch (e) {
+      setCustomVideoError(String(e));
+      notify(String(e), "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleCustomVideoInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) void handleUploadCustomVideoFile(file);
+  };
+
   // --- Layer 04 handlers
   const handleGenerateThumbnail = async () => {
-    if (!studioJobId || !activeJob?.has_video) {
+    const jid = studioJobId || activeJob?.id || "";
+    if (!jid || !hasFinalVideo) {
       notify("Render the 3D video in Layer 03 first.", "err");
       return;
     }
     setBusyAction("thumbnail");
     try {
       const parsedSec = thumbAtSec.trim() === "" ? -1 : Number(thumbAtSec);
-      const res = await api.layer4Thumbnail(studioJobId, {
+      const res = await api.layer4Thumbnail(jid, {
         text: thumbnailText,
         at_sec: Number.isFinite(parsedSec) ? parsedSec : -1,
       });
@@ -1795,22 +2047,33 @@ export const StudioWorkspace: React.FC<Props> = ({
 
   // --- Layer 05 handlers
   const handleGenerateSeo = async () => {
-    if (scenes.length === 0) {
-      notify("Write a storyboard in Layer 01 first.", "err");
+    if (scenes.length === 0 && !hasFinalVideo) {
+      notify("Write a storyboard in Layer 01 first, or upload a custom video in Layer 03.", "err");
       return;
     }
     setBusyAction("seo");
     try {
-      const jid = await ensureDraftJob();
-      await persistScriptIfNeeded(jid);
+      const jid = scenes.length > 0 ? await ensureDraftJob() : await ensureUploadJob("Custom Video Upload");
+      if (scenes.length > 0) await persistScriptIfNeeded(jid);
       const res = await api.layer5Publish(jid, { skill_ids: activeSkills });
       const pack = res.pack || {};
       setYtTitle(pack.youtube?.title || "");
       setYtDesc(pack.youtube?.description || "");
       setYtTags((pack.youtube?.tags || []).join(", "));
+      // YouTube Shorts
+      setYtShortsTitle(pack.youtube_shorts?.title || pack.youtube?.title || "");
+      setYtShortsDesc(pack.youtube_shorts?.description || pack.youtube?.description || "");
+      setYtShortsTags((pack.youtube_shorts?.tags || pack.youtube?.tags || []).join(", "));
+      setYtShortsHashtags((pack.youtube_shorts?.hashtags || []).map((h: string) => h.replace(/^#/, "")).join(", "));
       setIgFirstLine(pack.instagram?.first_line || "");
       setIgCaption(pack.instagram?.caption || "");
-      setIgHashtags((pack.instagram?.hashtags || []).map((h) => h.replace(/^#/, "")).join(", "));
+      setIgHashtags((pack.instagram?.hashtags || []).map((h: string) => h.replace(/^#/, "")).join(", "));
+      // Instagram Reels
+      setIgReelsFirstLine(pack.instagram_reels?.first_line || pack.instagram?.first_line || "");
+      setIgReelsCaption(pack.instagram_reels?.caption || pack.instagram?.caption || "");
+      setIgReelsHashtags((pack.instagram_reels?.hashtags || pack.instagram?.hashtags || []).map((h: string) => h.replace(/^#/, "")).join(", "));
+      setIgReelsAudioName(pack.instagram_reels?.audio_name || "");
+      setIgReelsCoverText(pack.instagram_reels?.cover_text || "");
       setIgPublishCaption(null);
       setPinnedComment(pack.pinned_comment || "");
       setSeoDirty(false);
@@ -1832,6 +2095,19 @@ export const StudioWorkspace: React.FC<Props> = ({
         .map((t) => t.trim())
         .filter(Boolean),
     },
+    youtube_shorts: {
+      title: ytShortsTitle,
+      description: ytShortsDesc,
+      tags: ytShortsTags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+      hashtags: ytShortsHashtags
+        .split(/[\s,]+/)
+        .map((h) => h.replace(/^#/, "").trim())
+        .filter(Boolean)
+        .slice(0, 3),
+    },
     instagram: {
       first_line: igFirstLine,
       caption: igCaption,
@@ -1840,6 +2116,17 @@ export const StudioWorkspace: React.FC<Props> = ({
         .map((h) => h.replace(/^#/, "").trim())
         .filter(Boolean)
         .slice(0, 5),
+    },
+    instagram_reels: {
+      first_line: igReelsFirstLine,
+      caption: igReelsCaption,
+      hashtags: igReelsHashtags
+        .split(/[\s,]+/)
+        .map((h) => h.replace(/^#/, "").trim())
+        .filter(Boolean)
+        .slice(0, 5),
+      audio_name: igReelsAudioName,
+      cover_text: igReelsCoverText,
     },
     pinned_comment: pinnedComment,
   });
@@ -1910,7 +2197,8 @@ export const StudioWorkspace: React.FC<Props> = ({
   );
 
   const handleInstagramPublish = async () => {
-    if (!activeJob?.has_video) {
+    const jobId = activeJob?.id || studioJobId;
+    if (!jobId || !hasFinalVideo) {
       notify("Render the video in Layer 03 before publishing an Instagram Reel.", "err");
       return;
     }
@@ -1920,12 +2208,12 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     setBusyAction("instagram_publish");
     try {
-      const caption = igPublishCaption ?? buildInstagramCaption(igFirstLine, igCaption, igHashtags);
+      const caption = igPublishCaption ?? buildInstagramCaption(igFirstLine, igCaption, igHashtags, igReelsFirstLine, igReelsCaption, igReelsHashtags);
       const result =
         igPublishMode === "now"
-          ? await api.instagramPublishNow({ job_id: activeJob.id, caption, channel_id: channelId })
+          ? await api.instagramPublishNow({ job_id: jobId, caption, channel_id: channelId })
           : await api.instagramSchedule({
-              job_id: activeJob.id,
+              job_id: jobId,
               caption,
               channel_id: channelId,
               scheduled_at: igScheduledAt,
@@ -2030,9 +2318,10 @@ export const StudioWorkspace: React.FC<Props> = ({
   };
 
   const isRunning = activeJob?.status === "running" || activeJob?.status === "queued";
-  const fullIgCaption = buildInstagramCaption(igFirstLine, igCaption, igHashtags);
+  const fullIgCaption = buildInstagramCaption(igFirstLine, igCaption, igHashtags, igReelsFirstLine, igReelsCaption, igReelsHashtags);
 
   const resolvedThumbUrl = thumbUrl || activeJob?.thumbnail_url || "";
+  const outputVideoUrl = customVideoUrl || stitchResultUrl || (activeJob?.has_video ? activeJob.video_url || "" : "");
 
   return (
     <div>
@@ -2454,7 +2743,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           const localDone =
             (st.num === 1 && scenes.length > 0) ||
             (st.num === 2 && (voiceovers.length > 0 || isCustomVo)) ||
-            (st.num === 3 && Boolean(activeJob?.has_video || blueprint?.shots?.length)) ||
+            (st.num === 3 && Boolean(hasFinalVideo || blueprint?.shots?.length)) ||
             (st.num === 4 && Boolean(resolvedThumbUrl || activeJob?.has_video)) ||
             (st.num === 5 && Boolean(ytTitle || igFirstLine));
           const effectiveStatus = layerStatus !== "pending" ? layerStatus : localDone ? "done" : "pending";
@@ -3125,6 +3414,11 @@ export const StudioWorkspace: React.FC<Props> = ({
             className="hero"
             title="Layer 02 · Voiceover & Cast Timing"
             sub="Choose ElevenLabs API, Edge-TTS, or upload a custom voiceover (.mp3/.wav) aligned with Groq whisper-large-v3-turbo."
+            right={
+              <Btn variant="ghost" sm onClick={refreshGlobalCast} disabled={busyAction !== "" || isRunning} title="Reload Cast Studio roster (voice profiles) into Voice Lab speaker dropdowns">
+                {busyAction === "sync_cast" ? <Spinner /> : "Sync Cast Studio"}
+              </Btn>
+            }
           >
             <div className="row" style={{ flexWrap: "wrap", gap: 12 }}>
               <div>
@@ -3294,6 +3588,175 @@ export const StudioWorkspace: React.FC<Props> = ({
 
       {/* ============================================================ LAYER 03 */}
       {step === 3 && (
+        <>
+        <Card
+          className="hero"
+          title="Layer 03 · Render Mode"
+          sub="Standard 3D render, the External Clips Stitcher, or upload a finished custom MP4 as this job's final video."
+          style={{ marginBottom: 14 }}
+        >
+          <div className="row-between" style={{ flexWrap: "wrap", gap: 12 }}>
+            <div className="toggle" role="tablist" aria-label="Layer 3 Render Mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={layer3Mode === "standard"}
+                className={layer3Mode === "standard" ? "active" : ""}
+                onClick={() => setLayer3Mode("standard")}
+              >
+                Standard Render
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={layer3Mode === "stitcher"}
+                className={layer3Mode === "stitcher" ? "active" : ""}
+                onClick={() => setLayer3Mode("stitcher")}
+              >
+                External Clips Stitcher
+              </button>
+            </div>
+            <div
+              className={`dropzone${customVideoDragOver ? " drag" : ""}`}
+              style={{ padding: "10px 16px", flex: "1 1 280px", maxWidth: 460 }}
+              onClick={() => customVideoInputRef.current?.click()}
+              onDragOver={(e) => { e.preventDefault(); setCustomVideoDragOver(true); }}
+              onDragLeave={() => setCustomVideoDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setCustomVideoDragOver(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file) void handleUploadCustomVideoFile(file);
+              }}
+              title="Upload a finished .mp4 to use as the final video"
+            >
+              {busyAction === "custom_video" ? <Spinner /> : "Upload Custom Video (.mp4)"}
+              <div className="tiny">Drop a finished video here or click to choose — it becomes the final video and unlocks Publish.</div>
+            </div>
+            <input
+              ref={customVideoInputRef}
+              type="file"
+              accept=".mp4,.mov,.mkv,.webm,video/mp4"
+              style={{ display: "none" }}
+              onChange={handleCustomVideoInput}
+            />
+          </div>
+          {customVideoError && (
+            <div className="tiny" role="alert" style={{ color: "var(--bad)", marginTop: 8 }}>{customVideoError}</div>
+          )}
+          {customVideoUrl && (
+            <div style={{ marginTop: 12 }}>
+              <Pill tone="ok">Custom video attached ✓ SEO & Publish unlocked</Pill>
+              <div className="preview-frame" style={{ aspectRatio: "9 / 16", width: "100%", maxWidth: 320, margin: "10px auto 0", maxHeight: "none" }}>
+                <video src={`${customVideoUrl}?v=${videoBust}`} controls playsInline style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+              </div>
+            </div>
+          )}
+
+          {layer3Mode === "stitcher" && (
+            <div style={{ marginTop: 14, display: "grid", gap: 12 }}>
+              <div
+                className={`dropzone${stitchDragOver ? " drag" : ""}`}
+                onClick={() => stitchClipInputRef.current?.click()}
+                onDragOver={(e) => { e.preventDefault(); setStitchDragOver(true); }}
+                onDragLeave={() => setStitchDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setStitchDragOver(false);
+                  if (e.dataTransfer.files.length) void handleUploadExternalClips(e.dataTransfer.files);
+                }}
+              >
+                <strong>Drag &amp; drop .mp4 clips here</strong>
+                <div className="tiny" style={{ marginTop: 4 }}>
+                  or click to choose multiple clips for the active job. Clips are normalized to 1080×1920 @ 30fps and stitched in list order.
+                </div>
+                {stitchUploadProgress && <div className="tiny" style={{ marginTop: 8 }}>{stitchUploadProgress}</div>}
+              </div>
+              <input
+                ref={stitchClipInputRef}
+                type="file"
+                accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,video/*"
+                multiple
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  if (e.target.files?.length) void handleUploadExternalClips(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+
+              {externalClips.length === 0 ? (
+                <Empty>No external clips uploaded yet for this job.</Empty>
+              ) : (
+                <div style={{ display: "grid", gap: 8 }}>
+                  {externalClips.map((clip, idx) => (
+                    <div key={clip.localId} className="row-between" style={{ gap: 8, padding: "8px 10px", border: "1px solid var(--line)", borderRadius: 10, flexWrap: "wrap" }}>
+                      <div className="row" style={{ gap: 8, minWidth: 0, flexWrap: "wrap" }}>
+                        <strong style={{ minWidth: 28 }}>#{idx + 1}</strong>
+                        <span style={{ fontSize: 13, fontWeight: 600, wordBreak: "break-all" }}>{clip.filename}</span>
+                        <span className="tiny">
+                          {clip.duration ? `${fmtTime(clip.duration)} · ` : ""}
+                          {clip.width && clip.height ? `${clip.width}×${clip.height} · ` : ""}
+                          {clip.size_bytes ? `${(clip.size_bytes / 1024 / 1024).toFixed(1)} MB · ` : ""}
+                          {clip.has_audio ? "audio" : "no audio"}
+                        </span>
+                      </div>
+                      <div className="row" style={{ gap: 6 }}>
+                        <Btn variant="ghost" sm disabled={stitchBusy || idx === 0} onClick={() => moveExternalClip(idx, -1)} title="Move clip up" aria-label={`Move ${clip.filename} up`}>↑</Btn>
+                        <Btn variant="ghost" sm disabled={stitchBusy || idx === externalClips.length - 1} onClick={() => moveExternalClip(idx, 1)} title="Move clip down" aria-label={`Move ${clip.filename} down`}>↓</Btn>
+                        <Btn variant="danger" sm disabled={stitchBusy} onClick={() => removeExternalClip(clip.localId)} title="Remove clip from stitch order" aria-label={`Remove ${clip.filename}`}>✕</Btn>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="row" style={{ flexWrap: "wrap", gap: 16, alignItems: "flex-end" }}>
+                <label className="row" style={{ gap: 6, fontSize: 13, cursor: "pointer" }}>
+                  <input type="checkbox" checked={stitchWatermarkCrop} onChange={(e) => setStitchWatermarkCrop(e.target.checked)} style={{ width: "auto" }} />
+                  Watermark Crop (8%)
+                </label>
+                <label className="row" style={{ gap: 6, fontSize: 13, cursor: "pointer" }}>
+                  <input type="checkbox" checked={stitchBurnSubtitles} onChange={(e) => setStitchBurnSubtitles(e.target.checked)} style={{ width: "auto" }} />
+                  Burn Whisper Subtitles
+                </label>
+                <Field label="Clip Audio Volume">
+                  <input type="number" min={0} max={1} step={0.01} value={stitchClipVolume} onChange={(e) => setStitchClipVolume(e.target.value)} style={{ width: 110 }} />
+                </Field>
+                <Field label="BGM Volume">
+                  <input type="number" min={0} max={1} step={0.01} value={stitchBgmVolume} onChange={(e) => setStitchBgmVolume(e.target.value)} style={{ width: 110 }} />
+                </Field>
+              </div>
+
+              <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <Btn
+                  variant="primary"
+                  onClick={handleStitchClips}
+                  disabled={stitchBusy || externalClips.length === 0 || isRunning}
+                >
+                  {stitchBusy ? <Spinner /> : "Stitch & Render Final Short"}
+                </Btn>
+                <Pill>{externalClips.length} clip{externalClips.length === 1 ? "" : "s"} queued</Pill>
+                {stitchResultUrl && <Pill tone="ok">Final Short ready ✓</Pill>}
+              </div>
+
+              {stitchError && (
+                <div className="tiny" role="alert" style={{ color: "var(--bad)" }}>{stitchError}</div>
+              )}
+
+              {stitchResultUrl && (
+                <div>
+                  <div className="preview-frame" style={{ aspectRatio: "9 / 16", width: "100%", maxWidth: 360, margin: "0 auto", maxHeight: "none" }}>
+                    <video src={`${stitchResultUrl}?v=${videoBust}`} controls playsInline style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+                  </div>
+                  <div className="row" style={{ justifyContent: "center", marginTop: 10 }}>
+                    <Btn variant="primary" sm onClick={() => setStep(5)}>Next: Publish / SEO →</Btn>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+        {layer3Mode === "standard" && (
         <div className="split-inspector">
           {/* Left Main Column: Compact Director Bar, Shot Strip + Selected Shot Editor, Visual Assets */}
           <div style={{ display: "grid", gap: "var(--sp-4)", minWidth: 0 }}>
@@ -3728,18 +4191,20 @@ export const StudioWorkspace: React.FC<Props> = ({
             </Card>
 
             {/* Rendered MP4 Output Card (shown compactly once rendered) */}
-            {(activeJob?.has_video && activeJob.video_url) || isRunning ? (
+            {(outputVideoUrl) || isRunning ? (
               <Card
                 title="Rendered 3D Video Output"
                 right={
-                  activeJob?.has_video && activeJob.video_url ? (
+                  outputVideoUrl ? (
                     <div className="row" style={{ gap: 6 }}>
-                      <a className="btn btn-ghost btn-sm" href={activeJob.video_url} download>
+                      <a className="btn btn-ghost btn-sm" href={outputVideoUrl} download>
                         Download MP4
                       </a>
-                      <Btn variant="ghost" sm onClick={() => onOpenEditor(activeJob.id)}>
-                        Frame Editor
-                      </Btn>
+                      {activeJob && (
+                        <Btn variant="ghost" sm onClick={() => onOpenEditor(activeJob.id)}>
+                          Frame Editor
+                        </Btn>
+                      )}
                       <Btn variant="primary" sm onClick={() => setStep(4)}>
                         Next: Thumbnail →
                       </Btn>
@@ -3757,9 +4222,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                         : { aspectRatio: "9 / 16", width: "100%", maxWidth: 360, margin: "0 auto", maxHeight: "none" }
                   }
                 >
-                  {activeJob?.has_video && activeJob.video_url ? (
+                  {outputVideoUrl ? (
                     <video
-                      src={`${activeJob.video_url}?v=${videoBust}`}
+                      src={`${outputVideoUrl}?v=${videoBust}`}
                       controls
                       playsInline
                       style={{ width: "100%", height: "100%", objectFit: "contain" }}
@@ -3932,6 +4397,8 @@ export const StudioWorkspace: React.FC<Props> = ({
             </Card>
           </div>
         </div>
+        )}
+        </>
       )}
 
       {/* ============================================================ LAYER 04 */}
@@ -3971,7 +4438,7 @@ export const StudioWorkspace: React.FC<Props> = ({
               <Btn
                 variant="primary"
                 onClick={handleGenerateThumbnail}
-                disabled={busyAction !== "" || isRunning || !activeJob?.has_video}
+                disabled={busyAction !== "" || isRunning || !hasFinalVideo}
               >
                 {busyAction === "thumbnail" ? <Spinner /> : resolvedThumbUrl ? "Re-generate Thumbnail" : "Generate Thumbnail"}
               </Btn>
@@ -3985,7 +4452,7 @@ export const StudioWorkspace: React.FC<Props> = ({
               </Btn>
             </div>
 
-            {!activeJob?.has_video && (
+            {!hasFinalVideo && (
               <div className="tiny" style={{ marginTop: 12 }}>
                 Render Layer 03 first so Layer 04 can extract a frame from <code>final.mp4</code>.
               </div>
@@ -4031,13 +4498,21 @@ export const StudioWorkspace: React.FC<Props> = ({
                   </Btn>
                 )}
                 <Btn
+                  variant="ghost"
+                  sm
+                  onClick={handleGenerateSeo}
+                  disabled={busyAction !== "" || isRunning || (scenes.length === 0 && !hasFinalVideo)}
+                >
+                  {busyAction === "seo" ? <Spinner /> : "Regenerate SEO"}
+                </Btn>
+                <Btn
                   variant="primary"
                   onClick={handleGenerateSeo}
-                  disabled={busyAction !== "" || isRunning || scenes.length === 0}
+                  disabled={busyAction !== "" || isRunning || (scenes.length === 0 && !hasFinalVideo)}
                 >
                   {busyAction === "seo" ? <Spinner /> : "Generate SEO & Captions"}
                 </Btn>
-                {activeJob?.has_video && (
+                {hasFinalVideo && (
                   <Btn
                     variant="ok"
                     onClick={() => setShowPublishModal(true)}
@@ -4058,7 +4533,44 @@ export const StudioWorkspace: React.FC<Props> = ({
                   : "Re-routes pending YouTube/Instagram schedule rows"}
               </span>
             </div>
-            <div className="grid-2">
+            <div
+              className={`dropzone${customVideoDragOverPublish ? " drag" : ""}`}
+              style={{ padding: "12px 16px", marginBottom: 14 }}
+              onClick={() => customVideoPublishInputRef.current?.click()}
+              onDragOver={(e) => { e.preventDefault(); setCustomVideoDragOverPublish(true); }}
+              onDragLeave={() => setCustomVideoDragOverPublish(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setCustomVideoDragOverPublish(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file) void handleUploadCustomVideoFile(file);
+              }}
+              title="Upload a finished .mp4 to use as the final video"
+            >
+              {busyAction === "custom_video" ? <Spinner /> : "Upload Custom Video (.mp4)"}
+              <div className="tiny" style={{ marginTop: 2 }}>
+                Drop a finished video here or click to choose — it attaches as the final video and unlocks Publish / Regenerate SEO, no Layer 1–3 render needed.
+              </div>
+            </div>
+            <input
+              ref={customVideoPublishInputRef}
+              type="file"
+              accept=".mp4,.mov,.mkv,.webm,video/mp4"
+              style={{ display: "none" }}
+              onChange={handleCustomVideoInput}
+            />
+            {customVideoError && (
+              <div className="tiny" role="alert" style={{ color: "var(--bad)", marginBottom: 12 }}>{customVideoError}</div>
+            )}
+            {outputVideoUrl && (
+              <div style={{ marginBottom: 14 }}>
+                <Pill tone="ok">Final video ready ✓</Pill>
+                <div className="preview-frame" style={{ aspectRatio: "9 / 16", width: "100%", maxWidth: 300, margin: "10px auto 0", maxHeight: "none" }}>
+                  <video src={`${outputVideoUrl}?v=${videoBust}`} controls playsInline style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+                </div>
+              </div>
+            )}
+            <div className="grid-3">
               <div>
                 <div className="copy-card-head">
                   <label className="field" style={{ margin: 0 }}>
@@ -4110,6 +4622,77 @@ export const StudioWorkspace: React.FC<Props> = ({
                     setSeoDirty(true);
                   }}
                   placeholder="office comedy, 3d animation, hinglish shorts, bunty"
+                />
+              </div>
+
+              <div>
+                <div className="copy-card-head">
+                  <label className="field" style={{ margin: 0 }}>
+                    YouTube Shorts Title ({ytShortsTitle.length}/70)
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("yt_shorts_title", ytShortsTitle, "YouTube Shorts title")} disabled={!ytShortsTitle}>
+                    {copiedKey === "yt_shorts_title" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={ytShortsTitle}
+                  onChange={(e) => {
+                    setYtShortsTitle(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="Bunty NEVER Outshines Boss! #Shorts #Office"
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    YouTube Shorts Description
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("yt_shorts_desc", ytShortsDesc, "YouTube Shorts description")} disabled={!ytShortsDesc}>
+                    {copiedKey === "yt_shorts_desc" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <textarea
+                  rows={3}
+                  value={ytShortsDesc}
+                  onChange={(e) => {
+                    setYtShortsDesc(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="2-3 lines + CTA + 3 hashtags"
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    YouTube Shorts Tags (comma-separated)
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("yt_shorts_tags", ytShortsTags, "YouTube Shorts tags")} disabled={!ytShortsTags}>
+                    {copiedKey === "yt_shorts_tags" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={ytShortsTags}
+                  onChange={(e) => {
+                    setYtShortsTags(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="office comedy, 3d animation, hinglish shorts"
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    YouTube Shorts Hashtags (3 focused)
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("yt_shorts_hashtags", ytShortsHashtags, "YouTube Shorts hashtags")} disabled={!ytShortsHashtags}>
+                    {copiedKey === "yt_shorts_hashtags" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={ytShortsHashtags}
+                  onChange={(e) => {
+                    setYtShortsHashtags(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="shorts, officecomedy, hinglish"
                 />
               </div>
 
@@ -4199,39 +4782,112 @@ export const StudioWorkspace: React.FC<Props> = ({
                 />
               </div>
             </div>
-          </Card>
-          <Card
-            title="Instagram Reels"
-            sub={`Publish the rendered video for ${channelPresets[channelId]?.label || channelId}, or schedule it locally in IST.`}
-          >
-            <div className="row-between" style={{ gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
-              {jobChannelSelect}
-              <span className="tiny">
-                {busyAction === "channel"
-                  ? "Re-routing pending uploads…"
-                  : activeJob?.published || activeJob?.status === "published"
-                    ? "Published · channel locked"
-                    : "Re-routes pending YouTube/Instagram schedule rows"}
-              </span>
-            </div>
-            <div className="copy-card-head">
-              <label className="field" style={{ margin: 0 }}>Reel Caption ({(igPublishCaption ?? fullIgCaption).length}/2,200)</label>
-            </div>
-            <textarea
-              rows={5}
-              maxLength={2200}
-              value={(igPublishCaption ?? fullIgCaption).slice(0, 2200)}
-              onChange={(event) => setIgPublishCaption(event.target.value)}
-              placeholder="Generate the Instagram Caption Writer pack or write a caption…"
-            />
-            <div className="row" style={{ gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-              <Btn
-                variant={igPublishMode === "now" ? "primary" : "ghost"}
-                sm
-                onClick={() => setIgPublishMode("now")}
-              >
-                Publish Now
-              </Btn>
+
+            <div className="grid-2" style={{ marginTop: 16 }}>
+              <div>
+                <div className="copy-card-head">
+                  <label className="field" style={{ margin: 0 }}>
+                    Instagram Reels First Line (hook ≤125 chars)
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("ig_reels_first", igReelsFirstLine, "Instagram Reels first line")} disabled={!igReelsFirstLine}>
+                    {copiedKey === "ig_reels_first" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={igReelsFirstLine}
+                  onChange={(e) => {
+                    setIgReelsFirstLine(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="Boss ke saamne smart banna mehenga pad gaya..."
+                  maxLength={125}
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    Instagram Reels Caption
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("ig_reels_cap", igReelsCaption, "Instagram Reels caption")} disabled={!igReelsCaption}>
+                    {copiedKey === "ig_reels_cap" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <textarea
+                  rows={3}
+                  value={igReelsCaption}
+                  onChange={(e) => {
+                    setIgReelsCaption(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="Engaging body + CTA question"
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    Instagram Reels Hashtags (5 focused)
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("ig_reels_tags", igReelsHashtags, "Instagram Reels hashtags")} disabled={!igReelsHashtags}>
+                    {copiedKey === "ig_reels_tags" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={igReelsHashtags}
+                  onChange={(e) => {
+                    setIgReelsHashtags(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="officehumor, 3danimation, hinglishreels, viralshorts, comedy"
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    Instagram Reels Audio Name
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("ig_reels_audio", igReelsAudioName, "Instagram Reels audio")} disabled={!igReelsAudioName}>
+                    {copiedKey === "ig_reels_audio" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={igReelsAudioName}
+                  onChange={(e) => {
+                    setIgReelsAudioName(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="Trending audio name (optional)"
+                />
+
+                <div className="copy-card-head" style={{ marginTop: 14 }}>
+                  <label className="field" style={{ margin: 0 }}>
+                    Instagram Reels Cover Text (≤50 chars)
+                  </label>
+                  <Btn variant="ghost" sm onClick={() => copyText("ig_reels_cover", igReelsCoverText, "Instagram Reels cover")} disabled={!igReelsCoverText}>
+                    {copiedKey === "ig_reels_cover" ? "Copied!" : "Copy"}
+                  </Btn>
+                </div>
+                <input
+                  value={igReelsCoverText}
+                  onChange={(e) => {
+                    setIgReelsCoverText(e.target.value);
+                    setSeoDirty(true);
+                  }}
+                  placeholder="BUNTY VS BOSS"
+                  maxLength={50}
+                />
+              </div>
+
+              <div>
+                <div className="copy-card-head">
+                  <label className="field" style={{ margin: 0 }}>
+                    Instagram Reels
+                  </label>
+                  <Btn
+                    variant="ghost"
+                    sm
+                    onClick={() => copyText("ig_publish_all", igPublishCaption || fullIgCaption, "full Instagram publish caption")}
+                    disabled={!(igPublishCaption || fullIgCaption)}
+                  >
+                    {copiedKey === "ig_publish_all" ? "Copied!" : "Copy Full Caption"}
+                  </Btn>
+                </div>
               <Btn
                 variant={igPublishMode === "schedule" ? "primary" : "ghost"}
                 sm
@@ -4253,13 +4909,14 @@ export const StudioWorkspace: React.FC<Props> = ({
               <Btn
                 variant="ok"
                 onClick={handleInstagramPublish}
-                disabled={!activeJob?.has_video || busyAction !== "" || (igPublishMode === "schedule" && !igScheduledAt)}
+                disabled={!hasFinalVideo || busyAction !== "" || (igPublishMode === "schedule" && !igScheduledAt)}
               >
                 {busyAction === "instagram_publish" ? <Spinner /> : igPublishMode === "now" ? "Publish Reel" : "Schedule Reel"}
               </Btn>
             </div>
-            {!activeJob?.has_video && (
-              <div className="tiny" style={{ marginTop: 8 }}>Render Layer 03 before publishing.</div>
+          </div>
+          {!hasFinalVideo && (
+              <div className="tiny" style={{ marginTop: 8 }}>Render Layer 03 or upload a custom video above before publishing.</div>
             )}
             <div style={{ marginTop: 20 }}>
               <div className="row-between" style={{ marginBottom: 8 }}>
