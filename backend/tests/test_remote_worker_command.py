@@ -67,3 +67,147 @@ def test_default_compute_mode_is_cpu():
 def test_worker_compute_mode_defaults_to_cpu():
     assert worker_client.worker_compute_mode(None) in ("cpu", "gpu")
     assert worker_client.worker_compute_mode(None) == "cpu"
+
+
+# --- Colab worker route alignment (POST /render, GET /render/{job_id}, GET /render/{job_id}/result)
+
+
+class _FakeResponse:
+    def __init__(self, status_code=200, json_data=None, text=""):
+        self.status_code = status_code
+        self._json_data = json_data
+        self.text = text
+
+    def json(self):
+        if self._json_data is None:
+            raise ValueError("no json")
+        return self._json_data
+
+
+class _FakeStreamResponse:
+    def __init__(self, chunks):
+        self.status_code = 200
+        self._chunks = chunks
+
+    def read(self):
+        return b"".join(self._chunks)
+
+    def iter_bytes(self, chunk_size=1024):
+        for chunk in self._chunks:
+            yield chunk
+
+
+class _FakeStreamContext:
+    def __init__(self, response):
+        self._response = response
+
+    def __enter__(self):
+        return self._response
+
+    def __exit__(self, *args):
+        return False
+
+
+class FakeHttpx:
+    """Records (method, url) calls and replays scripted responses in order."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = []
+
+    def _match(self, method, url):
+        for i, item in enumerate(self.script):
+            if item["method"] == method and url.startswith(item["url"]):
+                return self.script.pop(i)
+        raise AssertionError(f"No scripted response for {method} {url}; script={self.script}")
+
+    def post(self, url, **kwargs):
+        item = self._match("POST", url)
+        self.calls.append(("POST", url, kwargs))
+        return item["response"]
+
+    def get(self, url, **kwargs):
+        item = self._match("GET", url)
+        self.calls.append(("GET", url, kwargs))
+        return item["response"]
+
+    def stream(self, method, url, **kwargs):
+        item = self._match(method, url)
+        self.calls.append((method, url, kwargs))
+        return _FakeStreamContext(item["response"])
+
+
+def test_colab_client_never_uses_old_render_routes():
+    from backend.app.engines import colab_client
+
+    colab_src = Path(colab_client.__file__).read_text(encoding="utf-8")
+    assert "/render/start" not in colab_src
+    assert "/render/status/" not in colab_src
+    assert "/render/download/" not in colab_src
+
+    worker_src = (REPO_ROOT_PATH / "backend" / "app" / "api" / "routes" / "worker.py").read_text(encoding="utf-8")
+    assert '"/render/start"' not in worker_src
+    assert '"/render/status/' not in worker_src
+    assert '"/render/download/' not in worker_src
+
+
+def test_render_on_colab_uses_colab_worker_routes(tmp_path, monkeypatch):
+    import time
+
+    from backend.app.engines import colab_client
+
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+
+    base = "https://worker.example"
+    job_id = "job-123"
+    script = [
+        {
+            "method": "POST",
+            "url": f"{base}/render",
+            "response": _FakeResponse(200, {"ok": True, "job_id": job_id, "status": "queued"}),
+        },
+        {
+            "method": "GET",
+            "url": f"{base}/render/{job_id}",
+            "response": _FakeResponse(200, {"job_id": job_id, "status": "running"}),
+        },
+        {
+            "method": "GET",
+            "url": f"{base}/render/{job_id}",
+            "response": _FakeResponse(200, {"job_id": job_id, "status": "done"}),
+        },
+        {
+            "method": "GET",
+            "url": f"{base}/render/{job_id}/result",
+            "response": _FakeStreamResponse([b"x" * 1024] * 16),
+        },
+    ]
+    fake = FakeHttpx(script)
+    monkeypatch.setattr(colab_client, "httpx", fake)
+
+    props = tmp_path / "props.json"
+    props.write_text("{}")
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"RIFF-fake-audio")
+    out_mp4 = tmp_path / "out.mp4"
+
+    colab_client.render_on_colab(props, audio, out_mp4, url=base)
+
+    # Route sequence: POST /render (never /render/start), poll GET /render/{job_id}, download GET /render/{job_id}/result.
+    urls = [(m, u) for (m, u, _kwargs) in fake.calls]
+    assert ("POST", f"{base}/render") in urls
+    assert not any("/render/start" in u for (_m, u) in urls)
+    poll_urls = [u for (m, u) in urls if m == "GET" and u == f"{base}/render/{job_id}"]
+    assert set(poll_urls) == {f"{base}/render/{job_id}"}
+    assert len(poll_urls) >= 1
+    result_urls = [u for (m, u) in urls if m == "GET" and u.endswith("/result")]
+    assert result_urls == [f"{base}/render/{job_id}/result"]
+
+    # Start request is multipart with props + audio and form fields scale/concurrency.
+    start_call = [c for c in fake.calls if c[0] == "POST"][0]
+    assert set(start_call[2]["files"].keys()) == {"props", "audio"}
+    assert start_call[2]["data"] == {"scale": "1.0", "concurrency": "0"}
+
+    assert out_mp4.is_file()
+    assert out_mp4.stat().st_size >= 10_000
+    assert out_mp4.read_bytes() == b"x" * 16384

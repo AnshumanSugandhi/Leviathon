@@ -167,7 +167,11 @@ export function createActorMaterial(tex: THREE.CanvasTexture, renderHeight: numb
   return cardShade(mat);
 }
 
+const contactBlobMatCache = new Map<string, THREE.MeshBasicMaterial>();
+
 export function createContactBlobMaterial(light: "day" | "golden" | "night"): THREE.MeshBasicMaterial {
+  const hit = contactBlobMatCache.get(light);
+  if (hit) return hit;
   const [r, g, b] = LIGHTS[light].blob;
   const hex =
     "#" +
@@ -180,7 +184,9 @@ export function createContactBlobMaterial(light: "day" | "golden" | "night"): TH
   fxContact(new Pen(cv.getContext("2d")!), hex);
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return blobMaterial(tex);
+  const mat = blobMaterial(tex);
+  contactBlobMatCache.set(light, mat);
+  return mat;
 }
 
 export { NOINK };

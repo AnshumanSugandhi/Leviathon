@@ -57,6 +57,23 @@ function getToonGradient(): THREE.DataTexture {
   return tex;
 }
 
+const geometryCache = new Map<string, THREE.BufferGeometry>();
+function cachedGeometry<T extends THREE.BufferGeometry>(key: string, make: () => T): T {
+  const hit = geometryCache.get(key) as T | undefined;
+  if (hit) return hit;
+  const geo = make();
+  geometryCache.set(key, geo);
+  return geo;
+}
+const materialCache = new Map<string, THREE.Material>();
+function cachedMaterial<T extends THREE.Material>(key: string, make: () => T): T {
+  const hit = materialCache.get(key) as T | undefined;
+  if (hit) return hit;
+  const mat = make();
+  materialCache.set(key, mat);
+  return mat;
+}
+
 function hashSeed(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -551,11 +568,6 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   const walkOffsetX = action === "walk" && isOpenWalkAnchor ? (t - 0.5) * 1.6 : 0;
   const worldX = position[0] + walkOffsetX;
 
-  const disposables: Array<{ dispose: () => void }> = [];
-  const track = <T extends { dispose: () => void }>(res: T): T => {
-    disposables.push(res);
-    return res;
-  };
   const noink = (obj: THREE.Object3D) => {
     obj.layers.set(NOINK);
     return obj;
@@ -567,10 +579,10 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
 
   // Soft ground contact shadow blob at y = 0.015
   const shadowTex = contactShadowTexture();
-  const shadowMat = track(
+  const shadowMat = cachedMaterial(`basicmap:${shadowTex.uuid}`, () =>
     new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, toneMapped: false }),
   );
-  const shadowGeo = track(new THREE.PlaneGeometry(1.15, 0.78));
+  const shadowGeo = cachedGeometry("PlaneGeometry|1.15, 0.78", () => new THREE.PlaneGeometry(1.15, 0.78));
   const shadowMesh = noink(new THREE.Mesh(shadowGeo, shadowMat));
   shadowMesh.rotation.x = -Math.PI / 2;
   shadowMesh.position.set(0, 0.015, 0);
@@ -635,22 +647,22 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   root.add(bodyGroup);
 
   // Materials
-  const outfitMat = track(new THREE.MeshToonMaterial({ color: outfitHex, gradientMap: toonGrad }));
-  const accentMat = track(new THREE.MeshToonMaterial({ color: accentHex, gradientMap: toonGrad }));
-  const pantsMat = track(new THREE.MeshToonMaterial({ color: "#2a3142", gradientMap: toonGrad }));
-  const shoeMat = track(new THREE.MeshToonMaterial({ color: INK_HEX, gradientMap: toonGrad }));
-  const collarMat = track(new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: toonGrad }));
-  const handMat = track(new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false }));
-  const whiteHeadMat = track(new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false }));
-  const outlineMat = track(
+  const outfitMat = cachedMaterial(`toon:${outfitHex}`, () => new THREE.MeshToonMaterial({ color: outfitHex, gradientMap: toonGrad }));
+  const accentMat = cachedMaterial(`toon:${accentHex}`, () => new THREE.MeshToonMaterial({ color: accentHex, gradientMap: toonGrad }));
+  const pantsMat = cachedMaterial("toon:#2a3142", () => new THREE.MeshToonMaterial({ color: "#2a3142", gradientMap: toonGrad }));
+  const shoeMat = cachedMaterial(`toon:${INK_HEX}`, () => new THREE.MeshToonMaterial({ color: INK_HEX, gradientMap: toonGrad }));
+  const collarMat = cachedMaterial("toon:#ffffff", () => new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: toonGrad }));
+  const handMat = cachedMaterial("basic:#ffffff", () => new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false }));
+  const whiteHeadMat = cachedMaterial("basic:#ffffff", () => new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false }));
+  const outlineMat = cachedMaterial(`basicback:${INK_HEX}`, () =>
     new THREE.MeshBasicMaterial({ color: INK_HEX, side: THREE.BackSide, toneMapped: false }),
   );
-  const hairMat = track(new THREE.MeshToonMaterial({ color: hairHex, gradientMap: toonGrad }));
-  const inkSolidMat = track(new THREE.MeshToonMaterial({ color: INK_HEX, gradientMap: toonGrad }));
+  const hairMat = cachedMaterial(`toon:${hairHex}`, () => new THREE.MeshToonMaterial({ color: hairHex, gradientMap: toonGrad }));
+  const inkSolidMat = cachedMaterial(`toon:${INK_HEX}`, () => new THREE.MeshToonMaterial({ color: INK_HEX, gradientMap: toonGrad }));
 
   // 3D Legs + Rounded Shoes touching y = 0
-  const legGeo = track(new THREE.CapsuleGeometry(0.09, 0.28, 6, 14));
-  const shoeGeo = track(new THREE.SphereGeometry(0.11, 16, 12));
+  const legGeo = cachedGeometry("CapsuleGeometry|0.09, 0.28, 6, 14", () => new THREE.CapsuleGeometry(0.09, 0.28, 6, 14));
+  const shoeGeo = cachedGeometry("SphereGeometry|0.11, 16, 12", () => new THREE.SphereGeometry(0.11, 16, 12));
   for (const [side, swing] of [
     [-1, walkSwing],
     [1, -walkSwing],
@@ -680,7 +692,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   torsoGroup.position.y = 0.92 + breathe;
   bodyGroup.add(torsoGroup);
 
-  const torsoGeo = track(new THREE.CapsuleGeometry(0.275, 0.38, 10, 24));
+  const torsoGeo = cachedGeometry("CapsuleGeometry|0.275, 0.38, 10, 24", () => new THREE.CapsuleGeometry(0.275, 0.38, 10, 24));
   const torsoMesh = noink(new THREE.Mesh(torsoGeo, outfitMat));
   torsoMesh.scale.set(1.06, 1.0, 0.86);
   torsoMesh.castShadow = true;
@@ -690,12 +702,12 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   // Wardrobe Torso Details (tshirt / shirt / coat / hoodie) + Tie / Lanyard
   if (outfitStyle === "coat") {
     // Open suit lapels + inner crisp white shirt V-panel + subtle hem
-    const shirtFrontGeo = track(new THREE.BoxGeometry(0.16, 0.42, 0.04));
+    const shirtFrontGeo = cachedGeometry("BoxGeometry|0.16, 0.42, 0.04", () => new THREE.BoxGeometry(0.16, 0.42, 0.04));
     const shirtFront = noink(new THREE.Mesh(shirtFrontGeo, collarMat));
     shirtFront.position.set(0, 0.12, 0.225);
     torsoGroup.add(shirtFront);
 
-    const lapelGeo = track(new THREE.BoxGeometry(0.085, 0.38, 0.045));
+    const lapelGeo = cachedGeometry("BoxGeometry|0.085, 0.38, 0.045", () => new THREE.BoxGeometry(0.085, 0.38, 0.045));
     for (const side of [-1, 1]) {
       const lapel = noink(new THREE.Mesh(lapelGeo, outfitMat));
       lapel.position.set(side * 0.11, 0.14, 0.232);
@@ -703,33 +715,33 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
       lapel.castShadow = true;
       torsoGroup.add(lapel);
     }
-    const collarGeo = track(new THREE.TorusGeometry(0.145, 0.038, 10, 24));
+    const collarGeo = cachedGeometry("TorusGeometry|0.145, 0.038, 10, 24", () => new THREE.TorusGeometry(0.145, 0.038, 10, 24));
     const collarMesh = noink(new THREE.Mesh(collarGeo, collarMat));
     collarMesh.position.set(0, 0.31, 0.01);
     collarMesh.rotation.x = Math.PI / 2;
     torsoGroup.add(collarMesh);
   } else if (outfitStyle === "hoodie") {
     // Sculpted rolled hood rim around neck + kangaroo pocket + drawstrings
-    const hoodRimGeo = track(new THREE.TorusGeometry(0.21, 0.068, 12, 26));
+    const hoodRimGeo = cachedGeometry("TorusGeometry|0.21, 0.068, 12, 26", () => new THREE.TorusGeometry(0.21, 0.068, 12, 26));
     const hoodRim = noink(new THREE.Mesh(hoodRimGeo, outfitMat));
     hoodRim.position.set(0, 0.3, -0.02);
     hoodRim.rotation.x = Math.PI / 2 + 0.18;
     hoodRim.castShadow = true;
     torsoGroup.add(hoodRim);
 
-    const hoodBackGeo = track(new THREE.SphereGeometry(0.22, 16, 12));
+    const hoodBackGeo = cachedGeometry("SphereGeometry|0.22, 16, 12", () => new THREE.SphereGeometry(0.22, 16, 12));
     const hoodBack = noink(new THREE.Mesh(hoodBackGeo, outfitMat));
     hoodBack.position.set(0, 0.24, -0.17);
     hoodBack.scale.set(1.05, 0.72, 0.7);
     hoodBack.castShadow = true;
     torsoGroup.add(hoodBack);
 
-    const pocketGeo = track(new THREE.BoxGeometry(0.32, 0.16, 0.055));
+    const pocketGeo = cachedGeometry("BoxGeometry|0.32, 0.16, 0.055", () => new THREE.BoxGeometry(0.32, 0.16, 0.055));
     const pocket = noink(new THREE.Mesh(pocketGeo, outfitMat));
     pocket.position.set(0, -0.16, 0.225);
     torsoGroup.add(pocket);
 
-    const drawGeo = track(new THREE.CylinderGeometry(0.012, 0.012, 0.2, 8));
+    const drawGeo = cachedGeometry("CylinderGeometry|0.012, 0.012, 0.2, 8", () => new THREE.CylinderGeometry(0.012, 0.012, 0.2, 8));
     for (const side of [-1, 1]) {
       const draw = noink(new THREE.Mesh(drawGeo, accentMat));
       draw.position.set(side * 0.055, 0.15, 0.252);
@@ -737,13 +749,13 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
     }
   } else if (outfitStyle === "shirt") {
     // Crisp button-up collar + vertical placket + buttons
-    const collarGeo = track(new THREE.TorusGeometry(0.145, 0.04, 10, 24));
+    const collarGeo = cachedGeometry("TorusGeometry|0.145, 0.04, 10, 24", () => new THREE.TorusGeometry(0.145, 0.04, 10, 24));
     const collarMesh = noink(new THREE.Mesh(collarGeo, collarMat));
     collarMesh.position.set(0, 0.31, 0.01);
     collarMesh.rotation.x = Math.PI / 2;
     torsoGroup.add(collarMesh);
 
-    const btnGeo = track(new THREE.SphereGeometry(0.025, 10, 8));
+    const btnGeo = cachedGeometry("SphereGeometry|0.025, 10, 8", () => new THREE.SphereGeometry(0.025, 10, 8));
     for (const by of [0.18, 0.05, -0.08, -0.2]) {
       const btn = noink(new THREE.Mesh(btnGeo, accentMat));
       btn.position.set(0, by, 0.245);
@@ -751,7 +763,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
     }
   } else {
     // T-shirt crew neckline in accent or crisp white
-    const crewGeo = track(new THREE.TorusGeometry(0.145, 0.032, 10, 24));
+    const crewGeo = cachedGeometry("TorusGeometry|0.145, 0.032, 10, 24", () => new THREE.TorusGeometry(0.145, 0.032, 10, 24));
     const crewMesh = noink(new THREE.Mesh(crewGeo, accentMat));
     crewMesh.position.set(0, 0.305, 0.015);
     crewMesh.rotation.x = Math.PI / 2;
@@ -759,12 +771,12 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   }
 
   if (accessories.has("tie")) {
-    const knotGeo = track(new THREE.SphereGeometry(0.046, 12, 10));
+    const knotGeo = cachedGeometry("SphereGeometry|0.046, 12, 10", () => new THREE.SphereGeometry(0.046, 12, 10));
     const knot = noink(new THREE.Mesh(knotGeo, accentMat));
     knot.position.set(0, 0.255, 0.24);
     torsoGroup.add(knot);
 
-    const tieGeo = track(new THREE.BoxGeometry(0.075, 0.28, 0.03));
+    const tieGeo = cachedGeometry("BoxGeometry|0.075, 0.28, 0.03", () => new THREE.BoxGeometry(0.075, 0.28, 0.03));
     const tieMesh = noink(new THREE.Mesh(tieGeo, accentMat));
     tieMesh.position.set(0, 0.1, 0.248);
     tieMesh.castShadow = true;
@@ -772,26 +784,26 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   }
 
   if (accessories.has("lanyard")) {
-    const strapGeo = track(new THREE.TorusGeometry(0.19, 0.016, 8, 24));
+    const strapGeo = cachedGeometry("TorusGeometry|0.19, 0.016, 8, 24", () => new THREE.TorusGeometry(0.19, 0.016, 8, 24));
     const strap = noink(new THREE.Mesh(strapGeo, accentMat));
     strap.position.set(0, 0.18, 0.08);
     strap.rotation.set(Math.PI / 2.6, 0, 0);
     torsoGroup.add(strap);
 
-    const cardGeo = track(new THREE.BoxGeometry(0.11, 0.14, 0.02));
+    const cardGeo = cachedGeometry("BoxGeometry|0.11, 0.14, 0.02", () => new THREE.BoxGeometry(0.11, 0.14, 0.02));
     const card = noink(new THREE.Mesh(cardGeo, collarMat));
     card.position.set(0.04, -0.02, 0.255);
     torsoGroup.add(card);
 
-    const stripGeo = track(new THREE.BoxGeometry(0.09, 0.035, 0.024));
+    const stripGeo = cachedGeometry("BoxGeometry|0.09, 0.035, 0.024", () => new THREE.BoxGeometry(0.09, 0.035, 0.024));
     const strip = noink(new THREE.Mesh(stripGeo, accentMat));
     strip.position.set(0.04, 0.02, 0.258);
     torsoGroup.add(strip);
   }
 
   // 3D Tube Arms + Round Mitten Hands
-  const armGeo = track(new THREE.CapsuleGeometry(0.068, 0.28, 6, 12));
-  const handGeo = track(new THREE.SphereGeometry(0.095, 16, 12));
+  const armGeo = cachedGeometry("CapsuleGeometry|0.068, 0.28, 6, 12", () => new THREE.CapsuleGeometry(0.068, 0.28, 6, 12));
+  const handGeo = cachedGeometry("SphereGeometry|0.095, 16, 12", () => new THREE.SphereGeometry(0.095, 16, 12));
   for (const [ax, rot] of [
     [-0.31, leftArmRot],
     [0.31, rightArmRot],
@@ -823,7 +835,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   headGroup.position.set(0, 0.36, 0);
   neckGroup.add(headGroup);
 
-  const headGeo = track(new THREE.SphereGeometry(0.42, 32, 24));
+  const headGeo = cachedGeometry("SphereGeometry|0.42, 32, 24", () => new THREE.SphereGeometry(0.42, 32, 24));
   const headMesh = noink(new THREE.Mesh(headGeo, whiteHeadMat));
   headMesh.scale.set(1.0, 0.98, 0.96);
   headMesh.castShadow = true;
@@ -834,60 +846,58 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   headGroup.add(outlineMesh);
 
   const faceTex = faceTextureFor(actor.cast_id, expr, facing, frame, seed, isSpeaking, action);
-  const faceMat = track(
+  const faceMat = cachedMaterial(`basicmap:${faceTex.uuid}`, () =>
     new THREE.MeshBasicMaterial({ map: faceTex, transparent: true, depthWrite: false, toneMapped: false }),
   );
-  const faceGeo = track(
-    new THREE.SphereGeometry(0.426, 28, 20, Math.PI / 2 - 0.58, 1.16, Math.PI * 0.22, Math.PI * 0.56),
-  );
+  const faceGeo = cachedGeometry("SphereGeometry|0.426, 28, 20, Math.PI / 2 - 0.58, 1.16, Math.PI * 0.22, Math.PI * 0.56", () => new THREE.SphereGeometry(0.426, 28, 20, Math.PI / 2 - 0.58, 1.16, Math.PI * 0.22, Math.PI * 0.56));
   const faceMesh = noink(new THREE.Mesh(faceGeo, faceMat));
   faceMesh.scale.set(1.0, 0.98, 0.96);
   headGroup.add(faceMesh);
 
   // High-placed 3D Hair
   if (hairStyle === "short") {
-    const hg = track(new THREE.SphereGeometry(0.365, 24, 16));
+    const hg = cachedGeometry("SphereGeometry|0.365, 24, 16", () => new THREE.SphereGeometry(0.365, 24, 16));
     const hm = noink(new THREE.Mesh(hg, hairMat));
     hm.position.set(0, 0.28, -0.02);
     hm.scale.set(1.06, 0.54, 1.04);
     hm.castShadow = true;
     headGroup.add(hm);
   } else if (hairStyle === "bun") {
-    const hg = track(new THREE.SphereGeometry(0.365, 24, 16));
+    const hg = cachedGeometry("SphereGeometry|0.365, 24, 16", () => new THREE.SphereGeometry(0.365, 24, 16));
     const hm = noink(new THREE.Mesh(hg, hairMat));
     hm.position.set(0, 0.27, -0.02);
     hm.scale.set(1.06, 0.54, 1.04);
     hm.castShadow = true;
     headGroup.add(hm);
 
-    const bunGeo = track(new THREE.SphereGeometry(0.15, 18, 14));
+    const bunGeo = cachedGeometry("SphereGeometry|0.15, 18, 14", () => new THREE.SphereGeometry(0.15, 18, 14));
     const bunMesh = noink(new THREE.Mesh(bunGeo, hairMat));
     bunMesh.position.set(0, 0.45, -0.2);
     bunMesh.castShadow = true;
     headGroup.add(bunMesh);
   } else if (hairStyle === "slick") {
-    const hg = track(new THREE.SphereGeometry(0.37, 24, 16));
+    const hg = cachedGeometry("SphereGeometry|0.37, 24, 16", () => new THREE.SphereGeometry(0.37, 24, 16));
     const hm = noink(new THREE.Mesh(hg, hairMat));
     hm.position.set(0, 0.29, -0.04);
     hm.scale.set(1.04, 0.58, 1.12);
     hm.castShadow = true;
     headGroup.add(hm);
 
-    const waveGeo = track(new THREE.CapsuleGeometry(0.12, 0.28, 6, 12));
+    const waveGeo = cachedGeometry("CapsuleGeometry|0.12, 0.28, 6, 12", () => new THREE.CapsuleGeometry(0.12, 0.28, 6, 12));
     const wave = noink(new THREE.Mesh(waveGeo, hairMat));
     wave.position.set(0.05, 0.41, 0.1);
     wave.rotation.set(Math.PI / 2 - 0.25, 0, -0.2);
     wave.castShadow = true;
     headGroup.add(wave);
   } else if (hairStyle === "messy") {
-    const capGeo = track(new THREE.SphereGeometry(0.365, 20, 14));
+    const capGeo = cachedGeometry("SphereGeometry|0.365, 20, 14", () => new THREE.SphereGeometry(0.365, 20, 14));
     const cap = noink(new THREE.Mesh(capGeo, hairMat));
     cap.position.set(0, 0.29, -0.02);
     cap.scale.set(1.08, 0.55, 1.08);
     cap.castShadow = true;
     headGroup.add(cap);
 
-    const spikeGeo = track(new THREE.ConeGeometry(0.11, 0.24, 10));
+    const spikeGeo = cachedGeometry("ConeGeometry|0.11, 0.24, 10", () => new THREE.ConeGeometry(0.11, 0.24, 10));
     for (const [sx, sy, sz, rx, rz] of [
       [-0.14, 0.43, 0.14, 0.38, 0.25],
       [0.02, 0.46, 0.16, 0.42, -0.08],
@@ -902,14 +912,14 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
       headGroup.add(spike);
     }
   } else if (hairStyle === "long") {
-    const capGeo = track(new THREE.SphereGeometry(0.375, 24, 16));
+    const capGeo = cachedGeometry("SphereGeometry|0.375, 24, 16", () => new THREE.SphereGeometry(0.375, 24, 16));
     const cap = noink(new THREE.Mesh(capGeo, hairMat));
     cap.position.set(0, 0.26, -0.04);
     cap.scale.set(1.09, 0.62, 1.09);
     cap.castShadow = true;
     headGroup.add(cap);
 
-    const curtainGeo = track(new THREE.CapsuleGeometry(0.14, 0.46, 8, 12));
+    const curtainGeo = cachedGeometry("CapsuleGeometry|0.14, 0.46, 8, 12", () => new THREE.CapsuleGeometry(0.14, 0.46, 8, 12));
     for (const [lx, lz, rz] of [
       [-0.31, -0.08, 0.14],
       [0.31, -0.08, -0.14],
@@ -933,7 +943,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
       [-0.11, 0.11, -0.08, 0.16],
       [0.11, 0.11, -0.08, 0.16],
     ]) {
-      const cg = track(new THREE.SphereGeometry(hr, 16, 12));
+      const cg = cachedGeometry(`SphereGeometry:${hr}, 16, 12`, () => new THREE.SphereGeometry(hr, 16, 12));
       const cm = noink(new THREE.Mesh(cg, hairMat));
       cm.position.set(hx, hy, hz);
       cm.castShadow = true;
@@ -941,8 +951,8 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
     }
     headGroup.add(curlyGroup);
   } else if (hairStyle === "bald") {
-    const tuftGeo = track(new THREE.SphereGeometry(0.16, 12, 10));
-    const tuftMat = track(new THREE.MeshToonMaterial({ color: hairHex || "#4a4e5c", gradientMap: toonGrad }));
+    const tuftGeo = cachedGeometry("SphereGeometry|0.16, 12, 10", () => new THREE.SphereGeometry(0.16, 12, 10));
+    const tuftMat = cachedMaterial(`toon:${hairHex || "#4a4e5c"}`, () => new THREE.MeshToonMaterial({ color: hairHex || "#4a4e5c", gradientMap: toonGrad }));
     for (const side of [-1, 1]) {
       const tm = noink(new THREE.Mesh(tuftGeo, tuftMat));
       tm.position.set(side * 0.38, 0.08, -0.05);
@@ -956,20 +966,20 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
     const isSunglasses = accessories.has("sunglasses");
     const frameGroup = new THREE.Group();
     frameGroup.position.set(0, 0.015, 0.408);
-    const rimGeo = track(new THREE.TorusGeometry(0.086, 0.017, 10, 22));
+    const rimGeo = cachedGeometry("TorusGeometry|0.086, 0.017, 10, 22", () => new THREE.TorusGeometry(0.086, 0.017, 10, 22));
     for (const side of [-1, 1]) {
       const rim = noink(new THREE.Mesh(rimGeo, inkSolidMat));
       rim.position.set(side * 0.135, 0, 0);
       frameGroup.add(rim);
       if (isSunglasses) {
-        const lensGeo = track(new THREE.CircleGeometry(0.082, 20));
-        const lensMat = track(new THREE.MeshBasicMaterial({ color: "#14161f", toneMapped: false }));
+        const lensGeo = cachedGeometry("CircleGeometry|0.082, 20", () => new THREE.CircleGeometry(0.082, 20));
+        const lensMat = cachedMaterial("basic:#14161f", () => new THREE.MeshBasicMaterial({ color: "#14161f", toneMapped: false }));
         const lens = noink(new THREE.Mesh(lensGeo, lensMat));
         lens.position.set(side * 0.135, 0, 0.006);
         frameGroup.add(lens);
       }
     }
-    const bridgeGeo = track(new THREE.BoxGeometry(0.1, 0.022, 0.02));
+    const bridgeGeo = cachedGeometry("BoxGeometry|0.1, 0.022, 0.02", () => new THREE.BoxGeometry(0.1, 0.022, 0.02));
     const bridge = noink(new THREE.Mesh(bridgeGeo, inkSolidMat));
     bridge.position.set(0, 0.01, 0);
     frameGroup.add(bridge);
@@ -977,12 +987,12 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   }
 
   if (accessories.has("headphones")) {
-    const bandGeo = track(new THREE.TorusGeometry(0.45, 0.036, 10, 28, Math.PI));
+    const bandGeo = cachedGeometry("TorusGeometry|0.45, 0.036, 10, 28, Math.PI", () => new THREE.TorusGeometry(0.45, 0.036, 10, 28, Math.PI));
     const band = noink(new THREE.Mesh(bandGeo, accentMat));
     band.position.set(0, 0.02, -0.01);
     headGroup.add(band);
 
-    const cupGeo = track(new THREE.CylinderGeometry(0.125, 0.125, 0.075, 18));
+    const cupGeo = cachedGeometry("CylinderGeometry|0.125, 0.125, 0.075, 18", () => new THREE.CylinderGeometry(0.125, 0.125, 0.075, 18));
     for (const side of [-1, 1]) {
       const cup = noink(new THREE.Mesh(cupGeo, inkSolidMat));
       cup.position.set(side * 0.43, 0.01, -0.01);
@@ -990,7 +1000,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
       cup.castShadow = true;
       headGroup.add(cup);
 
-      const pad = noink(new THREE.Mesh(track(new THREE.TorusGeometry(0.11, 0.022, 8, 18)), accentMat));
+      const pad = noink(new THREE.Mesh(cachedGeometry("TorusGeometry|0.11, 0.022, 8, 18", () => new THREE.TorusGeometry(0.11, 0.022, 8, 18)), accentMat));
       pad.position.set(side * 0.445, 0.01, -0.01);
       pad.rotation.y = Math.PI / 2;
       headGroup.add(pad);
@@ -998,13 +1008,13 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   }
 
   if (accessories.has("cap")) {
-    const domeGeo = track(new THREE.SphereGeometry(0.43, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.48));
+    const domeGeo = cachedGeometry("SphereGeometry|0.43, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.48", () => new THREE.SphereGeometry(0.43, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.48));
     const dome = noink(new THREE.Mesh(domeGeo, accentMat));
     dome.position.set(0, 0.12, -0.01);
     dome.castShadow = true;
     headGroup.add(dome);
 
-    const visorGeo = track(new THREE.CylinderGeometry(0.34, 0.36, 0.035, 20, 1, false, -Math.PI * 0.35, Math.PI * 0.7));
+    const visorGeo = cachedGeometry("CylinderGeometry|0.34, 0.36, 0.035, 20, 1, false, -Math.PI * 0.35, Math.PI * 0.7", () => new THREE.CylinderGeometry(0.34, 0.36, 0.035, 20, 1, false, -Math.PI * 0.35, Math.PI * 0.7));
     const visor = noink(new THREE.Mesh(visorGeo, inkSolidMat));
     visor.position.set(0, 0.14, 0.24);
     visor.rotation.x = 0.08;
@@ -1013,7 +1023,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   }
 
   if (accessories.has("beard")) {
-    const beardGeo = track(new THREE.SphereGeometry(0.29, 20, 14));
+    const beardGeo = cachedGeometry("SphereGeometry|0.29, 20, 14", () => new THREE.SphereGeometry(0.29, 20, 14));
     const beard = noink(new THREE.Mesh(beardGeo, hairMat));
     beard.position.set(0, -0.22, 0.14);
     beard.scale.set(1.06, 0.68, 0.92);
@@ -1026,10 +1036,10 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   const showPop = popKind !== null && (impactKick || localFrame < Math.round(0.8 * (fps || 30)));
   if (showPop && popKind) {
     const popTex = emotionPopTexture(popKind);
-    const popMat = track(
+    const popMat = cachedMaterial(`basicmap:${popTex.uuid}`, () =>
       new THREE.MeshBasicMaterial({ map: popTex, transparent: true, depthWrite: false, toneMapped: false }),
     );
-    const popGeo = track(new THREE.PlaneGeometry(1, 1));
+    const popGeo = cachedGeometry("PlaneGeometry|1, 1", () => new THREE.PlaneGeometry(1, 1));
     const popMesh = noink(new THREE.Mesh(popGeo, popMat));
     const popProgress = Math.min(1, localFrame / 6);
     const popScale = popProgress < 1 ? 0.4 + 0.72 * Math.sin((popProgress * Math.PI) / 2) : 1.0;
@@ -1043,9 +1053,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
 
   return {
     group: root,
-    dispose: () => {
-      for (const item of disposables) item.dispose();
-    },
+    dispose: () => undefined,
   };
 }
 

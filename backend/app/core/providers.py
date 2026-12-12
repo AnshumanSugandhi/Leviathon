@@ -66,22 +66,79 @@ GOOGLE_AI_STUDIO_MODELS: dict[str, str] = {
     "full": "gemini-3.8-flash-tts",
 }
 
-GOOGLE_AI_STUDIO_VOICE_NAMES: tuple[str, ...] = ("Fenrir", "Puck", "Charon", "Zephyr", "Kore")
+GOOGLE_AI_STUDIO_VOICE_NAMES: tuple[str, ...] = (
+    "Fenrir", "Charon", "Puck", "Orus", "Zephyr", "Kore", "Aoede", "Leda",
+    "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba",
+    "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Alnilam",
+    "Schedar", "Gacrux", "Pulcherrima", "Achird", "Achernar",
+)
+
+_GOOGLE_VOICE_BY_LOWER: dict[str, str] = {
+    name.lower(): name for name in GOOGLE_AI_STUDIO_VOICE_NAMES
+}
 
 # Distinct prebuilt Gemini TTS voices per canonical Cast Studio speaker id.
 GOOGLE_AI_STUDIO_DEFAULT_VOICES: dict[str, str] = {
-    "narrator": "Kore",
-    "kabir": "Kore",
-    "viraj": "Kore",
-    "rahul": "Kore",
+    "narrator": "Fenrir",
+    "kabir": "Fenrir",
+    "viraj": "Fenrir",
+    "rahul": "Fenrir",
     "bunty": "Puck",
-    "boss": "Fenrir",
+    "boss": "Orus",
     "coworker": "Charon",
     "rohan": "Charon",
     "female": "Zephyr",
 }
 
-DEFAULT_GOOGLE_AI_STUDIO_VOICE = "Kore"
+DEFAULT_GOOGLE_AI_STUDIO_VOICE = "Fenrir"
+
+_NARRATOR_GROUP = {"narrator", "kabir", "viraj", "rahul"}
+_COWORKER_GROUP = {"coworker", "co_worker", "rohan"}
+
+
+def _google_speaker_group(value: Any) -> str:
+    key = re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().lower()).strip("_") or "narrator"
+    if key in _NARRATOR_GROUP:
+        return "narrator"
+    if key in _COWORKER_GROUP:
+        return "coworker"
+    return key
+
+
+def canonical_google_voice_name(value: Any) -> str | None:
+    """Return the canonical-cased Gemini prebuilt voice for ``value``, else None.
+
+    ElevenLabs voice IDs (e.g. ``P1bg08DkjqiVEzOn76yG``) and any other
+    non-Gemini token return None so they can never be sent as the Gemini
+    ``voice`` parameter (which Google rejects with HTTP 400 INVALID_ARGUMENT).
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    return _GOOGLE_VOICE_BY_LOWER.get(raw.lower())
+
+
+def is_valid_google_voice_name(value: Any) -> bool:
+    return canonical_google_voice_name(value) is not None
+
+
+def sanitize_google_voice_name(
+    voice_name: Any = None,
+    canonical_id: Any = None,
+) -> str:
+    """Return ``voice_name`` if it is a valid Gemini prebuilt voice, else the
+    per-speaker Gemini default (Fenrir narrator/viraj, Puck bunty,
+    Charon rohan/coworker, Orus boss). Invalid values are never passed through.
+    """
+    valid = canonical_google_voice_name(voice_name)
+    if valid:
+        return valid
+    group = _google_speaker_group(canonical_id)
+    return GOOGLE_AI_STUDIO_DEFAULT_VOICES.get(group) or DEFAULT_GOOGLE_AI_STUDIO_VOICE
+
+
+normalize_google_voice_name = sanitize_google_voice_name
+validate_google_voice_name = sanitize_google_voice_name
 
 GOOGLE_AI_STUDIO_TTS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
@@ -95,11 +152,13 @@ def google_ai_studio_model(model: Any = None) -> str:
 
 
 def default_google_voice(voice_name: Any = None, canonical_id: Any = None) -> str:
-    """Resolve a default prebuilt voice name from an explicit name or canonical speaker id."""
-    if voice_name and str(voice_name).strip():
-        return str(voice_name).strip()
-    canon = str(canonical_id or "narrator").strip().lower()
-    return GOOGLE_AI_STUDIO_DEFAULT_VOICES.get(canon) or DEFAULT_GOOGLE_AI_STUDIO_VOICE
+    """Resolve a valid prebuilt Gemini voice name.
+
+    A valid explicit ``voice_name`` wins (canonical casing); a missing or
+    invalid one (e.g. an ElevenLabs ``voice_id``) falls back to the per-canonical
+    speaker default instead of ever passing the invalid value through.
+    """
+    return sanitize_google_voice_name(voice_name, canonical_id=canonical_id)
 
 
 # ---------------------------------------------------------------------------
@@ -371,20 +430,59 @@ def resolve_voice_spec(
 
     Precedence: explicit `resolved` values > Cast Studio record (id match) > prebuilt
     defaults per canonical speaker id.
+
+    Strict Gemini voice-name guard: the returned ``voice_name`` is always a
+    known Gemini prebuilt voice. An ElevenLabs ``voice_id`` (from the roster
+    record, ``resolved``, or a channel voice map) is never passed through as
+    the Gemini voice; missing/invalid names fall back per speaker (Fenrir
+    narrator/viraj, Puck bunty, Charon rohan/coworker, Orus boss). The first
+    *valid* candidate in precedence order wins, so a valid explicit name is
+    honoured even when a higher-precedence field holds an ElevenLabs ID.
     """
-    canon = str(resolved.get("canonical_id") or resolved.get("speaker") or "narrator").strip().lower()
+    resolved = resolved if isinstance(resolved, dict) else {}
+    canon_raw = str(
+        resolved.get("canonical_id") or resolved.get("speaker") or "narrator"
+    ).strip().lower()
+    canon_group = _google_speaker_group(canon_raw)
     record: dict[str, Any] = {}
+
+    def _record_matches(rec_id: Any) -> bool:
+        return _google_speaker_group(rec_id) == canon_group
+
     if isinstance(cast_roster, dict):
         for key, val in cast_roster.items():
             if not isinstance(val, dict):
-                if str(key).strip().lower() == canon:
+                if _record_matches(key):
                     record = {"id": key, "voice_name": val}
                 continue
-            if str(val.get("id") or key).strip().lower() == canon:
+            if _record_matches(val.get("id") or key):
+                record = val
+                break
+    elif isinstance(cast_roster, (list, tuple)):
+        for val in cast_roster:
+            if isinstance(val, dict) and _record_matches(val.get("id") or ""):
                 record = val
                 break
 
-    voice_name = str(record.get("voice_name") or resolved.get("voice_name") or default_google_voice(canonical_id=canon)).strip()
+    candidates = (
+        record.get("voice_name"),
+        resolved.get("voice_name"),
+        record.get("voice"),
+        resolved.get("voice_id"),
+        record.get("voice_id"),
+    )
+    voice_name = DEFAULT_GOOGLE_AI_STUDIO_VOICE
+    for candidate in candidates:
+        valid = canonical_google_voice_name(candidate)
+        if valid:
+            voice_name = valid
+            break
+    else:
+        voice_name = (
+            GOOGLE_AI_STUDIO_DEFAULT_VOICES.get(canon_raw)
+            or GOOGLE_AI_STUDIO_DEFAULT_VOICES.get(canon_group)
+            or DEFAULT_GOOGLE_AI_STUDIO_VOICE
+        )
     model = str(record.get("model") or resolved.get("model") or google_ai_studio_model()).strip()
     style_prompt = str(record.get("style_prompt") or resolved.get("style_prompt") or "").strip()
     return {"voice_name": voice_name, "model": model, "style_prompt": style_prompt}
@@ -399,6 +497,7 @@ def build_google_ai_studio_request(
     voice_name: str,
     model: str | None = None,
     style_prompt: str | None = None,
+    canonical_id: Any = None,
 ) -> dict[str, Any]:
     """Build the JSON request body for the Gemini TTS `generateContent` endpoint.
 
@@ -407,6 +506,11 @@ def build_google_ai_studio_request(
     and the voice in `generationConfig.speechConfig.voiceConfig.voice`.
     The text is passed through verbatim (mixed Devanagari Hindi + English corporate
     terms like "promotion", "deadline" are preserved; no Unicode stripping).
+
+    The ``voice`` value is validated against the Gemini prebuilt allowlist:
+    an ElevenLabs ``voice_id`` or any other invalid/missing name is replaced
+    with the per-speaker Gemini default, never sent to Google (which would
+    reject it with HTTP 400 INVALID_ARGUMENT).
     """
     part: dict[str, Any] = {"text": str(text)}
     style = str(style_prompt or "").strip()
@@ -418,7 +522,7 @@ def build_google_ai_studio_request(
             "responseModalities": ["AUDIO"],
             "speechConfig": {
                 "voiceConfig": {
-                    "voice": str(voice_name or default_google_voice()),
+                    "voice": sanitize_google_voice_name(voice_name, canonical_id=canonical_id),
                 },
             },
         },

@@ -275,7 +275,7 @@ function addClouds(root: THREE.Group, light: "day" | "golden" | "night") {
 }
 
 /** Build one of the 7 modular Cartoon 3D sets with painted textures and two-tone shading. */
-export function buildSet(setId: string, light: "day" | "golden" | "night"): THREE.Group {
+function buildSetUncached(setId: string, light: "day" | "golden" | "night"): THREE.Group {
   const root = new THREE.Group();
   root.add(buildSkyDome(light));
   addClouds(root, light);
@@ -611,6 +611,17 @@ export function buildSet(setId: string, light: "day" | "golden" | "night"): THRE
   return root;
 }
 
+const setGroupCache = new Map<string, THREE.Group>();
+export function buildSet(setId: string, light: "day" | "golden" | "night"): THREE.Group {
+  const key = `${setId}|${light}`;
+  let base = setGroupCache.get(key);
+  if (!base) {
+    base = buildSetUncached(setId, light);
+    setGroupCache.set(key, base);
+  }
+  return base.clone(true);
+}
+
 export function applyLightPreset(scene: THREE.Scene, light: "day" | "golden" | "night" ) {
   const L = LIGHTS[light];
   scene.fog = new THREE.Fog(untone(L.fog), L.fogNear, L.fogFar);
@@ -874,8 +885,15 @@ export function buildProceduralProp(propKey: string, withStand = false): THREE.G
 
 const _glbCache = new Map<string, THREE.Group | null>();
 
+const proceduralPropCache = new Map<string, THREE.Group>();
 export function buildPropWithOptionalGlb(propKey: string, withStand: boolean, glbUrl?: string): THREE.Group {
-  const container = buildProceduralProp(propKey, withStand);
+  const cacheKey = `${propKey}|${withStand ? 1 : 0}`;
+  let base = proceduralPropCache.get(cacheKey);
+  if (!base) {
+    base = buildProceduralProp(propKey, withStand);
+    proceduralPropCache.set(cacheKey, base);
+  }
+  const container = base.clone(true);
   if (!glbUrl || typeof window === "undefined") {
     return container;
   }

@@ -1,0 +1,432 @@
+=== cell 0 ===
+# Leviathon Studio v2 — Unified Colab CPU Worker (Layer 2 Free TTS + Layer 3 Remotion 3D)
+
+Runs **BOTH** heavy workloads for free on a Google Colab standard CPU+RAM runtime:
+- **`POST /tts` (Layer 2 · Free Voice Cloning & Hinglish TTS):** Runs **Coqui XTTS-v2** by default (clones your character voices from 6-second reference clips in `/content/voices/<speaker>_<emotion>.wav`, e.g., `bunty_neutral.wav`, `bunty_angry.wav`, `narrator_whisper.wav`). Optional **AI4Bharat Indic-Parler-TTS** is available as an opt-in install because it pins an older `transformers` that conflicts with Coqui.
+- **`POST /render` (Layer 3 · Remotion 3D):** Software-rendered WebGL (`--gl=swangle`, `--concurrency 2`) rendering for `office_interior`, `indian_street_view`, and all 3D sets with smooth 30fps motion and burned-in synced captions. **Colab secrets** (key icon in the left sidebar) are optional but recommended: `NGROK_AUTHTOKEN` enables the ngrok fallback, and `NGROK_DOMAIN` (your free static `*.ngrok-free.app` domain) makes the public URL permanent across runtime restarts. Cell 6 opens a cloudflared quick tunnel first and falls back to ngrok when Cloudflare rate-limits it (HTTP 429).
+
+Renders run as background jobs: `POST /render` returns a `job_id` immediately, and the backend polls `GET /render/{job_id}` then downloads `GET /render/{job_id}/result` (avoids Cloudflare 524 on long renders).
+
+**Setup:**
+1. **Runtime → Change runtime type → Standard runtime (CPU + RAM)**.
+2. Run Cells 1 → 5 in order.
+3. Optional: upload 6–10s clean reference WAVs into `/content/voices/` (`narrator.wav`, `bunty.wav`, `boss.wav`, `female.wav`, or emotion variants like `bunty_angry.wav`).
+4. Paste the `https://xxxx.trycloudflare.com` URL from Cell 5 into **Leviathon Studio → Remote Render Worker**.
+
+=== cell 2 ===
+# Cell 2: Update the Leviathon refactor branch IN PLACE & install Remotion 3D dependencies
+# Two rules this cell follows, both learned the hard way:
+#   1. Never `rm -rf` the repo: a render that is using /content/Leviathon/engines/remotion-3d
+#      would die with "No such file or directory" halfway through.
+#   2. Never `npm install` while the worker is rendering: node_modules would be swapped out
+#      under a running Remotion process.
+import json
+import os
+import subprocess
+import urllib.request
+
+REPO_DIR = "/content/Leviathon"
+REPO_URL = "https://github.com/AnshumanSugandhi/Leviathon.git"
+BRANCH = "feat/leviathon-studio-v3"
+REMOTION_DIR = os.path.join(REPO_DIR, "engines", "remotion-3d")
+
+
+def _active_renders() -> int:
+    """How many render jobs the already-running worker owns (0 if it is not up)."""
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8899/health", timeout=3) as r:
+            return int(json.loads(r.read()).get("active_renders") or 0)
+    except Exception:
+        return 0
+
+
+busy = _active_renders()
+if busy:
+    raise SystemExit(
+        f"Worker is rendering {busy} job(s). Wait for the render to finish (poll /render/<id>), "
+        "or restart the Colab runtime to kill the worker, then re-run Cell 2. Updating the "
+        "repo mid-render corrupts it."
+    )
+
+
+def sh(*args: str) -> None:
+    print("$", " ".join(args), flush=True)
+    subprocess.run(args, check=True)
+
+
+if os.path.isdir(os.path.join(REPO_DIR, ".git")):
+    sh("git", "-C", REPO_DIR, "fetch", "--depth", "1", "origin", BRANCH)
+    sh("git", "-C", REPO_DIR, "reset", "--hard", "FETCH_HEAD")
+else:
+    sh("git", "clone", "-b", BRANCH, "--depth", "1", REPO_URL, REPO_DIR)
+
+if not os.path.isfile(os.path.join(REMOTION_DIR, "src", "index.ts")):
+    raise SystemExit(f"Checkout looks broken: {REMOTION_DIR}/src/index.ts is missing.")
+
+os.chdir(REMOTION_DIR)
+sh("npm", "install", "--no-audit", "--no-fund")
+sh("npx", "remotion", "browser", "ensure")
+sh("git", "-C", REPO_DIR, "log", "--oneline", "-1")
+
+print("\nRemotion entry:", os.path.join(REMOTION_DIR, "src", "index.ts"))
+print("Next: Cell 4 (write worker.py), then Cell 5 (start worker), then Cell 6 (tunnel).")
+
+
+=== cell 4 ===
+%%writefile /content/worker.py
+# Leviathon Unified Colab CPU Worker: /health, /tts (XTTS-v2), async /render (Remotion 3D)
+import os, shutil, subprocess, tempfile, threading, time, uuid
+from pathlib import Path
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+os.environ["COQUI_TOS_AGREED"] = "1"
+app = FastAPI(title="Leviathon Unified Colab CPU Worker")
+# Colab mounts /content; Kaggle uses /kaggle/working. Auto-detect so the same worker.py
+# payload runs on either provider without path edits.
+WORK_DIR = Path("/content") if Path("/content").exists() and not Path("/kaggle/working/Leviathon").exists() else Path("/kaggle/working")
+REMOTION_DIR = WORK_DIR / "Leviathon" / "engines" / "remotion-3d"
+VOICES_DIR = WORK_DIR / "voices"
+
+_xtts = None
+_parler = None
+_render_lock = threading.Lock()
+_render_jobs = {}
+_render_semaphore = threading.Semaphore(1)
+
+
+def _get_xtts():
+    global _xtts
+    if _xtts is None:
+        import torch
+        from TTS.api import TTS
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        _xtts = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to(device)
+    return _xtts
+
+
+def _get_parler():
+    global _parler
+    if _parler is None:
+        import torch
+        from parler_tts import ParlerTTSForConditionalGeneration
+        from transformers import AutoTokenizer
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        model = ParlerTTSForConditionalGeneration.from_pretrained(
+            "ai4bharat/indic-parler-tts", trust_remote_code=True
+        ).to(device)
+        tokenizer = AutoTokenizer.from_pretrained("ai4bharat/indic-parler-tts")
+        desc_tokenizer = AutoTokenizer.from_pretrained(model.config.text_encoder._name_or_path)
+        _parler = (model, tokenizer, desc_tokenizer, device)
+    return _parler
+
+
+def _indic_parler_tts(text: str, speaker: str, emotion: str, out_wav: Path) -> Path:
+    import numpy as np
+    import soundfile as sf
+    import torch
+    model, tokenizer, desc_tokenizer, device = _get_parler()
+    style = {
+        "angry": "an angry, forceful and fast-paced tone",
+        "happy": "a cheerful, warm and smiling tone",
+        "sad": "a soft, slow and emotional tone",
+        "whisper": "a quiet, intimate whisper",
+        "shocked": "a surprised, high-energy exclamation",
+    }.get(emotion, "a clear, expressive and natural conversational tone")
+    description = (
+        f"{speaker} is a {style}. The recording is very clear, with no background noise, "
+        "and is suitable for a Hinglish/Hindi short-form video voiceover."
+    )
+    input_ids = desc_tokenizer(description, return_tensors="pt").input_ids.to(device)
+    prompt_ids = tokenizer(text, return_tensors="pt").input_ids.to(device)
+    with torch.no_grad():
+        generation = model.generate(input_ids=input_ids, prompt_input_ids=prompt_ids)
+    audio = generation.cpu().numpy().squeeze().astype(np.float32)
+    sf.write(str(out_wav), audio, model.config.sampling_rate)
+    return out_wav
+
+
+def _pick_ref_wav(speaker: str, emotion: str) -> Path:
+    # Swap reference clip by emotion if provided (e.g., bunty_angry.wav -> bunty.wav -> narrator.wav)
+    for name in (f"{speaker}_{emotion}.wav", f"{speaker}.wav", "narrator.wav"):
+        p = VOICES_DIR / name
+        if p.is_file():
+            return p
+    raise HTTPException(400, f"No reference WAV found in {VOICES_DIR} for speaker={speaker}")
+
+
+class TTSRequest(BaseModel):
+    text: str
+    speaker: str = "narrator"
+    emotion: str = "neutral"
+    lang: str = "hinglish"
+    engine: str = "xtts_v2"
+
+
+@app.get("/ping")
+def ping():
+    return {"ok": True}
+
+
+@app.get("/health")
+def health():
+    # Defensive on purpose: an exception here makes the whole worker look offline to the backend.
+    out = {"ok": True, "compute_mode": "cpu", "engines": ["xtts_v2", "remotion_3d"], "voices": [], "active_renders": 0}
+    errors = []
+    try:
+        out["voices"] = sorted(p.stem for p in VOICES_DIR.glob("*.wav"))
+    except Exception as e:
+        errors.append("voices: " + repr(e)[:200])
+    # The Remotion project lives in the git checkout, not in worker.py. If Cell 2 was skipped
+    # (or its checkout died) /health must say so instead of accepting a render it cannot run.
+    try:
+        out["remotion_ready"] = (REMOTION_DIR / "src" / "index.ts").is_file()
+        out["node_modules"] = (REMOTION_DIR / "node_modules").is_dir()
+        if not out["remotion_ready"]:
+            errors.append("remotion: " + str(REMOTION_DIR) + " is missing (run Cell 2)")
+        elif not out["node_modules"]:
+            errors.append("remotion: node_modules missing (run Cell 2)")
+    except Exception as e:
+        errors.append("remotion: " + repr(e)[:200])
+    try:
+        with _render_lock:
+            out["active_renders"] = sum(1 for j in _render_jobs.values() if j.get("status") in ("queued", "running"))
+    except Exception as e:
+        errors.append("renders: " + repr(e)[:200])
+    out["tts_ready"] = _xtts is not None
+    # CPU-only runtime: Remotion renders via SwiftShader (swangle); XTTS may still use CUDA if present.
+    out["platform"] = "colab"
+    if errors:
+        out["ok"] = False
+        out["error"] = "; ".join(errors)
+    return out
+
+
+@app.post("/tts")
+def tts(req: TTSRequest):
+    ref_wav = _pick_ref_wav(req.speaker.lower(), req.emotion.lower())
+    work = Path(tempfile.mkdtemp(prefix="lev_tts_"))
+    out_wav = work / f"tts_{uuid.uuid4().hex[:6]}.wav"
+    try:
+        if req.engine.lower() == "indic_parler":
+            _indic_parler_tts(req.text, req.speaker, req.emotion, out_wav)
+        else:
+            xtts_lang = "hi" if req.lang.lower() in ("hi", "hinglish", "hi-en") else "en"
+            model = _get_xtts()
+            model.tts_to_file(
+                text=req.text,
+                speaker_wav=str(ref_wav),
+                language=xtts_lang,
+                file_path=str(out_wav),
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, "TTS failed: " + repr(e)[:400])
+    return FileResponse(out_wav, media_type="audio/wav", filename="speech.wav")
+
+
+@app.post("/voices/upload")
+async def voices_upload(file: UploadFile = File(...), name: str = Form(...)):
+    """Store a reference clip as 22.05 kHz mono WAV so XTTS can clone it."""
+    safe = "".join(ch for ch in str(name or "").strip().lower() if ch.isalnum() or ch in "-_")
+    if not safe:
+        raise HTTPException(400, "A speaker name is required.")
+    raw = await file.read()
+    if len(raw) < 1024:
+        raise HTTPException(400, "That clip looks empty.")
+    VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = VOICES_DIR / f".{safe}.upload"
+    dest = VOICES_DIR / f"{safe}.wav"
+    tmp.write_bytes(raw)
+    r = subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(tmp), "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", str(dest)],
+        capture_output=True, text=True, timeout=180,
+    )
+    try:
+        tmp.unlink()
+    except Exception:
+        pass
+    if r.returncode != 0 or not dest.is_file():
+        raise HTTPException(500, "FFmpeg could not transcode that clip: " + (r.stderr or "")[-300:])
+    return {"ok": True, "name": safe, "voices": sorted(p.stem for p in VOICES_DIR.glob("*.wav"))}
+
+
+@app.delete("/voices/{name}")
+def voices_delete(name: str):
+    safe = "".join(ch for ch in str(name or "").strip().lower() if ch.isalnum() or ch in "-_")
+    target = VOICES_DIR / f"{safe}.wav"
+    if not target.is_file():
+        raise HTTPException(404, "That reference clip is not on the worker.")
+    target.unlink()
+    return {"ok": True, "voices": sorted(q.stem for q in VOICES_DIR.glob("*.wav"))}
+
+
+def _run_render(job_id: str, work: Path, props_path: Path, audio_path: Path, scale: float, concurrency: int = 0) -> None:
+    # Serialize renders: the free runtime has only a few vCPUs, so parallel Remotion jobs thrash.
+    with _render_semaphore:
+        with _render_lock:
+            _render_jobs[job_id].update(status="running", stage="Rendering 3D shots")
+        try:
+            raw_mp4 = work / "raw.mp4"
+            final_mp4 = work / "final.mp4"
+            cmd = [
+                "npx", "remotion", "render", "src/index.ts", "Cartoon3DShort", str(raw_mp4),
+                "--props", str(props_path),
+                "--codec", "h264", "--crf", "16", "--scale", str(scale),
+                "--concurrency", str(int(concurrency or int(os.environ.get("COMPUTE_MODE_CONCURRENCY", "2")))), "--gl", "swangle",
+                # Colab runs as root; Chromium needs both flags inside containers.
+                "--chromium-options", "--no-sandbox,--disable-dev-shm-usage",
+            ]
+            r = subprocess.run(cmd, cwd=str(REMOTION_DIR), capture_output=True, text=True, timeout=3600)
+            if r.returncode != 0 or not raw_mp4.is_file():
+                tail = "\n".join(part for part in (r.stdout or "", r.stderr or "") if part).strip()
+                raise RuntimeError("Remotion render failed:\n" + tail[-2000:])
+
+            with _render_lock:
+                _render_jobs[job_id].update(stage="Muxing audio")
+            mux = subprocess.run([
+                "ffmpeg", "-y", "-v", "error", "-i", str(raw_mp4), "-i", str(audio_path),
+                "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-shortest", "-movflags", "+faststart", str(final_mp4),
+            ], capture_output=True, text=True)
+            if mux.returncode != 0 or not final_mp4.is_file():
+                raise RuntimeError("FFmpeg mux failed: " + mux.stderr[-500:])
+
+            with _render_lock:
+                _render_jobs[job_id].update(status="done", stage="Ready", path=str(final_mp4))
+        except Exception as e:
+            with _render_lock:
+                _render_jobs[job_id].update(status="error", stage="Failed", error=str(e)[-2000:])
+
+
+@app.post("/render")
+async def render(
+    props: UploadFile = File(...),
+    audio: UploadFile = File(...),
+    scale: float = Form(1.0),
+    concurrency: int = Form(0),
+):
+    # Fail fast (before upload time is spent) if the checkout Cell 2 should have created is gone.
+    if not (REMOTION_DIR / "src" / "index.ts").is_file():
+        raise HTTPException(409, "Remotion 3D project missing on the worker - run Cell 2 first.")
+    # Return immediately: Cloudflare quick tunnels 524 any request open longer than ~100 seconds.
+    job_id = uuid.uuid4().hex
+    work = Path(tempfile.mkdtemp(prefix="lev_gpu_" + job_id[:6] + "_"))
+    props_path = work / "remotion_props.json"
+    audio_path = work / "mix.wav"
+    props_path.write_bytes(await props.read())
+    audio_path.write_bytes(await audio.read())
+
+    with _render_lock:
+        _render_jobs[job_id] = {
+            "job_id": job_id,
+            "status": "queued",
+            "stage": "Queued",
+            "error": None,
+            "path": "",
+            "created": time.time(),
+        }
+    threading.Thread(
+        target=_run_render,
+        args=(job_id, work, props_path, audio_path, scale, int(concurrency or 0)),
+        daemon=True,
+    ).start()
+    return {"ok": True, "job_id": job_id, "status": "queued"}
+
+
+@app.get("/render/{job_id}")
+def render_status(job_id: str):
+    job = _render_jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "Render job not found.")
+    return {k: v for k, v in job.items() if k != "path"}
+
+
+@app.get("/render/{job_id}/result")
+def render_result(job_id: str):
+    job = _render_jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "Render job not found.")
+    if job.get("status") == "error":
+        raise HTTPException(status_code=500, detail=str(job.get("error") or "Render failed."))
+    if job.get("status") != "done":
+        raise HTTPException(409, "Render is not ready: " + str(job.get("status")))
+    return FileResponse(job["path"], media_type="video/mp4", filename="final.mp4")
+
+
+=== cell 5 ===
+# Cell 5: Start the Unified FastAPI Remote Render Worker and gate on a healthy /health
+import os, subprocess, time, urllib.request
+os.environ.setdefault("COMPUTE_MODE", "cpu")
+from pathlib import Path
+
+# --- Preflight: the worker file must exist AND be the current build -----------------
+worker_src = Path("/content/worker.py")
+if not worker_src.is_file():
+    raise SystemExit("worker.py is missing - run Cell 4 (%%writefile) before this cell.")
+
+src = worker_src.read_text(encoding="utf-8")
+missing = [
+    marker
+    for marker in ('@app.get("/ping")', '@app.get("/render/{job_id}")', '"remotion_ready"')
+    if marker not in src
+]
+if missing:
+    raise SystemExit(
+        "Stale /content/worker.py (missing " + ", ".join(missing) + ").\n"
+        "Re-run Cell 4 so the file matches this notebook, then run this cell again."
+    )
+
+# Kill any previous worker/tunnel from an earlier run so reruns always bind cleanly.
+subprocess.run(["pkill", "-f", "uvicorn worker:app"], check=False)
+subprocess.run(["pkill", "-f", "cloudflared tunnel"], check=False)
+time.sleep(1)
+
+log = open("/content/uvicorn.log", "w")
+server = subprocess.Popen(
+    ["uvicorn", "worker:app", "--app-dir", "/content", "--host", "127.0.0.1", "--port", "8899"],
+    stdout=log, stderr=subprocess.STDOUT,
+)
+
+# --- Gate on the worker answering locally before exposing it publicly --------------
+def _local_health(timeout=10):
+    with urllib.request.urlopen("http://127.0.0.1:8899/health", timeout=timeout) as r:
+        return r.status, r.read().decode("utf-8", "replace")
+
+status, body = None, ""
+deadline = time.time() + 90
+while time.time() < deadline:
+    if server.poll() is not None:
+        raise SystemExit("uvicorn exited on startup. Last log lines:\n" + Path("/content/uvicorn.log").read_text()[-2000:])
+    try:
+        status, body = _local_health()
+        break
+    except Exception:
+        time.sleep(2)
+
+if status != 200:
+    raise SystemExit(
+        f"Worker is running but /health returned {status}.\n"
+        f"Body: {body[:600]}\nUvicorn log tail:\n" + Path("/content/uvicorn.log").read_text()[-2000:]
+    )
+
+import json as _json
+
+try:
+    health = _json.loads(body)
+except Exception:
+    health = {}
+
+if not health.get("ok"):
+    detail = health.get("error") or body[:600]
+    if health.get("remotion_ready") is False or "remotion:" in str(detail):
+        raise SystemExit(
+            "Worker is up but cannot render: " + str(detail) + "\n"
+            "Run Cell 2 (repo checkout + npm install), then re-run this cell."
+        )
+    print("WARNING - worker is degraded:", detail)
+
+print("Compute mode:", health.get("compute_mode"), "| remotion_ready:", health.get("remotion_ready"), "| voices:", health.get("voices"))
+

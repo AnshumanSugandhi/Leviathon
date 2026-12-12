@@ -81,7 +81,7 @@ CAST_PRESETS: list[dict[str, Any]] = [
         "scale": 1.0,
         "provider": "google_ai_studio",
         "voice_name": "Puck",
-        "style_prompt": "Warm, energetic, street-smart delivery with a playful edge.",
+        "style_prompt": "Speak in natural Indian Hindi-English (Hinglish) accent, energetic, frustrated young Indian office worker, NOT American accent.",
     },
     {
         "id": "viraj",
@@ -97,8 +97,8 @@ CAST_PRESETS: list[dict[str, Any]] = [
         "hat": "short",
         "scale": 1.0,
         "provider": "google_ai_studio",
-        "voice_name": "Kore",
-        "style_prompt": "Warm, calm narrator delivery, clear corporate Hindi/English speech.",
+        "voice_name": "Fenrir",
+        "style_prompt": "Speak in crisp, dry, observational Indian Hindi-English (Hinglish) accent with natural Mumbai corporate satire pacing.",
     },
     {
         "id": "boss",
@@ -114,8 +114,8 @@ CAST_PRESETS: list[dict[str, Any]] = [
         "hat": "bald",
         "scale": 1.06,
         "provider": "google_ai_studio",
-        "voice_name": "Fenrir",
-        "style_prompt": "Authoritative, commanding, calm under pressure.",
+        "voice_name": "Orus",
+        "style_prompt": "Speak in calm, deep, authoritative Indian corporate boss Hindi-English (Hinglish) voice.",
     },
     {
         "id": "coworker",
@@ -132,7 +132,7 @@ CAST_PRESETS: list[dict[str, Any]] = [
         "scale": 0.96,
         "provider": "google_ai_studio",
         "voice_name": "Charon",
-        "style_prompt": "Neutral, pragmatic, office-smart delivery.",
+        "style_prompt": "Speak in smooth, confident, matter-of-fact Indian Hindi-English (Hinglish) male voice.",
     },
 ]
 

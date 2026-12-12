@@ -494,6 +494,8 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [retakingIdx, setRetakingIdx] = useState<number | null>(null);
   const [isCustomVo, setIsCustomVo] = useState(false);
   const customVoInputRef = useRef<HTMLInputElement | null>(null);
+  const sceneAudioInputsRef = useRef<Record<number, HTMLInputElement | null>>({});
+  const [sceneUploadingIdx, setSceneUploadingIdx] = useState<number | null>(null);
   const [directorScore, setDirectorScore] = useState<DirectorScore>({ ...DEFAULT_SCORE });
   const [scoreDirty, setScoreDirty] = useState(false);
 
@@ -1503,6 +1505,42 @@ export const StudioWorkspace: React.FC<Props> = ({
       showJobPopup({ title: "Custom VO Sync Failed", msg: String(err), kind: "err", layerTag: "Layer 02" });
     } finally {
       setBusyAction("");
+    }
+  };
+
+  const handleUploadSceneAudio = async (idx: number) => {
+    const input = sceneAudioInputsRef.current[idx];
+    const file = input?.files?.[0];
+    if (input) input.value = "";
+    if (!file) return;
+    if (scenes.length === 0) {
+      notify("Write a storyboard in Layer 01 first.", "err");
+      return;
+    }
+    requestDesktopNotificationPermission();
+    const t0 = performance.now();
+    setSceneUploadingIdx(idx);
+    try {
+      const jid = await ensureDraftJob();
+      await persistScriptIfNeeded(jid, true);
+      const res = await api.uploadSceneAudio(jid, idx, file);
+      setVoiceovers(res.voiceovers || []);
+      setMasterAudioUrl(res.master_audio_url || res.master_wav || res.audio_url || "");
+      setVoiceDuration(res.duration || 0);
+      setAudioBust(Date.now());
+      onRefreshJobs?.();
+      showJobPopup({
+        title: `Scene ${idx + 1} Audio Uploaded`,
+        msg: `Uploaded ${file.name} · master rebuilt (${fmtTime(res.duration)}).`,
+        kind: "ok",
+        layerTag: "Layer 02 · Scene Audio",
+        elapsedSec: Number(((performance.now() - t0) / 1000).toFixed(1)),
+        jobId: jid,
+      });
+    } catch (err) {
+      showJobPopup({ title: "Scene Audio Upload Failed", msg: String(err), kind: "err", layerTag: "Layer 02" });
+    } finally {
+      setSceneUploadingIdx(null);
     }
   };
 
@@ -3571,7 +3609,29 @@ export const StudioWorkspace: React.FC<Props> = ({
                       ) : (
                         <span className="tiny">Not synthesized yet</span>
                       )}
+                      <div style={{ marginTop: 4 }}>
+                        <Btn
+                          variant="ghost"
+                          sm
+                          onClick={() => sceneAudioInputsRef.current[idx]?.click()}
+                          disabled={busyAction !== "" || isRunning || sceneUploadingIdx !== null}
+                          title="Upload a .wav/.mp3/.m4a audio file for this scene (normalized to 48kHz stereo PCM and re-stitched into voice_master.wav)"
+                        >
+                          {sceneUploadingIdx === idx ? <Spinner /> : "Upload Audio"}
+                        </Btn>
+                      </div>
                     </div>
+                    <input
+                      ref={(el) => {
+                        sceneAudioInputsRef.current[idx] = el;
+                      }}
+                      type="file"
+                      accept=".wav,.mp3,.m4a"
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        void handleUploadSceneAudio(idx);
+                      }}
+                    />
                     <div>
                       <Btn
                         variant="ghost"

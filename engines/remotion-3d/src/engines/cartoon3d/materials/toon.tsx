@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo } from "react";
 import * as THREE from "three";
 
 export function createToonMaterial(color: string, emissive = "#000000") {
@@ -31,14 +31,13 @@ export const ToonBox: React.FC<ToonBoxProps> = ({
   outlineScale = 1.035,
 }) => {
   const mat = useMemo(() => createToonMaterial(color), [color]);
+  const geo = useMemo(() => new THREE.BoxGeometry(args[0], args[1], args[2]), [args[0], args[1], args[2]]);
+  useEffect(() => () => { mat.dispose(); }, [mat]);
+  useEffect(() => () => { geo.dispose(); }, [geo]);
   return (
     <group position={position} rotation={rotation}>
-      <mesh material={mat} castShadow receiveShadow>
-        <boxGeometry args={args} />
-      </mesh>
-      <mesh material={INK_OUTLINE_MATERIAL} scale={outlineScale}>
-        <boxGeometry args={args} />
-      </mesh>
+      <mesh geometry={geo} material={mat} castShadow receiveShadow />
+      <mesh geometry={geo} material={INK_OUTLINE_MATERIAL} scale={outlineScale} />
     </group>
   );
 };

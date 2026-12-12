@@ -542,3 +542,65 @@ def test_seo_fallback_includes_new_fields():
     assert fallback["instagram_reels"]["hashtags"] == ["fallback"]
     assert fallback["instagram_reels"]["audio_name"] == ""
     assert fallback["instagram_reels"]["cover_text"] == ""
+
+
+def test_scene_wise_audio_upload_normalizes_updates_duration_and_rebuilds_master(tmp_path: Path):
+    scenes = [
+        {"speaker": "narrator", "voiceover": "Scene one line", "expr": "neutral", "duration": 2.0},
+        {"speaker": "boss", "voiceover": "Scene two line", "expr": "angry", "duration": 1.0},
+        {"speaker": "boss", "voiceover": "Scene three line", "expr": "angry", "duration": 4.0},
+    ]
+    job_dir = tmp_path / "job"
+    assets = job_dir / "assets"
+    assets.mkdir(parents=True)
+    (assets / "line_001.wav").write_bytes(b"clip-one")
+    raw = tmp_path / "scene-two.mp3"
+    raw.write_bytes(b"fake mp3 bytes")
+
+    ffmpeg_calls: list[list[str]] = []
+    durations = {"line_001.wav": 2.0, "line_002.wav": 1.5}
+
+    with (
+        patch.object(voice_layer, "run_ffmpeg", side_effect=_fake_ffmpeg(ffmpeg_calls)),
+        patch.object(voice_layer, "probe", side_effect=_fake_probe(durations)),
+    ):
+        result = voice_layer.upload_scene_audio(scenes, 1, job_dir, raw)
+
+    # Scene 2 was normalized into its standard slot line_002.wav (48kHz stereo PCM wav).
+    assert (assets / "line_002.wav").is_file()
+    norm_calls = [c for c in ffmpeg_calls if any(str(a).endswith("line_002.wav") for a in c)]
+    assert norm_calls, ffmpeg_calls
+    norm_args = norm_calls[0]
+    assert norm_args[norm_args.index("-ar") + 1] == "48000"
+    assert norm_args[norm_args.index("-ac") + 1] == "2"
+    assert norm_args[norm_args.index("-c:a") + 1] == "pcm_s16le"
+    filt = norm_args[norm_args.index("-af") + 1]
+    assert "silenceremove" in filt
+    assert "start_duration=0.05" in filt
+    assert "stop_duration=0.05" in filt
+
+    # Scene metadata updated from the probed normalized wav.
+    assert scenes[1]["provider"] == "custom_scene_upload"
+    assert scenes[1]["audio_filename"] == "line_002.wav"
+    assert scenes[1]["duration"] == 1.5
+
+    # voice_master.wav rebuilt from the available scene clips (scene 3 has no audio yet).
+    assert (assets / "voice_master.wav").is_file()
+    concat_calls = [c for c in ffmpeg_calls if any(str(a).endswith("voice_master.wav") for a in c)]
+    assert concat_calls
+    concat_joined = " ".join(concat_calls[0])
+    assert "line_001.wav" in concat_joined
+    assert "line_002.wav" in concat_joined
+    assert (job_dir / "words.json").is_file()
+
+    vos = result["voiceovers"]
+    assert [v["scene"] for v in vos] == [1, 2]
+    assert vos[0]["start_s"] == 0.0
+    assert vos[0]["end_s"] == 2.0
+    # inter-scene gap (narrator -> boss = 0.10s) then scene 2 span [2.1, 3.6]
+    assert vos[1]["start_s"] == pytest.approx(2.1)
+    assert vos[1]["end_s"] == pytest.approx(3.6)
+    assert vos[1]["duration"] == 1.5
+    assert vos[1]["provider"] == "custom_scene_upload"
+    assert vos[1]["engine"] == "custom_scene_upload"
+    assert result["duration"] == pytest.approx(3.6)

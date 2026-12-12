@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { useGLTF } from "@react-three/drei";
 import { INK_OUTLINE_MATERIAL } from "../../materials/toon";
@@ -26,7 +26,7 @@ export const PropGLB: React.FC<PropGLBProps> = ({
     const root = scene.clone(true);
     const outlines: Array<{ parent: THREE.Object3D; mesh: THREE.Mesh }> = [];
 
-    root.traverse((obj) => {
+    root.traverse((obj: THREE.Object3D) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const srcMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
       const baseColor =
@@ -55,6 +55,22 @@ export const PropGLB: React.FC<PropGLBProps> = ({
     outlines.forEach(({ parent, mesh }) => parent.add(mesh));
     return root;
   }, [scene, tint, outlineScale]);
+
+  useEffect(() => {
+    return () => {
+      cloned.traverse((obj: THREE.Object3D) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const mat = obj.material;
+        if (Array.isArray(mat)) {
+          mat.forEach((m) => {
+            if (m !== INK_OUTLINE_MATERIAL) m.dispose();
+          });
+        } else if (mat && mat !== INK_OUTLINE_MATERIAL) {
+          mat.dispose();
+        }
+      });
+    };
+  }, [cloned]);
 
   return <primitive object={cloned} position={position} rotation={rotation} scale={scale} />;
 };

@@ -35,7 +35,7 @@ export const SpriteProp: React.FC<SpritePropProps> = ({
 
   useEffect(() => {
     texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
+    texture.anisotropy = 1;
   }, [texture]);
 
   const height = 1.1 * scale;

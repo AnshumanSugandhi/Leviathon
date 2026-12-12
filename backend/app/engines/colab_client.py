@@ -247,9 +247,9 @@ def render_on_colab(
     on_stage: Callable[[str], None] | None = None,
 ) -> Path:
     """Upload props + audio to the Colab T4 worker via async flow:
-    1) POST /render/start -> 202 with render_id
-    2) Poll GET /render/status/{render_id} every 3s until "done" or "error"
-    3) GET /render/download/{render_id} to stream the MP4 (avoids Cloudflare 100s timeout)
+    1) POST /render -> {"ok": true, "job_id": ...} (multipart props, audio; form scale, concurrency)
+    2) Poll GET /render/{job_id} every 3s until "done" or "error"
+    3) GET /render/{job_id}/result to stream the MP4 (avoids Cloudflare 100s timeout)
 
     strict_gpu is enforced by the caller (renderer.py) - GPU failures raise explicitly,
     NEVER silently fall back to local CPU rendering.
@@ -268,34 +268,35 @@ def render_on_colab(
     size_mb = round((props_file.stat().st_size + audio_wav.stat().st_size) / (1024 * 1024), 1)
     _stage(f"Uploading props + audio to the Colab GPU ({size_mb} MB)", 0.05)
 
-    # Step 1: POST /render/start
+    # Step 1: POST /render (matches @app.post("/render") in the Colab worker.py)
     with props_file.open("rb") as pf, audio_wav.open("rb") as af:
         files = {
             "props": ("remotion_props.json", pf, "application/json"),
             "audio": ("mix.wav", af, "audio/wav"),
         }
-        data = {"scale": str(scale)}
-        if concurrency:
-            data["concurrency"] = str(int(concurrency))
+        data = {"scale": str(scale), "concurrency": str(int(concurrency or 0))}
         start_resp = httpx.post(
-            f"{base}/render/start",
+            f"{base}/render",
             files=files,
             data=data,
             headers=_tunnel_headers(base),
             timeout=300,
         )
 
-    if start_resp.status_code != 202:
+    if start_resp.status_code not in (200, 202):
         raise RuntimeError(f"Colab GPU render start failed (HTTP {start_resp.status_code}): {start_resp.text}")
 
-    start_payload = start_resp.json()
-    render_id = str(start_payload.get("render_id") or "").strip()
+    try:
+        start_payload = start_resp.json()
+    except Exception as e:
+        raise RuntimeError(f"Colab GPU worker returned a non-JSON start response: {start_resp.text[:200]}") from e
+    render_id = str(start_payload.get("job_id") or start_payload.get("render_id") or "").strip()
     if not render_id:
-        raise RuntimeError("Colab GPU worker did not return a render_id.")
+        raise RuntimeError("Colab GPU worker did not return a job_id.")
 
     _stage(f"Queued on the Colab GPU worker (job {render_id[:8]})", 0.15)
 
-    # Step 2: Poll GET /render/status/{render_id} every 3s
+    # Step 2: Poll GET /render/{render_id} every 3s
     timeout_s = max(60, int(settings.colab_render_timeout))
     deadline = time.time() + timeout_s
     started = time.time()
@@ -305,7 +306,7 @@ def render_on_colab(
     while time.time() < deadline:
         try:
             st = httpx.get(
-                f"{base}/render/status/{render_id}",
+                f"{base}/render/{render_id}",
                 headers=_tunnel_headers(base),
                 timeout=30,
             )
@@ -325,7 +326,7 @@ def render_on_colab(
 
         info = st.json()
         status = str(info.get("status") or "")
-        progress = str(info.get("progress") or "")
+        progress = str(info.get("progress") or info.get("stage") or "")
         error = info.get("error")
 
         if progress and progress != last_progress_text:
@@ -344,11 +345,11 @@ def render_on_colab(
     else:
         raise RuntimeError(f"Colab GPU render timed out after {timeout_s}s (last status: {last_progress_text}).")
 
-    # Step 3: GET /render/download/{render_id} - stream the MP4
+    # Step 3: GET /render/{render_id}/result - stream the MP4
     _stage("Downloading the rendered MP4 from Colab", 0.98)
     with httpx.stream(
         "GET",
-        f"{base}/render/download/{render_id}",
+        f"{base}/render/{render_id}/result",
         headers=_tunnel_headers(base),
         timeout=timeout_s,
     ) as resp:

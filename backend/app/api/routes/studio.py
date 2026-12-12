@@ -1232,6 +1232,85 @@ async def api_layer2_upload_vo(
     }
 
 
+@router.post("/jobs/{job_id}/scenes/{scene_index}/audio")
+async def api_job_scene_audio_upload(
+    job_id: str,
+    scene_index: int,
+    file: UploadFile = File(...),
+):
+    """Upload one scene's audio (.wav/.mp3/.m4a/.ogg), normalize it into the scene's
+    line_{n:03d}.wav slot, update the scene's duration/provider metadata, and rebuild
+    voice_master.wav from all available scene clips."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    _guard_idle(job)
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in (".wav", ".mp3", ".m4a", ".ogg"):
+        raise HTTPException(400, f"Unsupported audio format '{suffix}'. Upload .wav, .mp3, .m4a, or .ogg.")
+    jdir = Path(job["dir"])
+    script = _read_script(job)
+    scenes = script.get("scenes") or []
+    if scene_index < 0 or scene_index >= len(scenes):
+        raise HTTPException(400, f"Scene {scene_index + 1} does not exist (storyboard has {len(scenes)} scenes).")
+
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(400, "Uploaded audio file is empty.")
+
+    assets_dir = jdir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    raw_path = assets_dir / f"_scene_audio_upload{suffix}"
+    job.setdefault("layers", {}).setdefault("voice", {})["status"] = "running"
+    job_store.save(job)
+    try:
+        raw_path.write_bytes(raw_bytes)
+        result = voice.upload_scene_audio(scenes, scene_index, jdir, raw_path)
+        raw_path.unlink(missing_ok=True)
+        result["voiceovers"] = _enrich_voiceovers(job_id, result["voiceovers"], scenes)
+        job["script"] = script
+        (jdir / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
+        job["voiceovers"] = result["voiceovers"]
+        job["layers"]["voice"].update(status="done", duration=result["duration"])
+        job_store.save(job)
+        # Re-snap an existing episode.json to the rebuilt voiceover boundaries so
+        # Layer 3 Remotion stays in exact sync with the scene timings.
+        ep_file = jdir / "episode.json"
+        if ep_file.is_file() or (isinstance(job.get("blueprint"), dict) and job["blueprint"].get("shots")):
+            try:
+                ep = json.loads(ep_file.read_text(encoding="utf-8")) if ep_file.is_file() else dict(job["blueprint"])
+                ep = remotion_renderer.sync_episode_to_voiceovers(ep, result["voiceovers"], float(result["duration"]))
+                remotion_renderer.save_episode_blueprint(ep, result["words"], jdir, master_wav=str(Path(result["master_wav"])))
+                job["blueprint"] = ep
+            except Exception:
+                traceback.print_exc()
+    except HTTPException:
+        raw_path.unlink(missing_ok=True)
+        job.setdefault("layers", {}).setdefault("voice", {})["status"] = "error"
+        job_store.save(job)
+        raise
+    except Exception as e:
+        raw_path.unlink(missing_ok=True)
+        job.setdefault("layers", {}).setdefault("voice", {})["status"] = "error"
+        job_store.save(job)
+        raise HTTPException(500, str(e)) from e
+
+    scene_vo = next((v for v in result["voiceovers"] if v.get("scene") == scene_index + 1), None)
+    scene_dur = float(scene_vo["duration"]) if scene_vo else float((scenes[scene_index] or {}).get("duration") or 0.0)
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "scene": scene_index + 1,
+        "scene_duration": scene_dur,
+        "audio_url": f"/api/jobs/{job_id}/assets/line_{scene_index + 1:03d}.wav",
+        "master_wav": f"/api/jobs/{job_id}/assets/voice_master.wav",
+        "master_audio_url": f"/api/jobs/{job_id}/assets/voice_master.wav",
+        "voiceovers": result["voiceovers"],
+        "words": result["words"],
+        "duration": result["duration"],
+    }
+
+
 @router.get("/jobs/{job_id}/video")
 def api_job_video(job_id: str):
     job = job_store.get(job_id)

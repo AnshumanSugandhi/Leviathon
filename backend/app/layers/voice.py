@@ -205,17 +205,27 @@ def resolve_speaker_voice(
     if result["provider"] == "google_ai_studio":
         # Per-character Gemini TTS spec: Cast Studio voice_name (e.g. Fenrir, Puck,
         # Charon, Zephyr, Kore) and optional style_prompt, with prebuilt defaults.
-        spec_input: dict[str, Any] = {"canonical_id": canon}
-        if explicit_vid:
-            spec_input["voice_name"] = explicit_vid
-        elif roster_vid:
-            spec_input["voice_name"] = roster_vid
+        # Strict guard: an ElevenLabs voice_id (explicit_vid / roster_vid / a
+        # channel voice_id) must NEVER be used as the Gemini voice_name -- Google
+        # rejects it with HTTP 400. Only a true `voice_name` field is passed on;
+        # providers.resolve_voice_spec validates it against the Gemini allowlist
+        # and falls back per speaker (Fenrir narrator/viraj, Puck bunty, Charon
+        # rohan/coworker, Orus boss) when missing/invalid.
+        spec_input: dict[str, Any] = {"canonical_id": canon, "speaker": raw_key}
+        explicit_voice_name = (
+            str(explicit_entry.get("voice_name") or "").strip()
+            if isinstance(explicit_entry, dict)
+            else ""
+        )
+        roster_voice_name = str(roster_rec.get("voice_name") or "").strip()
+        if explicit_voice_name:
+            spec_input["voice_name"] = explicit_voice_name
+        elif roster_voice_name:
+            spec_input["voice_name"] = roster_voice_name
         elif channel_vid:
             spec_input["voice_name"] = channel_vid
-        if isinstance(explicit_entry, dict):
-            for pk in ("voice_name", "style_prompt"):
-                if str(explicit_entry.get(pk) or "").strip():
-                    spec_input[pk] = str(explicit_entry[pk]).strip()
+        if isinstance(explicit_entry, dict) and str(explicit_entry.get("style_prompt") or "").strip():
+            spec_input["style_prompt"] = str(explicit_entry["style_prompt"]).strip()
         if isinstance(scene, dict) and str(scene.get("style_prompt") or "").strip():
             spec_input["style_prompt"] = str(scene["style_prompt"]).strip()
         if str(roster_rec.get("style_prompt") or "").strip():
@@ -495,6 +505,20 @@ def _is_gemini_rate_limited(status: Any, body: str) -> bool:
     )
 
 
+def _is_retryable_google_status(status: Any) -> bool:
+    """Only HTTP 429 and 5xx are worth rotating keys / backing off for.
+
+    A 400 INVALID_ARGUMENT (e.g. an unknown Gemini voice name) will fail
+    identically on every key, so it must fail fast instead of burning the
+    whole pool and sleeping through cooldowns.
+    """
+    try:
+        code = int(status)
+    except (TypeError, ValueError):
+        return False
+    return code == 429 or 500 <= code <= 599
+
+
 def _invoke_google_tts(fn: Any, *args: Any, pool: Any = None, **kwargs: Any) -> tuple[bool, str | None]:
     """Call the (possibly test-mocked) Google TTS fn, passing ``pool`` only when accepted."""
     if pool is not None:
@@ -519,6 +543,8 @@ def _google_ai_studio_tts(
     model: str | None = None,
     pool: Any = None,
     max_pool_cycles: int = GOOGLE_TTS_MAX_POOL_CYCLES,
+    canonical_id: str | None = None,
+    speaker: str | None = None,
 ) -> tuple[bool, str | None]:
     """Synthesize via Google AI Studio (Gemini TTS) through the round-robin key pool.
 
@@ -528,10 +554,29 @@ def _google_ai_studio_tts(
     ``min(next_available_wait(), 22.0)`` and retry, up to 3 full pool cycles.
     Logs carry only the 1-based key index (``key #1`` ...), never raw keys.
     Returns ``(ok, reason)`` like the other providers.
+
+    Strict Gemini voice-name guard: ``voice_name`` is validated against the
+    Gemini prebuilt allowlist; an ElevenLabs ``voice_id`` or any missing/invalid
+    name is replaced with the per-speaker default (``canonical_id``/``speaker``
+    aware, else Fenrir) and is never sent to Google.
+
+    Retry policy: keys are only rotated / backed off on HTTP 429 or 5xx. Any
+    other non-200 (e.g. 400 INVALID_ARGUMENT) fails fast immediately -- no key
+    rotation, no cooldown marking, no sleep.
     """
     text = prepare_tts_text(text)
-    voice_name = str(voice_name or "").strip()
-    if not text or not voice_name:
+    raw_voice_name = str(voice_name or "").strip()
+    effective_speaker = canonical_id or speaker or ""
+    voice_name = tts_providers.sanitize_google_voice_name(
+        raw_voice_name, canonical_id=effective_speaker or None,
+    )
+    if raw_voice_name != voice_name:
+        print(
+            f"[voice] google_ai_studio invalid voice {raw_voice_name!r} rejected; "
+            f"falling back to Gemini voice {voice_name!r}",
+            flush=True,
+        )
+    if not text:
         print(f"[voice] google_ai_studio skipped reason=empty_input text={text[:40]!r} voice={voice_name!r}", flush=True)
         return False, "empty_input"
     if pool is not None:
@@ -567,6 +612,7 @@ def _google_ai_studio_tts(
                     headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
                     json=tts_providers.build_google_ai_studio_request(
                         text, voice_name, model=model_name, style_prompt=style_prompt,
+                        canonical_id=effective_speaker or None,
                     ),
                     timeout=60,
                 )
@@ -580,6 +626,15 @@ def _google_ai_studio_tts(
             if r.status_code != 200:
                 last_reason = f"http_{r.status_code}"
                 body = _google_response_body(r)
+                if not _is_retryable_google_status(r.status_code):
+                    # Fail fast: 400 INVALID_ARGUMENT etc. will not succeed on
+                    # another key -- do not rotate, mark cooldown, or sleep.
+                    print(
+                        f"[voice] google_ai_studio failed voice={voice_name} key #{key_idx} "
+                        f"status={r.status_code} non_retryable_fail_fast body={str(body)[:300]!r}",
+                        flush=True,
+                    )
+                    return False, last_reason
                 if _is_gemini_rate_limited(r.status_code, body):
                     got_rate_limit = True
                     active_pool.mark_rate_limited(
@@ -778,9 +833,9 @@ def _google_voice_key(resolved: dict[str, Any], tts_engine: Any = "auto") -> tup
     if _effective_provider(resolved, tts_engine) != "google_ai_studio":
         return None
     canon = str(resolved.get("canonical_id") or "narrator")
-    voice_name = str(
-        resolved.get("voice_name") or tts_providers.default_google_voice(canonical_id=canon)
-    ).strip()
+    voice_name = tts_providers.sanitize_google_voice_name(
+        resolved.get("voice_name"), canonical_id=canon,
+    )
     model = str(resolved.get("model") or tts_providers.google_ai_studio_model()).strip()
     style_prompt = str(resolved.get("style_prompt") or "").strip()
     return (canon, voice_name, model, style_prompt)
@@ -1183,12 +1238,14 @@ def _tts_one_line(
         nonlocal ok, used_engine, fallback_reason
         if ok:
             return
-        voice_name = str(resolved.get("voice_name") or tts_providers.default_google_voice(canonical_id=canon)).strip()
+        voice_name = tts_providers.sanitize_google_voice_name(
+            resolved.get("voice_name"), canonical_id=canon,
+        )
         style_prompt = str(resolved.get("style_prompt") or "").strip()
         succeeded, reason = _invoke_google_tts(
             _google_ai_studio_tts,
             text, voice_name, raw_path, channel_id=channel_id, style_prompt=style_prompt,
-            pool=gemini_pool,
+            canonical_id=canon, pool=gemini_pool,
         )
         if succeeded:
             ok, used_engine = True, "google_ai_studio"
@@ -1330,7 +1387,9 @@ def _tts_merged_google_group(
 
     first = group_resolved[0]
     canon = str(first.get("canonical_id") or "narrator")
-    voice_name = str(first.get("voice_name") or tts_providers.default_google_voice(canonical_id=canon)).strip()
+    voice_name = tts_providers.sanitize_google_voice_name(
+        first.get("voice_name"), canonical_id=canon,
+    )
     model = first.get("model")
     style_prompt = str(first.get("style_prompt") or "").strip()
     merged_text = "\n\n".join(texts)
@@ -1338,7 +1397,7 @@ def _tts_merged_google_group(
     succeeded, reason = _invoke_google_tts(
         _google_ai_studio_tts,
         merged_text, voice_name, merged_raw, channel_id=channel_id,
-        style_prompt=style_prompt, model=model, pool=gemini_pool,
+        style_prompt=style_prompt, model=model, canonical_id=canon, pool=gemini_pool,
     )
     if not succeeded:
         print(
@@ -2038,3 +2097,165 @@ def align_custom_vo(
             "duration": round(max(0.25, s_b - s_a), 3),
         })
     return voiceovers, words, "custom-vo+proportional"
+
+
+# --------------------------------------------------------------------------------------------
+# Scene-wise audio uploads (e.g. .wav/.mp3 exports from Google AI Studio web UI)
+# --------------------------------------------------------------------------------------------
+
+SCENE_AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".ogg")
+SCENE_AUDIO_PROVIDER = "custom_scene_upload"
+
+
+def build_scene_audio_normalize_command(src: Path | str, dst: Path | str) -> list[str]:
+    """FFmpeg command normalizing an uploaded scene audio file to 48kHz stereo PCM .wav,
+    trimming excessive leading/trailing silence down to ~0.05s."""
+    return [
+        "-i", str(src),
+        "-af",
+        (
+            "silenceremove=start_periods=1:start_duration=0.05:start_silence=0.05:start_threshold=-42dB:"
+            "stop_periods=-1:stop_duration=0.05:stop_threshold=-42dB"
+        ),
+        "-ar", "48000",
+        "-ac", "2",
+        "-c:a", "pcm_s16le",
+        str(dst),
+    ]
+
+
+def _probe_audio_duration(path: Path) -> float:
+    try:
+        return float(probe(path).get("duration") or 0.0)
+    except Exception:
+        return 0.0
+
+
+def _scene_clip_candidates(assets_dir: Path, idx: int) -> list[Path]:
+    """Standard per-scene clip slots: line_{idx:03d}.wav, then the legacy scene_{idx:02d}_norm.wav."""
+    return [
+        assets_dir / f"line_{idx + 1:03d}.wav",
+        assets_dir / f"scene_{idx + 1:02d}_norm.wav",
+    ]
+
+
+def rebuild_master_from_scene_clips(
+    scenes: list[dict[str, Any]],
+    job_dir: Path | str,
+    bgm_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Rebuild voice_master.wav from the existing per-scene clips in order (standard inter-scene
+    gaps), recalculating cumulative per-scene start_s/end_s timings. Scenes without any clip
+    audio yet are skipped, so audio can be uploaded scene-by-scene before Layer 2 synthesis.
+    """
+    job_dir = Path(job_dir)
+    assets_dir = job_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    voiceovers: list[dict[str, Any]] = []
+    words: list[dict[str, Any]] = []
+    parts: list[Path] = []
+    gaps: list[float] = []
+    cursor = 0.0
+    prev_scene: dict[str, Any] | None = None
+
+    for i, sc in enumerate(scenes or []):
+        if not isinstance(sc, dict):
+            continue
+        pick = next((p for p in _scene_clip_candidates(assets_dir, i) if p.is_file()), None)
+        if pick is None:
+            continue
+        dur = _probe_audio_duration(pick)
+        if dur <= 0.02:
+            continue
+        gap = 0.0 if prev_scene is None else _gap_seconds(prev_scene, sc)
+        if parts:
+            gaps.append(gap)
+        start_s = round(cursor + gap, 3)
+        end_s = round(start_s + dur, 3)
+        speaker = str(sc.get("speaker") or "narrator").strip().lower()
+        emotion = str(sc.get("expr") or sc.get("emotion") or "neutral").strip().lower()
+        words.extend(_estimate_words(str(sc.get("voiceover") or ""), start_s, max(0.05, dur), speaker=speaker))
+        entry: dict[str, Any] = {
+            "scene": i + 1,
+            "speaker": speaker,
+            "canonical_id": canonical_speaker_id(speaker),
+            "emotion": emotion,
+            "path": str(pick),
+            "filename": pick.name,
+            "start_s": start_s,
+            "end_s": end_s,
+            "duration": round(dur, 3),
+            "gap_before_s": round(gap, 3),
+        }
+        if str(sc.get("provider") or "") == SCENE_AUDIO_PROVIDER:
+            entry["provider"] = SCENE_AUDIO_PROVIDER
+            entry["engine"] = SCENE_AUDIO_PROVIDER
+        voiceovers.append(entry)
+        parts.append(pick)
+        cursor = end_s
+        prev_scene = sc
+
+    if not parts:
+        raise RuntimeError("No scene audio found yet. Upload audio for at least one scene.")
+
+    master_wav = assets_dir / "voice_master.wav"
+    r = run_ffmpeg(build_concat_command(parts, gaps, master_wav))
+    if getattr(r, "returncode", 1) != 0 or not master_wav.is_file():
+        print(f"[voice] gap stitch failed, retrying without gaps: {str(getattr(r, 'stderr', ''))[:200]}", flush=True)
+        run_ffmpeg(build_concat_command(parts, [0.0] * max(0, len(parts) - 1), master_wav))
+    if not master_wav.is_file():
+        raise RuntimeError("voice_master.wav rebuild failed")
+
+    (job_dir / "words.json").write_text(json.dumps(words, indent=2), encoding="utf-8")
+    result: dict[str, Any] = {
+        "voiceovers": voiceovers,
+        "words": words,
+        "duration": round(cursor, 3),
+        "master_wav": str(master_wav),
+    }
+    bgm_mix = mix_bgm_under_voice(master_wav, bgm_path, duration=cursor) if bgm_path else None
+    result["bgm_mix_wav"] = str(bgm_mix) if bgm_mix else ""
+    result["bgm_ducked"] = bool(bgm_mix)
+    return result
+
+
+def upload_scene_audio(
+    scenes: list[dict[str, Any]],
+    scene_idx: int,
+    job_dir: Path | str,
+    raw_path: Path | str,
+) -> dict[str, Any]:
+    """Normalize one uploaded scene audio file into the scene's standard clip slot
+    (line_{n:03d}.wav), update that scene's duration/provider metadata, and rebuild
+    voice_master.wav from all available scene clips.
+
+    The scene is marked with provider "custom_scene_upload"; its duration is taken from
+    the probed normalized wav.
+    """
+    scenes = list(scenes or [])
+    if scene_idx < 0 or scene_idx >= len(scenes):
+        raise ValueError(f"Scene {scene_idx + 1} does not exist (storyboard has {len(scenes)} scenes).")
+    job_dir = Path(job_dir)
+    assets_dir = job_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    dst = assets_dir / f"line_{scene_idx + 1:03d}.wav"
+    r = run_ffmpeg(build_scene_audio_normalize_command(raw_path, dst))
+    if getattr(r, "returncode", 1) != 0 or not dst.is_file():
+        raise RuntimeError(
+            f"FFmpeg scene audio normalization failed: {str(getattr(r, 'stderr', ''))[:250]}"
+        )
+    dur = _probe_audio_duration(dst)
+    if dur <= 0.0:
+        raise RuntimeError(f"Normalized scene audio has no duration (probe: {dst}).")
+    sc = scenes[scene_idx]
+    if not isinstance(sc, dict):
+        raise ValueError(f"Scene {scene_idx + 1} is not a storyboard scene.")
+    sc["duration"] = round(max(dur, 0.05), 3)
+    sc["provider"] = SCENE_AUDIO_PROVIDER
+    sc["audio_filename"] = dst.name
+    result = rebuild_master_from_scene_clips(scenes, job_dir)
+    for vo in result["voiceovers"]:
+        if vo.get("scene") == scene_idx + 1:
+            vo["provider"] = SCENE_AUDIO_PROVIDER
+            vo["engine"] = SCENE_AUDIO_PROVIDER
+    return result

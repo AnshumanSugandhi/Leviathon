@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AbsoluteFill,
-  Sequence,
   continueRender,
   delayRender,
   getStaticFiles,
@@ -128,7 +127,7 @@ function getFilmGrainUrl(): string {
   return filmGrainUrl;
 }
 
-function syncLightingUniforms(light: "day" | "golden") {
+function syncLightingUniforms(light: "day" | "golden" | "night") {
   const L = LIGHTS[light] || LIGHTS.day;
   const W = LOOK[light] || LOOK.day;
   TONE.uLitCol.value.set(L.lit[0], L.lit[1], L.lit[2]);
@@ -236,7 +235,7 @@ interface ActorCardProps {
   actor: ShotActor;
   member: CastMember | undefined;
   position: Vec3;
-  light: "day" | "golden";
+  light: "day" | "golden" | "night";
   frame: number;
   localFrame: number;
   t: number;
@@ -266,20 +265,17 @@ const ActorCard: React.FC<ActorCardProps> = ({
   );
 
   // Full smooth 30fps motion (no jittery low-fps stepping)
-  const { cardMat, tex } = useMemo(() => {
-    const tTex = drawActorTexture(
-      outfit,
-      mapExpr(actor.expression),
-      actor.action,
-      actor.facing || "camera",
-      frame,
-      seed,
-      isSpeaking,
-      `card|${actor.cast_id}|${seed}|${renderHeight}`,
-    );
-    const m = createActorMaterial(tTex, renderHeight);
-    return { cardMat: m, tex: tTex };
-  }, [outfit, actor.expression, actor.action, actor.facing, frame, seed, isSpeaking, renderHeight]);
+  const tex = drawActorTexture(
+    outfit,
+    mapExpr(actor.expression),
+    actor.action,
+    actor.facing || "camera",
+    frame,
+    seed,
+    isSpeaking,
+    `card|${actor.cast_id}|${seed}|${renderHeight}`,
+  );
+  const cardMat = useMemo(() => createActorMaterial(tex, renderHeight), [tex, renderHeight]);
 
   const blobMat = useMemo(() => createContactBlobMaterial(light), [light]);
 
@@ -289,13 +285,6 @@ const ActorCard: React.FC<ActorCardProps> = ({
       cardMat.dispose();
     };
   }, [cardMat]);
-
-  useEffect(() => {
-    return () => {
-      blobMat.map?.dispose();
-      blobMat.dispose();
-    };
-  }, [blobMat]);
 
   const isMoving = actor.action === "walk" || actor.action === "march" || actor.action === "run";
   const walkOffsetX =
@@ -1439,6 +1428,9 @@ function formatCharacterLabel(member: CastMember | undefined, castId: string): s
   return raw.replace(/[_-]+/g, " ").toUpperCase();
 }
 
+const labelCamera = new THREE.PerspectiveCamera(42, 1, 0.2, 900);
+const labelHeadWorld = new THREE.Vector3();
+
 /** 3D-tracked floating Character Name Tags projected through the active camera into 9:16 screen coords. */
 const CharacterLabelsLayer: React.FC<{
   shot: ShotSpec;
@@ -1454,7 +1446,9 @@ const CharacterLabelsLayer: React.FC<{
   const minTagY = hasTopCard ? Math.round(height * 0.22) + 56 : 76;
   const projected = useMemo(() => {
     const { actorPlacements, rig } = computeShotSceneState(shot, cast, kickX, t, width / Math.max(1, height));
-    const cam = new THREE.PerspectiveCamera(rig.fov, width / Math.max(1, height), 0.2, 900);
+    const cam = labelCamera;
+    cam.fov = rig.fov;
+    cam.aspect = width / Math.max(1, height);
     cam.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
     cam.lookAt(rig.lookAt[0], rig.lookAt[1], rig.lookAt[2]);
     if (shot.camera_roll_deg) {
@@ -1475,7 +1469,7 @@ const CharacterLabelsLayer: React.FC<{
       const scale = member?.scale ?? 1.0;
       const walkOffsetX =
         actor.action === "walk" && OPEN_WALK_ANCHORS.has(actor.anchor) ? (t - 0.5) * 1.6 : 0;
-      const headWorld = new THREE.Vector3(
+      const headWorld = labelHeadWorld.set(
         position[0] + walkOffsetX,
         position[1] + 2.48 * scale,
         position[2],
@@ -1611,7 +1605,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
   height = 1920,
 }) => {
   const { scene, camera, gl } = useThree();
-  const light = shot.light === "golden" ? "golden" : "day";
+  const light = shot.light === "night" ? "night" : shot.light === "golden" ? "golden" : "day";
   const baseSetId = shot.set_id || "office_interior";
 
   useEffect(() => {
@@ -1646,8 +1640,8 @@ const WorldStage: React.FC<WorldStageProps> = ({
       spotLight.position.set(focus[0], focus[1] + 5, focus[2] - 5);
       spotLight.target.position.set(focus[0], focus[1], focus[2]);
       spotLight.castShadow = true;
-      spotLight.shadow.mapSize.width = 1024;
-      spotLight.shadow.mapSize.height = 1024;
+      spotLight.shadow.mapSize.width = 512;
+      spotLight.shadow.mapSize.height = 512;
       scene.add(spotLight);
       scene.add(spotLight.target);
       return () => {
@@ -1763,29 +1757,6 @@ const WorldStage: React.FC<WorldStageProps> = ({
     });
   }, [shot.id, effectiveSetId, cast]);
 
-  useEffect(() => {
-    return () => {
-      const geometries = new Set<THREE.BufferGeometry>();
-      const materials = new Set<THREE.Material>();
-      for (const placement of propPlacements) {
-        if (placement.kind !== "mesh") continue;
-        placement.meshGroup.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            if (child.geometry) geometries.add(child.geometry);
-            const mat = child.material;
-            if (Array.isArray(mat)) {
-              mat.forEach((m) => materials.add(m));
-            } else if (mat) {
-              materials.add(mat);
-            }
-          }
-        });
-      }
-      geometries.forEach((geometry) => geometry.dispose());
-      materials.forEach((material) => material.dispose());
-    };
-  }, [propPlacements]);
-
   // Apply camera transform immediately (as well as in useEffect) so shot cuts never render a stale-camera frame.
   camera.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
   if (camera instanceof THREE.PerspectiveCamera && camera.fov !== rig.fov) {
@@ -1821,8 +1792,8 @@ const WorldStage: React.FC<WorldStageProps> = ({
 
   const useRoundfolk = style !== "flat_card";
   // Oversized soft-shadow maps cost millions of shadow-map texels per frame (SwiftShader rasterises them all on
-  // CPU). 2048² is visually identical at 1080p and draft renders can drop to 1024².
-  const shadowRes = draft ? 1024 : 2048;
+  // CPU). 1024² is visually identical at 1080p and draft renders can drop to 512².
+  const shadowRes = draft ? 512 : 1024;
 
   return (
     <>
@@ -1849,21 +1820,14 @@ const WorldStage: React.FC<WorldStageProps> = ({
           focus[1] + (sunPos[1] - focus[1]) * 0.55 + 4,
           focus[2] - (sunPos[2] - focus[2]) * 0.75,
         ]}
-        intensity={light === "golden" ? 1.1 : 0.7}
-        color={light === "golden" ? "#a5b4fc" : "#bae6fd"}
+        intensity={light === "golden" ? 1.1 : light === "night" ? 0.5 : 0.7}
+        color={light === "golden" ? "#a5b4fc" : light === "night" ? "#93c5fd" : "#bae6fd"}
       />
-      <Sequence
-        key={`${shot.id}-${effectiveSetId}`}
-        from={shot.a}
-        durationInFrames={Math.max(1, shot.b - shot.a)}
-        layout="none"
-      >
-        {RegistrySet ? (
-          <RegistrySet />
-        ) : setGroup ? (
-          <primitive object={setGroup} />
-        ) : null}
-      </Sequence>
+      {RegistrySet ? (
+        <RegistrySet />
+      ) : setGroup ? (
+        <primitive object={setGroup} />
+      ) : null}
       {propPlacements.map((placement) =>
         placement.kind === "sprite" ? (
           <SpriteProp
@@ -2011,7 +1975,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
   );
   const hasTopCard = hasHudBadge || hasTopStyleCard;
   const gradeTone = resolveGradeParams(
-    activeShot.light === "golden" ? "golden" : "day",
+    activeShot.light === "night" ? "night" : activeShot.light === "golden" ? "golden" : "day",
     activeVisualStyle,
     blueprint.director_score,
   );
@@ -2031,7 +1995,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
         <ThreeCanvas
           width={width}
           height={height}
-          shadows={draft ? "basic" : true}
+          shadows="basic"
           // Pin the pixel ratio to 1 (Remotion renders at composition size, never at a HiDPI
           // ratio), disable renderer MSAA (SwiftShader software rasterisation is far cheaper
           // without it; the ink/grade passes carry edge definition), and ask Chromium for the

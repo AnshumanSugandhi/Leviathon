@@ -15,15 +15,22 @@ export const ctex = (key: string, w: number, h: number, draw: (g: CanvasRenderin
     draw(cv.getContext("2d")!, rng(key.length * 131 + key.charCodeAt(0)));
     t = new THREE.CanvasTexture(cv);
     t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 8;
+    t.anisotropy = 1;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     cache.set(key, t);
   }
   return t;
 };
 /** clone with its own repeat */
+const repCache = new Map<string, THREE.Texture>();
 export const rep = (t: THREE.Texture, x: number, y: number) => {
-  const c = t.clone(); c.repeat.set(x, y); c.needsUpdate = true; return c;
+  const key = `${t.uuid}|${x}|${y}`;
+  let c = repCache.get(key);
+  if (!c) {
+    c = t.clone(); c.repeat.set(x, y); c.needsUpdate = true;
+    repCache.set(key, c);
+  }
+  return c;
 };
 const pick = <T,>(r: () => number, a: T[]) => a[Math.floor(r() * a.length) % a.length];
 const INKL = "rgba(40,30,40,0.85)";

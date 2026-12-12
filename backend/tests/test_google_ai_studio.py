@@ -44,7 +44,7 @@ def test_resolve_voice_spec_from_cast_studio_record():
 
     # No Cast Studio record: prebuilt per-canonical-id defaults apply.
     spec_default = tts_providers.resolve_voice_spec({"canonical_id": "boss"})
-    assert spec_default["voice_name"] == "Fenrir"
+    assert spec_default["voice_name"] == "Orus"
     assert spec_default["model"] == "gemini-3.8-flash-lite-tts"
 
 
@@ -65,8 +65,8 @@ def test_resolve_speaker_voice_google_ai_studio_per_character():
     assert bunty["voice_name"] == "Puck"
     assert bunty["style_prompt"] == "Playful, street-smart delivery."
     assert bunty["model"] == "gemini-3.8-flash-lite-tts"
-    # boss has no voice_name override: the prebuilt default (Fenrir) applies.
-    assert boss["voice_name"] == "Fenrir"
+    # boss has no voice_name override: the prebuilt default (Orus) applies.
+    assert boss["voice_name"] == "Orus"
     assert boss["style_prompt"] == ""
 
 
@@ -307,7 +307,7 @@ def test_google_tts_all_429_exhausts_three_pool_cycles(tmp_path):
 
 
 def test_group_consecutive_same_speaker_and_char_weighted_boundaries():
-    narrator_key = ("kabir", "Kore", "gemini-3.8-flash-lite-tts", "")
+    narrator_key = ("kabir", "Fenrir", "gemini-3.8-flash-lite-tts", "")
     other_key = ("bunty", "Puck", "gemini-3.8-flash-lite-tts", "")
     scenes = [
         {"speaker": "narrator", "voiceover": "one"},
@@ -380,7 +380,7 @@ def test_consecutive_same_speaker_merging_reduces_google_calls(tmp_path):
     # 9 scenes: first 3 consecutive Narrator scenes collapse into 1 call -> 7 calls total.
     assert len(calls) == 7
     assert calls[0][0] == "Narrator beat one\n\nNarrator beat two\n\nNarrator beat three"
-    assert calls[0][1] == "Kore"
+    assert calls[0][1] == "Fenrir"
     assert [(c[0]) for c in calls[1:]] == [s["voiceover"] for s in scenes[3:]]
 
     assets = job_dir / "assets"

@@ -35,9 +35,9 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
         # ChupChaap default TTS provider: Google AI Studio (Gemini TTS).
         "default_provider": "google_ai_studio",
         "default_voices": {
-            "narrator/rahul/kabir/viraj": "Kore",
+            "narrator/rahul/kabir/viraj": "Fenrir",
             "bunty": "Puck",
-            "boss": "Fenrir",
+            "boss": "Orus",
             "coworker/rohan": "Charon",
             "female": "Zephyr",
         },

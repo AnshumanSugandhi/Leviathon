@@ -85,6 +85,10 @@ export interface VoiceoverScene {
   audio_url: string;
   filename?: string;
   text?: string;
+  start_s?: number;
+  end_s?: number;
+  provider?: string;
+  engine?: string;
 }
 
 export interface BlueprintActor {
@@ -1189,6 +1193,22 @@ export const api = {
       audio_url: string;
       scenes: number;
     }>(`/api/jobs/${jobId}/layer2-upload-vo`, { method: "POST", body: fd });
+  },
+  uploadSceneAudio: (jobId: string, sceneIndex: number, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<{
+      ok: boolean;
+      job_id: string;
+      scene: number;
+      scene_duration?: number;
+      duration: number;
+      audio_url: string;
+      master_wav: string;
+      master_audio_url: string;
+      voiceovers: VoiceoverScene[];
+      words: Array<{ w: string; s: number; e: number; speaker?: string }>;
+    }>(`/api/jobs/${jobId}/scenes/${sceneIndex}/audio`, { method: "POST", body: fd });
   },
   layer3Direct: (jobId: string, payload: Record<string, unknown>) =>
     req<{

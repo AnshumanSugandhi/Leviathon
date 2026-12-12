@@ -76,11 +76,6 @@ def worker_diagnose():
     }
 
 
-@router.post("/render", status_code=200)
-def worker_render_sync():
-    return {"ok": True, "message": "Use /render/start for async jobs."}
-
-
 async def _run_render(render_id: str, req: RenderStartRequest) -> None:
     job = _RENDER_JOBS[render_id]
     async with _RENDER_SEMAPHORE:
@@ -95,10 +90,10 @@ async def _run_render(render_id: str, req: RenderStartRequest) -> None:
             job["error"] = str(exc)
 
 
-@router.post("/render/start", status_code=202)
+@router.post("/render")
 async def render_start(req: RenderStartRequest):
-    render_id = str(uuid.uuid4())
-    _RENDER_JOBS[render_id] = {
+    job_id = str(uuid.uuid4())
+    _RENDER_JOBS[job_id] = {
         "status": "queued",
         "progress": "",
         "output_path": "",
@@ -108,29 +103,28 @@ async def render_start(req: RenderStartRequest):
         "scale": req.scale,
         "concurrency": min(1, max(1, req.concurrency)),
     }
-    asyncio.create_task(_run_render(render_id, req))
-    return {"render_id": render_id, "status": "queued"}
+    asyncio.create_task(_run_render(job_id, req))
+    return {"ok": True, "job_id": job_id, "status": "queued"}
 
 
-@router.get("/render/status/{render_id}")
+@router.get("/render/{render_id}")
 async def render_status(render_id: str):
     job = _RENDER_JOBS.get(render_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Unknown render_id")
+        raise HTTPException(404, detail="Unknown job_id")
     return {
-        "render_id": render_id,
+        "job_id": render_id,
         "status": job["status"],
         "progress": job["progress"],
-        "output_path": job["output_path"],
         "error": job["error"],
     }
 
 
-@router.get("/render/download/{render_id}")
-async def render_download(render_id: str):
+@router.get("/render/{render_id}/result")
+async def render_result(render_id: str):
     job = _RENDER_JOBS.get(render_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Unknown render_id")
+        raise HTTPException(404, detail="Unknown job_id")
     if job["status"] != "done" or not job["output_path"]:
         raise HTTPException(status_code=409, detail="Render not ready")
     return FileResponse(job["output_path"])
