@@ -417,7 +417,11 @@ const DEFAULT_CATALOG: AssetCatalog = {
     "neutral", "smug", "proud", "curious", "worried", "shocked", "panicked",
     "deadpan", "happy", "angry", "confused", "determined", "relieved", "awkward",
   ],
-  actions: ["idle", "talk", "march", "walk", "run", "point", "wave", "jump", "fall", "sit", "swing"],
+  actions: [
+    "idle", "talk", "march", "walk", "run", "point", "wave", "jump", "fall", "sit", "swing",
+    "pointing", "waving", "typing", "holding_phone", "crossed_arms", "shrug", "fist_pump",
+    "nod", "head_shake", "shout"
+  ],
   camera_presets: [
     "establishing_wide", "medium_two_shot", "closeup_eyes", "low_hero",
     "tracking_side", "over_shoulder", "aerial_drop", "dramatic_push",
@@ -4520,16 +4524,28 @@ export const StudioWorkspace: React.FC<Props> = ({
                                 </option>
                               ))}
                             </select>
-                            <select
-                              value={act.action}
-                              onChange={(e) => updateShotActor(sIdx, aIdx, { action: e.target.value })}
-                            >
-                              {catalog.actions.map((ac) => (
-                                <option key={ac} value={ac}>
-                                  {ac}
-                                </option>
-                              ))}
-                            </select>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 4, minWidth: 140 }}>
+                              {catalog.actions.map((ac) => {
+                                const isSelected = (act.actions || [act.action]).includes(ac);
+                                return (
+                                  <Btn
+                                    key={ac}
+                                    variant={isSelected ? "primary" : "ghost"}
+                                    sm
+                                    onClick={() => {
+                                      const currentActions = act.actions || [act.action];
+                                      const newActions = isSelected
+                                        ? currentActions.filter((a: string) => a !== ac)
+                                        : [...currentActions, ac];
+                                      updateShotActor(sIdx, aIdx, { actions: newActions, action: newActions[0] });
+                                    }}
+                                    style={{ padding: "2px 8px", fontSize: 11, lineHeight: 1.2 }}
+                                  >
+                                    {ac}
+                                  </Btn>
+                                );
+                              })}
+                            </div>
                             <Btn
                               variant="danger"
                               sm

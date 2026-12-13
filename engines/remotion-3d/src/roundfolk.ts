@@ -556,7 +556,15 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   const accessories = resolveAccessories(actor.cast_id, member);
   const toonGrad = getToonGradient();
 
-  const action = String(actor.action || "idle").toLowerCase();
+  // Multi-action support: accept `actions: string[]` (new) with fallback to `action: string` (legacy).
+  // Animation channels are layered so non-conflicting actions play together:
+  // - Mouth/head channel: talking, shouting, nodding, head_shake
+  // - Arm/hand channel: pointing, waving, typing, holding_phone, crossed_arms, shrug, fist_pump
+  // - Body/leg channel: standing, sitting, walking, pacing, leaning
+  const actions: string[] = Array.isArray((actor as any).actions) && (actor as any).actions.length > 0
+    ? (actor as any).actions.map((a: string) => String(a).toLowerCase())
+    : [String(actor.action || "idle").toLowerCase()];
+  const primaryAction = actions[0];
   const expr = String(actor.expression || "neutral").toLowerCase();
   const facing = isSolo
     ? "camera"
@@ -565,7 +573,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
         ? "right"
         : "left"
       : String(actor.facing || "camera").toLowerCase();
-  const walkOffsetX = action === "walk" && isOpenWalkAnchor ? (t - 0.5) * 1.6 : 0;
+  const walkOffsetX = (primaryAction === "walk" || primaryAction === "march" || primaryAction === "run") && isOpenWalkAnchor ? (t - 0.5) * 1.6 : 0;
   const worldX = position[0] + walkOffsetX;
 
   const noink = (obj: THREE.Object3D) => {
@@ -591,7 +599,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   // Kinematics
   const timeSec = localFrame / Math.max(1, fps || 30);
   const breathe = Math.sin(timeSec * 2.4 + seed) * 0.014;
-  const isWalking = action === "walk" || action === "march" || action === "run";
+  const isWalking = primaryAction === "walk" || primaryAction === "march" || primaryAction === "run";
   const walkSwing = isWalking ? Math.sin(localFrame * 0.28) : 0;
   const walkBob = isWalking ? Math.abs(Math.sin(localFrame * 0.28)) * 0.055 : 0;
 
@@ -610,31 +618,61 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
       : facing === "left"
         ? -0.06
         : Math.sin(timeSec * 1.1 + seed) * 0.05;
-  const headNod = isSpeaking
+  const headNod = (isSpeaking || actions.includes("talk") || actions.includes("shout"))
     ? Math.sin(frame * 0.45) * 0.065
     : expr === "shocked" || expr === "panicked"
       ? -0.12
-      : Math.sin(timeSec * 1.8 + seed) * 0.025;
+      : (actions.includes("nod") ? Math.sin(frame * 0.35) * 0.15 : Math.sin(timeSec * 1.8 + seed) * 0.025);
   const headTilt = expr === "confused" ? 0.18 : expr === "smug" ? -0.08 : 0;
+  const headShake = actions.includes("head_shake") ? Math.sin(frame * 0.6) * 0.2 : 0;
 
+  // Arm/hand channel: layer multiple arm actions
   let leftArmRot: [number, number, number] = [0, 0, 0.14];
   let rightArmRot: [number, number, number] = [0, 0, -0.14];
+  
+  // Base arm position (idle)
   if (isWalking) {
     leftArmRot = [walkSwing * 0.55, 0, 0.16];
     rightArmRot = [-walkSwing * 0.55, 0, -0.16];
-  } else if (action === "point") {
-    leftArmRot = [0.05, 0, 0.18];
+  } else {
+    leftArmRot = [0, 0, 0.14];
+    rightArmRot = [0, 0, -0.14];
+  }
+
+  // Layer arm actions additively (right arm priority for pointing/waving)
+  if (actions.includes("point")) {
     rightArmRot = [-1.15, 0, -0.22];
-  } else if (action === "wave") {
-    leftArmRot = [0.05, 0, 0.16];
+    leftArmRot = [0.05, 0, 0.18];
+  }
+  if (actions.includes("wave")) {
     rightArmRot = [-0.25, 0, -2.25 + Math.sin(frame * 0.35) * 0.34];
-  } else if (action === "shrug") {
+    leftArmRot = [0.05, 0, 0.16];
+  }
+  if (actions.includes("shrug")) {
     leftArmRot = [-0.62, 0, 0.82];
     rightArmRot = [-0.62, 0, -0.82];
-  } else if (action === "shock" || expr === "shocked" || expr === "panicked") {
+  }
+  if (actions.includes("crossed_arms")) {
+    leftArmRot = [-0.8, 0, 0.5];
+    rightArmRot = [-0.8, 0, -0.5];
+  }
+  if (actions.includes("holding_phone")) {
+    leftArmRot = [-0.3, -0.2, 0.4];
+    rightArmRot = [-1.0, 0, -0.1];
+  }
+  if (actions.includes("typing")) {
+    leftArmRot = [-0.5, 0.3, 0.2];
+    rightArmRot = [-0.5, -0.3, -0.2];
+  }
+  if (actions.includes("fist_pump")) {
+    const pump = Math.sin(frame * 0.5) * 0.8;
+    rightArmRot = [-1.2 + pump, 0, -0.2];
+    leftArmRot = [0.1, 0, 0.2];
+  }
+  if (primaryAction === "shock" || expr === "shocked" || expr === "panicked") {
     leftArmRot = [-0.88, 0, 0.44];
     rightArmRot = [-0.88, 0, -0.44];
-  } else if (action === "talk" || isSpeaking) {
+  } else if (primaryAction === "talk" || isSpeaking || actions.includes("talk")) {
     const g1 = Math.sin(frame * 0.25 + seed) * 0.24;
     const g2 = Math.cos(frame * 0.22 + seed) * 0.22;
     leftArmRot = [-0.42 + g1, 0, 0.24];
@@ -845,7 +883,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   outlineMesh.scale.set(1.06, 1.04, 1.02);
   headGroup.add(outlineMesh);
 
-  const faceTex = faceTextureFor(actor.cast_id, expr, facing, frame, seed, isSpeaking, action);
+  const faceTex = faceTextureFor(actor.cast_id, expr, facing, frame, seed, isSpeaking, primaryAction);
   const faceMat = cachedMaterial(`basicmap:${faceTex.uuid}`, () =>
     new THREE.MeshBasicMaterial({ map: faceTex, transparent: true, depthWrite: false, toneMapped: false }),
   );

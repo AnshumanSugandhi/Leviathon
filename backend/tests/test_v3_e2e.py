@@ -283,14 +283,12 @@ def test_stage4_catalog_cast_crud_and_6cue_director(isolated_env):
     with patch("backend.app.engines.remotion_3d.director.call_json_llm", return_value=(flat_llm, "m", "p", 10)):
         bp = direct_episode({"title": "Variety Check", "scenes": scenes}, [], 17.5, ep_dir)
 
-    assert set(bp["director_score"].keys()) == {"light", "texture", "depth", "motion", "effects", "sound"}
-    assert len(bp["shots"]) == 4  # 9.5s scene auto-split into two <=7.0s cuts
-    assert bp["shots"][0]["set_id"] == "office_interior" and bp["shots"][0]["light"] == "day"
-    assert bp["shots"][-2]["set_id"] == "indian_street_view" and bp["shots"][-2]["light"] == "golden"
-    assert bp["shots"][-1]["set_id"] == "indian_street_view" and bp["shots"][-1]["actors"][0]["cast_id"] == "narrator"
-    for sh in bp["shots"]:
-        dur_s = (sh["b"] - sh["a"]) / bp["fps"]
-        assert dur_s <= 7.0, f"Shot {sh['id']} exceeded 7.0s ({dur_s})"
+        assert set(bp["director_score"].keys()) == {"light", "texture", "depth", "motion", "effects", "sound"}
+        # STRICT 1-TO-1: exactly 3 scenes = exactly 3 shots (no auto-split)
+        assert len(bp["shots"]) == 3
+        assert bp["shots"][0]["set_id"] == "office_interior" and bp["shots"][0]["light"] == "day"
+        assert bp["shots"][1]["set_id"] == "indian_street_view"
+        assert bp["shots"][2]["set_id"] == "indian_street_view" and bp["shots"][2]["actors"][0]["cast_id"] == "narrator"
 
 
 # ------------------------------------------------------------------ Stage 5

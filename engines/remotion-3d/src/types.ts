@@ -28,6 +28,7 @@ export interface ShotActor {
   anchor: string;
   expression: string;
   action: string;
+  actions?: string[];
   facing: string;
 }
 
