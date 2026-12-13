@@ -245,6 +245,8 @@ def render_on_colab(
     url: str | None = None,
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
+    composition_id: str | None = None,
+    frames: list[Path] | None = None,
 ) -> Path:
     """Upload props + audio to the Colab T4 worker via async flow:
     1) POST /render -> {"ok": true, "job_id": ...} (multipart props, audio; form scale, concurrency)
@@ -269,19 +271,36 @@ def render_on_colab(
     _stage(f"Uploading props + audio to the Colab GPU ({size_mb} MB)", 0.05)
 
     # Step 1: POST /render (matches @app.post("/render") in the Colab worker.py)
-    with props_file.open("rb") as pf, audio_wav.open("rb") as af:
-        files = {
-            "props": ("remotion_props.json", pf, "application/json"),
-            "audio": ("mix.wav", af, "audio/wav"),
-        }
-        data = {"scale": str(scale), "concurrency": str(int(concurrency or 0))}
-        start_resp = httpx.post(
-            f"{base}/render",
-            files=files,
-            data=data,
-            headers=_tunnel_headers(base),
-            timeout=300,
-        )
+    frame_files: list[tuple[int, Any]] = []
+    try:
+        with props_file.open("rb") as pf, audio_wav.open("rb") as af:
+            files: dict[str, Any] = {
+                "props": ("remotion_props.json", pf, "application/json"),
+                "audio": ("mix.wav", af, "audio/wav"),
+            }
+            frame_uploads: list[tuple[str, Any]] = []
+            for fh in [Path(f) for f in (frames or []) if Path(f).is_file()]:
+                handle = fh.open("rb")
+                frame_files.append((len(frame_files), handle))
+                frame_uploads.append((fh.name, handle, "application/octet-stream"))
+            if frame_uploads:
+                files["frames"] = frame_uploads
+            data = {"scale": str(scale), "concurrency": str(int(concurrency or 0))}
+            if composition_id:
+                data["composition_id"] = str(composition_id)
+            start_resp = httpx.post(
+                f"{base}/render",
+                files=files,
+                data=data,
+                headers=_tunnel_headers(base),
+                timeout=300,
+            )
+    finally:
+        for _, handle in frame_files:
+            try:
+                handle.close()
+            except Exception:
+                pass
 
     if start_resp.status_code not in (200, 202):
         raise RuntimeError(f"Colab GPU render start failed (HTTP {start_resp.status_code}): {start_resp.text}")

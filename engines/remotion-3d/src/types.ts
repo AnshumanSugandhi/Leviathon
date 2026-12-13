@@ -120,6 +120,8 @@ export interface ShotSpec {
   sfx: string[];
   beat_note: string;
   hud_badge?: HudBadge | null;
+  /** 2D Frames mode: still image for this shot, relative to Remotion's public/ (set by backend). */
+  frame_src?: string | null;
   lighting_mode?: LightingMode;
   pov_action?: PovAction;
   camera_shake?: number;
@@ -248,4 +250,8 @@ export type EpisodeProps = {
    * reliable signal that lets the player drop expensive shadow resolution for draft renders.
    */
   render_quality?: string;
+  /** Visual mode from the backend ("3d_cartoon" | "2d_frames"); selects the composition, not the player. */
+  visualRenderMode?: string;
+  /** Backend job id; 2D frame stills live under public/jobs/{jobId}/frames/. */
+  jobId?: string;
 };

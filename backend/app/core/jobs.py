@@ -20,6 +20,41 @@ def normalize_channel_id(channel_id: str | None) -> str:
     return cid if cid in ALLOWED_CHANNELS else DEFAULT_CHANNEL
 
 
+VISUAL_RENDER_MODES = ("3d_cartoon", "2d_frames")
+DEFAULT_VISUAL_RENDER_MODE = "3d_cartoon"
+TWO_D_DEFAULT_CHANNELS = frozenset({"deadlock", "chitraverse"})
+_VISUAL_RENDER_MODE_ALIASES = {
+    "3d": "3d_cartoon",
+    "3d_cartoon": "3d_cartoon",
+    "cartoon_3d": "3d_cartoon",
+    "2d": "2d_frames",
+    "2d_frames": "2d_frames",
+    "2dframe": "2d_frames",
+    "deadlock_2d": "2d_frames",
+}
+
+
+def default_visual_render_mode(channel_id: str | None = None) -> str:
+    return "2d_frames" if str(channel_id or "").strip().lower() in TWO_D_DEFAULT_CHANNELS else DEFAULT_VISUAL_RENDER_MODE
+
+
+def normalize_visual_render_mode(value: Any = None, channel_id: str | None = None) -> str:
+    key = str(value or "").strip().lower()
+    if key in _VISUAL_RENDER_MODE_ALIASES:
+        return _VISUAL_RENDER_MODE_ALIASES[key]
+    return default_visual_render_mode(channel_id)
+
+
+def job_visual_render_mode(job: dict[str, Any] | None) -> str:
+    if not isinstance(job, dict):
+        return DEFAULT_VISUAL_RENDER_MODE
+    options = job.get("options") if isinstance(job.get("options"), dict) else {}
+    return normalize_visual_render_mode(
+        job.get("render_mode") or options.get("visual_render_mode") or options.get("visual_mode"),
+        channel_id=job.get("channel_id") or options.get("channel_id"),
+    )
+
+
 class JobStore:
     def __init__(self, max_workers: int = 1):
         self._lock = threading.Lock()
@@ -41,8 +76,15 @@ class JobStore:
         opts = data.get("options") if isinstance(data.get("options"), dict) else {}
         cid = normalize_channel_id(data.get("channel_id") or opts.get("channel_id") or inferred_channel)
         data["channel_id"] = cid
+        vrm = normalize_visual_render_mode(
+            data.get("render_mode") or opts.get("visual_render_mode") or opts.get("visual_mode")
+            or (opts.get("render_mode") if str(opts.get("render_mode") or "").strip().lower() in _VISUAL_RENDER_MODE_ALIASES else None),
+            channel_id=cid,
+        )
+        data["render_mode"] = vrm
         if isinstance(data.get("options"), dict):
             data["options"].setdefault("channel_id", cid)
+            data["options"]["visual_render_mode"] = vrm
         if not data.get("dir") or not Path(str(data["dir"])).exists():
             data["dir"] = str(meta.parent)
         # A job can only be "running" while this process owns the thread. Anything still
@@ -85,14 +127,26 @@ class JobStore:
     ) -> dict[str, Any]:
         cid = normalize_channel_id(channel_id or options.get("channel_id"))
         opts = {**options, "channel_id": cid}
+        vrm = normalize_visual_render_mode(
+            opts.get("visual_render_mode") or opts.get("visual_mode") or opts.get("render_mode_visual")
+            or (opts.get("render_mode") if str(opts.get("render_mode") or "").strip().lower() in _VISUAL_RENDER_MODE_ALIASES else None),
+            channel_id=cid,
+        )
+        opts["visual_render_mode"] = vrm
+        if str(opts.get("render_mode") or "").strip().lower() in _VISUAL_RENDER_MODE_ALIASES:
+            opts["render_mode"] = "auto"
+        elif not opts.get("render_mode"):
+            opts["render_mode"] = "auto"
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]
         jdir = settings.outputs_dir / cid / jid
         (jdir / "clips").mkdir(parents=True, exist_ok=True)
         (jdir / "assets").mkdir(parents=True, exist_ok=True)
+        (jdir / "frames").mkdir(parents=True, exist_ok=True)
 
         job: dict[str, Any] = {
             "id": jid,
             "channel_id": cid,
+            "render_mode": vrm,
             "dir": str(jdir),
             "created": time.time(),
             "status": status,
@@ -103,7 +157,7 @@ class JobStore:
             "layers": {
                 "story": {"status": "pending", "model": "", "skills": []},
                 "voice": {"status": "pending", "engine": "", "duration": 0.0},
-                "visuals": {"status": "pending", "engine": "", "render_mode": opts.get("render_mode", "local")},
+                "visuals": {"status": "pending", "engine": "", "render_mode": opts.get("render_mode", "local"), "visual_render_mode": vrm},
                 "thumbnail": {"status": "pending", "engine": ""},
                 "publish": {"status": "pending", "model": ""},
             },

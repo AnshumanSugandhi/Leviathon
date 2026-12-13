@@ -22,7 +22,7 @@ from ...core.config import (
     update_channel_config,
 )
 from ...core import upload_scheduler
-from ...core.jobs import job_store, normalize_channel_id
+from ...core.jobs import job_store, job_visual_render_mode, normalize_channel_id, normalize_visual_render_mode
 from ...core.media import probe, run_ffmpeg
 from ...engines import worker_client
 from ...engines.remotion_3d import director
@@ -44,7 +44,7 @@ DEFAULT_SKILLS = ["cartoon_3d_short", "ig_reel", "youtube_publishing"]
 
 CAST_ROLES = ["narrator", "viraj", "bunty", "boss", "coworker"]
 
-ChannelId = Literal["chupchaap", "deadlock", "clipper"]
+ChannelId = Literal["chupchaap", "deadlock", "chitraverse", "clipper"]
 TtsEngine = Literal["auto", "edge", "edge-tts", "elevenlabs", "sarvam", "google_ai_studio"]
 AspectRatio = Literal["9:16", "16:9", "1:1"]
 
@@ -159,6 +159,7 @@ class RunJobRequest(BaseModel):
     chosen_hook: str | None = None
     skill_ids: list[str] | None = None
     render_mode: str | None = None
+    visual_render_mode: str | None = None  # 3d_cartoon | 2d_frames (visual mode; distinct from worker render_mode)
     quality: str | None = None
     tts_engine: TtsEngine | None = None
     script: dict[str, Any] | None = None
@@ -171,6 +172,7 @@ class Layer3DirectRequest(BaseModel):
     quality: str = "hd"
     aspect: str | None = None
     aspect_ratio: str | None = None
+    visual_render_mode: str | None = None  # 3d_cartoon | 2d_frames
     default_set: str = ""
     default_light: str = ""
     director_score: dict[str, str] | None = None
@@ -203,6 +205,7 @@ class Layer3RenderRequest(BaseModel):
     episode: dict[str, Any] | None = None  # optionally hand-edited blueprint
     aspect: str | None = None
     aspect_ratio: str | None = None  # wins over legacy `aspect`; falls back to job options
+    visual_render_mode: str | None = None  # 3d_cartoon | 2d_frames; falls back to the job's stored visual mode
     quality: str = "hd"
     render_mode: str = "auto"  # auto | local | colab | kaggle
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
@@ -255,6 +258,7 @@ class AutoBatchRequest(BaseModel):
     auto_seo: bool = True
     quality: str = "hd"
     render_mode: str = "auto"
+    visual_render_mode: str | None = None  # 3d_cartoon | 2d_frames
     aspect: str = "9:16"
     aspect_ratio: str | None = None  # new name; wins over legacy `aspect` when set
     lang: str = ""
@@ -279,7 +283,8 @@ class CreateJobRequest(BaseModel):
     aspect_ratio: str | None = None  # new name; wins over legacy `aspect` when set
     chosen_hook: str = ""
     skill_ids: list[str] = Field(default_factory=lambda: list(DEFAULT_SKILLS))
-    render_mode: str = "auto"  # auto | local | colab | kaggle
+    render_mode: str = "auto"  # auto | local | colab | kaggle (worker mode)
+    visual_render_mode: str | None = None  # 3d_cartoon | 2d_frames; defaults per-channel in jobs.create
     quality: str = "hd"  # draft (0.5x review) | hd (1.0x final)
     cast: list[dict[str, Any]] | None = None
     cast_voices: dict[str, str] | None = None
@@ -866,6 +871,8 @@ def api_create_job(req: CreateJobRequest):
     options = req.model_dump()
     options["quality"] = quality
     _store_aspect(options, _aspect_from(req))
+    if req.visual_render_mode:
+        options["visual_render_mode"] = normalize_visual_render_mode(req.visual_render_mode, channel_id=req.channel_id)
     if not req.run:
         # Draft-only: create the job record (storyboard can be saved via /api/script with job_id)
         # without submitting anything to the render pool.
@@ -920,6 +927,10 @@ def api_run_job(job_id: str, req: RunJobRequest):
         if req.render_mode not in ("auto", "local", "colab", "kaggle"):
             raise HTTPException(400, "render_mode must be auto, local, colab or kaggle.")
         o["render_mode"] = req.render_mode
+    if req.visual_render_mode is not None:
+        vrm = normalize_visual_render_mode(req.visual_render_mode, channel_id=job.get("channel_id"))
+        o["visual_render_mode"] = vrm
+        job["render_mode"] = vrm
     if req.tts_engine is not None:
         o["tts_engine"] = req.tts_engine
     if req.caption_config is not None:
@@ -1350,6 +1361,9 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
     script = _read_script(job)
     skill_ids = list(job["options"].get("skill_ids") or ["cartoon_3d_short"])
     aspect = _aspect_from(req, fallback=_job_aspect(job))
+    vrm = normalize_visual_render_mode(req.visual_render_mode or job_visual_render_mode(job), channel_id=job.get("channel_id"))
+    job["render_mode"] = vrm
+    job["options"]["visual_render_mode"] = vrm
 
     words_file = jdir / "words.json"
     words: list[dict[str, Any]] = []
@@ -1385,7 +1399,8 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
         job_store.save(job)
         raise HTTPException(500, str(e)) from e
 
-    job["layers"]["visuals"].update(status="done", model=blueprint.get("_meta", {}).get("model"))
+    blueprint["visual_render_mode"] = vrm
+    job["layers"]["visuals"].update(status="done", model=blueprint.get("_meta", {}).get("model"), visual_render_mode=vrm)
     job["blueprint"] = blueprint
     if blueprint.get("director_score"):
         job["director_score"] = blueprint["director_score"]
@@ -1395,6 +1410,7 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
         "ok": True,
         "job_id": job_id,
         "blueprint": blueprint,
+        "visual_render_mode": vrm,
         "shots": blueprint.get("shots", []),
         "set_id": blueprint.get("set_id"),
         "total_frames": blueprint.get("total_frames"),
@@ -1447,6 +1463,9 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
     if req.strict_gpu is not None:
         # Persist so a later pipeline-run / rerender keeps the same fail-fast behavior.
         job["options"]["strict_gpu"] = req.strict_gpu
+    vrm = normalize_visual_render_mode(req.visual_render_mode or job_visual_render_mode(job), channel_id=job.get("channel_id"))
+    job["render_mode"] = vrm
+    job["options"]["visual_render_mode"] = vrm
     caption_config = job["options"].get("caption_config") or None
 
     words_file = jdir / "words.json"
@@ -1503,6 +1522,7 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
         error=None,
     )
     try:
+        blueprint["visual_render_mode"] = vrm
         vis = remotion_renderer.render_blueprint(
             blueprint=blueprint,
             words=words,
@@ -1517,11 +1537,13 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
             caption_config=caption_config,
             strict_gpu=req.strict_gpu,
             aspect_ratio=aspect,
+            visual_render_mode=vrm,
         )
         job["layers"]["visuals"].update(
             status="done",
             engine=vis["engine"],
             render_mode=vis["render_mode"],
+            visual_render_mode=vis.get("visual_render_mode") or vrm,
             scale=vis.get("scale"),
         )
         _update(blueprint=vis["blueprint"], progress=1.0, status="done", stage="Ready", error=None)
@@ -1536,11 +1558,203 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
         "job_id": job_id,
         "quality": quality,
         "render_mode": vis["render_mode"],
+        "visual_render_mode": vis.get("visual_render_mode") or vrm,
+        "composition_id": vis.get("composition_id"),
         "scale": vis.get("scale"),
         "status": "done",
         "blueprint": vis["blueprint"],
         "video_url": f"/api/jobs/{job_id}/video",
     }
+
+
+_FRAME_MAX_BYTES = 25 * 1024 * 1024
+_BED_MAX_BYTES = 60 * 1024 * 1024
+
+
+def _job_shot_refs(job: dict[str, Any], jdir: Path) -> list[dict[str, Any]]:
+    """Ordered [{shot_id, shot_index(0-based)}] in shot [a, b] order (the order frames map onto)."""
+    blueprint: dict[str, Any] = {}
+    ep_file = jdir / "episode.json"
+    if ep_file.is_file():
+        try:
+            loaded = json.loads(ep_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                blueprint = loaded
+        except Exception:
+            blueprint = {}
+    if not blueprint.get("shots") and isinstance(job.get("blueprint"), dict):
+        blueprint = job["blueprint"]
+    shots = [s for s in (blueprint.get("shots") or []) if isinstance(s, dict)]
+    shots.sort(key=lambda s: (float(s.get("a") or 0), float(s.get("b") or 0)))
+    return [
+        {"shot_id": str(s.get("id") or f"shot_{i + 1:02d}"), "shot_index": i}
+        for i, s in enumerate(shots)
+    ]
+
+
+def _frame_listing(job_id: str, job: dict[str, Any], jdir: Path) -> list[dict[str, Any]]:
+    refs = _job_shot_refs(job, jdir)
+    listing = []
+    for pos, path in enumerate(remotion_renderer.sorted_frame_files(jdir)):
+        ref = refs[pos] if pos < len(refs) else {}
+        listing.append(
+            {
+                "filename": path.name,
+                "url": f"/api/jobs/{job_id}/frames/{path.name}",
+                "shot_id": ref.get("shot_id"),
+                "shot_index": ref.get("shot_index"),
+            }
+        )
+    return listing
+
+
+def _mark_job_2d(job: dict[str, Any]) -> str:
+    job["render_mode"] = "2d_frames"
+    if isinstance(job.get("options"), dict):
+        job["options"]["visual_render_mode"] = "2d_frames"
+    if isinstance(job.get("layers"), dict) and isinstance(job["layers"].get("visuals"), dict):
+        job["layers"]["visuals"]["visual_render_mode"] = "2d_frames"
+    return "2d_frames"
+
+
+@router.post("/jobs/{job_id}/frames")
+async def api_upload_frames(
+    job_id: str,
+    files: list[UploadFile] = File(...),
+    shot_id: str | None = Form(None),
+    shot_index: int | None = Form(None),
+):
+    """Upload still frames for 2D mode.
+
+    Single frame: pass `shot_id` (or 0-based `shot_index`) with one file; it is stored as
+    `shot_{NN}{ext}` so it lands on that shot. Bulk: pass many files named 01.png, 02.png, ...
+    and they map in natural-sorted order onto the job's shots (see renderer.stamp_frame_sources).
+    """
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    _guard_idle(job)
+    if not files:
+        raise HTTPException(400, "No frame files provided.")
+    single = shot_id is not None or shot_index is not None
+    if single and len(files) != 1:
+        raise HTTPException(400, "Single-shot upload expects exactly one file; omit shot_id/shot_index for bulk upload.")
+
+    jdir = Path(job["dir"])
+    frames_dir = jdir / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    refs = _job_shot_refs(job, jdir)
+
+    def _slot_for_single() -> int | None:
+        if shot_index is not None:
+            if shot_index < 0:
+                raise HTTPException(400, "shot_index must be >= 0.")
+            return int(shot_index) + 1  # 0-based index -> 1-based slot in the filename
+        for ref in refs:
+            if ref["shot_id"] == shot_id:
+                return int(ref["shot_index"]) + 1
+        return None
+
+    saved: list[str] = []
+    for upload in files:
+        ext = Path(upload.filename or "").suffix.lower()
+        if ext not in remotion_renderer.FRAME_EXTENSIONS:
+            raise HTTPException(400, f"Unsupported frame format '{ext}'. Allowed: {', '.join(remotion_renderer.FRAME_EXTENSIONS)}")
+        data = await upload.read()
+        if not data:
+            raise HTTPException(400, f"Uploaded frame '{upload.filename}' is empty.")
+        if len(data) > _FRAME_MAX_BYTES:
+            raise HTTPException(413, f"Frame '{upload.filename}' exceeds the 25 MB limit.")
+        if single:
+            slot = _slot_for_single()
+            if slot is not None:
+                for existing in frames_dir.glob(f"shot_{slot:02d}.*"):
+                    existing.unlink(missing_ok=True)
+                # A bulk-uploaded file (01.png, 02.png, ...) may currently occupy this slot by
+                # sorted position; evict it so the single-shot still is the one that maps here.
+                occupants = remotion_renderer.sorted_frame_files(jdir)
+                if 0 <= slot - 1 < len(occupants):
+                    occupants[slot - 1].unlink(missing_ok=True)
+                dest = frames_dir / f"shot_{slot:02d}{ext}"
+            else:
+                safe_id = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(shot_id or "shot")).strip("_") or "shot"
+                for existing in frames_dir.glob(f"shot_{safe_id}.*"):
+                    existing.unlink(missing_ok=True)
+                dest = frames_dir / f"shot_{safe_id}{ext}"
+        else:
+            stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(upload.filename or "frame").stem).strip("_") or "frame"
+            dest = frames_dir / f"{stem}{ext}"
+            suffix_n = 2
+            while dest.exists():
+                dest = frames_dir / f"{stem}_{suffix_n}{ext}"
+                suffix_n += 1
+        dest.write_bytes(data)
+        saved.append(dest.name)
+
+    vrm = _mark_job_2d(job)
+    job_store.save(job)
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "saved": saved,
+        "frames": _frame_listing(job_id, job, jdir),
+        "count": len(_frame_listing(job_id, job, jdir)),
+        "visual_render_mode": vrm,
+    }
+
+
+@router.get("/jobs/{job_id}/frames/{filename}")
+def api_job_frame(job_id: str, filename: str):
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    safe = Path(filename).name
+    path = Path(job["dir"]) / "frames" / safe
+    if not path.is_file():
+        raise HTTPException(404, "Frame not found.")
+    return FileResponse(path)
+
+
+@router.post("/jobs/{job_id}/bed")
+async def api_upload_bed(job_id: str, file: UploadFile = File(...)):
+    """Upload the optional 2D bed-music track (bed.wav/bed.mp3), mixed under the voice at ~-18 dB."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    _guard_idle(job)
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in remotion_renderer.BED_AUDIO_EXTENSIONS:
+        raise HTTPException(400, f"Unsupported bed-audio format '{ext}'. Allowed: {', '.join(remotion_renderer.BED_AUDIO_EXTENSIONS)}")
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "Uploaded bed audio is empty.")
+    if len(data) > _BED_MAX_BYTES:
+        raise HTTPException(413, "Bed audio exceeds the 60 MB limit.")
+    jdir = Path(job["dir"])
+    jdir.mkdir(parents=True, exist_ok=True)
+    for existing in jdir.glob("bed.*"):
+        if existing.is_file() and existing.suffix.lower() in remotion_renderer.BED_AUDIO_EXTENSIONS:
+            existing.unlink(missing_ok=True)
+    dest = jdir / f"bed{ext}"
+    dest.write_bytes(data)
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "filename": dest.name,
+        "url": f"/api/jobs/{job_id}/bed",
+        "visual_render_mode": job_visual_render_mode(job),
+    }
+
+
+@router.get("/jobs/{job_id}/bed")
+def api_job_bed(job_id: str):
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    bed = remotion_renderer.detect_bed_audio(Path(job["dir"]))
+    if bed is None:
+        raise HTTPException(404, "No bed audio uploaded for this job.")
+    return FileResponse(bed)
 
 
 @router.post("/jobs/{job_id}/clips/upload")
@@ -2266,6 +2480,7 @@ def api_studio_auto_batch(req: AutoBatchRequest):
                 "aspect_ratio": _aspect_from(req),
                 "skill_ids": skill_ids,
                 "render_mode": render_mode,
+                "visual_render_mode": normalize_visual_render_mode(req.visual_render_mode, channel_id=req.channel_id) if req.visual_render_mode else None,
                 "quality": quality,
                 "cast_voices": cast_voices,
                 "tts_engine": tts_engine,

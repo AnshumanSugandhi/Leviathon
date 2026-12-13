@@ -1,5 +1,6 @@
 import React from "react";
 import { Composition } from "remotion";
+import { Deadlock2DShort } from "./Deadlock2DShort";
 import { EpisodePlayer } from "./EpisodePlayer";
 import { dimensionsForAspect, type EpisodeProps } from "./types";
 
@@ -52,27 +53,41 @@ const DEFAULT_PROPS: EpisodeProps = {
   },
 };
 
+const calculateEpisodeMetadata = ({ props }: { props: EpisodeProps }) => {
+  const bp = props.blueprint || DEFAULT_PROPS.blueprint;
+  // aspectRatio (top-level prop) wins over blueprint.aspect; both default to 9:16 Shorts.
+  // "16:10" is only used by procedural prop previews via blueprint.aspect, not episodes.
+  const dims = dimensionsForAspect(props.aspectRatio || bp.aspect || "9:16");
+  return {
+    durationInFrames: Math.max(30, bp.total_frames || 180),
+    fps: bp.fps || 30,
+    ...dims,
+  };
+};
+
 export const RemotionRoot: React.FC = () => {
   return (
-    <Composition
-      id="Cartoon3DShort"
-      component={EpisodePlayer}
-      durationInFrames={DEFAULT_PROPS.blueprint.total_frames}
-      fps={30}
-      width={1080}
-      height={1920}
-      defaultProps={DEFAULT_PROPS}
-      calculateMetadata={({ props }: { props: EpisodeProps }) => {
-        const bp = props.blueprint || DEFAULT_PROPS.blueprint;
-        // aspectRatio (top-level prop) wins over blueprint.aspect; both default to 9:16 Shorts.
-        // "16:10" is only used by procedural prop previews via blueprint.aspect, not episodes.
-        const dims = dimensionsForAspect(props.aspectRatio || bp.aspect || "9:16");
-        return {
-          durationInFrames: Math.max(30, bp.total_frames || 180),
-          fps: bp.fps || 30,
-          ...dims,
-        };
-      }}
-    />
+    <>
+      <Composition
+        id="Cartoon3DShort"
+        component={EpisodePlayer}
+        durationInFrames={DEFAULT_PROPS.blueprint.total_frames}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={DEFAULT_PROPS}
+        calculateMetadata={calculateEpisodeMetadata}
+      />
+      <Composition
+        id="Deadlock2DShort"
+        component={Deadlock2DShort}
+        durationInFrames={DEFAULT_PROPS.blueprint.total_frames}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={DEFAULT_PROPS}
+        calculateMetadata={calculateEpisodeMetadata}
+      />
+    </>
   );
 };

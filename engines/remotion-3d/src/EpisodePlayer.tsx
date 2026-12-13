@@ -358,7 +358,7 @@ function ensureFontFaces(): void {
  * Remotion waits for the selected caption face before shooting frame 0, so a render never
  * bakes a fallback font into the first seconds of the video.
  */
-function useCaptionFont(fontFamily: string): void {
+export function useCaptionFont(fontFamily: string): void {
   ensureFontFaces();
   const [handle] = useState(() => delayRender(`Loading caption font "${fontFamily}"`));
   useEffect(() => {
@@ -381,7 +381,7 @@ function useCaptionFont(fontFamily: string): void {
   }, [handle, fontFamily]);
 }
 
-const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: CaptionConfig; height?: number }> = ({
+export const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config: CaptionConfig; height?: number }> = ({
   words,
   nowSec,
   config,

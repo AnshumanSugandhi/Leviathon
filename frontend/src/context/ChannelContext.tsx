@@ -24,6 +24,12 @@ export const FALLBACK_CHANNEL_PRESETS: ChannelPresetsMap = {
     default_set: "deserted_classroom",
     default_font: "Anton",
   },
+  chitraverse: {
+    label: "Chitraverse",
+    engine: "deadlock_2d",
+    default_set: "deserted_classroom",
+    default_font: "Anton",
+  },
   clipper: {
     label: "Viral Clips #3",
     engine: "clipper",
@@ -36,11 +42,12 @@ export const CHANNEL_LIST: Array<{ id: ActiveChannel; label: string; color: stri
   { id: "all", label: "All Channels", color: "var(--dim)" },
   { id: "chupchaap", label: "ChupChaap", color: "#FF8B33" },
   { id: "deadlock", label: "Deadlock.2D", color: "#818CF8" },
+  { id: "chitraverse", label: "Chitraverse", color: "#38BDF8" },
   { id: "clipper", label: "Viral Clips #3", color: "#10B981" },
 ];
 
 export function isChannelId(val: unknown): val is ChannelId {
-  return val === "chupchaap" || val === "deadlock" || val === "clipper";
+  return val === "chupchaap" || val === "deadlock" || val === "chitraverse" || val === "clipper";
 }
 
 function readStoredChannel(): ActiveChannel {
@@ -76,6 +83,7 @@ export const ChannelProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setChannelPresets({
         chupchaap: res.chupchaap || FALLBACK_CHANNEL_PRESETS.chupchaap,
         deadlock: res.deadlock || FALLBACK_CHANNEL_PRESETS.deadlock,
+        chitraverse: res.chitraverse || FALLBACK_CHANNEL_PRESETS.chitraverse,
         clipper: res.clipper || FALLBACK_CHANNEL_PRESETS.clipper,
       });
     } catch {

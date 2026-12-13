@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ...core.config import settings
+from ...core.jobs import normalize_visual_render_mode
 from ...core.media import (
     detect_music_beats,
     probe,
@@ -58,6 +59,102 @@ DEFAULT_FX_CONFIG: dict[str, Any] = {
     "flashOnCuts": False,
     "impactShake": True,
 }
+
+COMPOSITION_3D = "Cartoon3DShort"
+COMPOSITION_2D = "Deadlock2DShort"
+FRAME_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
+BED_AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".ogg", ".flac")
+BED_VOLUME_DB = -18
+
+
+def composition_for_visual_mode(visual_render_mode: Any = None, blueprint: dict[str, Any] | None = None) -> str:
+    candidate = visual_render_mode
+    if candidate is None and isinstance(blueprint, dict):
+        candidate = blueprint.get("visual_render_mode") or blueprint.get("visualRenderMode")
+    return COMPOSITION_2D if normalize_visual_render_mode(candidate) == "2d_frames" else COMPOSITION_3D
+
+
+def _natural_frame_key(name: str) -> tuple[tuple[int, int, str], ...]:
+    # Tag each chunk so digit/text chunks never compare int-vs-str across filenames
+    # (e.g. "01.png" vs "shot_01.webp").
+    parts: list[tuple[int, int, str]] = []
+    buf = ""
+    digit: bool | None = None
+
+    def _flush() -> None:
+        if not buf:
+            return
+        if digit:
+            parts.append((0, int(buf), ""))
+        else:
+            parts.append((1, 0, buf.lower()))
+
+    for ch in str(name):
+        is_digit = ch.isdigit()
+        if digit is None or is_digit == digit:
+            buf += ch
+            digit = is_digit
+        else:
+            _flush()
+            buf = ch
+            digit = is_digit
+    _flush()
+    return tuple(parts)
+
+
+def sorted_frame_files(job_dir: Path) -> list[Path]:
+    frames_dir = Path(job_dir) / "frames"
+    if not frames_dir.is_dir():
+        return []
+    files = [p for p in frames_dir.iterdir() if p.is_file() and p.suffix.lower() in FRAME_EXTENSIONS]
+    return sorted(files, key=lambda p: _natural_frame_key(p.name))
+
+
+def map_frames_to_shots(filenames: list[str], shot_ids: list[str]) -> dict[str, str]:
+    ordered = sorted({str(f) for f in filenames if str(f).strip()}, key=_natural_frame_key)
+    return {str(shot_id): name for shot_id, name in zip(shot_ids, ordered) if str(shot_id).strip()}
+
+
+def detect_bed_audio(job_dir: Path) -> Path | None:
+    for base in (Path(job_dir), Path(job_dir) / "assets"):
+        for ext in BED_AUDIO_EXTENSIONS:
+            candidate = base / f"bed{ext}"
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def stamp_frame_sources(props: dict[str, Any], job_dir: Path) -> dict[str, Any]:
+    blueprint = props.get("blueprint") or {}
+    shots = blueprint.get("shots") or []
+    if not shots:
+        return props
+    files = sorted_frame_files(job_dir)
+    order = sorted(range(len(shots)), key=lambda i: (shots[i].get("a") or 0, shots[i].get("b") or 0))
+    for pos, idx in enumerate(order):
+        if pos < len(files):
+            shots[idx]["frame_src"] = f"jobs/{Path(job_dir).name}/frames/{files[pos].name}"
+        else:
+            shots[idx].pop("frame_src", None)
+    props["jobId"] = Path(job_dir).name
+    return props
+
+
+def sync_frames_to_public(job_dir: Path) -> Path | None:
+    files = sorted_frame_files(job_dir)
+    if not files:
+        return None
+    dest = settings.remotion_dir / "public" / "jobs" / Path(job_dir).name / "frames"
+    dest.mkdir(parents=True, exist_ok=True)
+    wanted = {p.name for p in files}
+    for existing in dest.iterdir():
+        if existing.is_file() and existing.name not in wanted:
+            existing.unlink(missing_ok=True)
+    for src in files:
+        target = dest / src.name
+        if not target.is_file() or target.stat().st_size != src.stat().st_size:
+            shutil.copy2(src, target)
+    return dest
 
 
 def _with_persisted_cast(blueprint: dict[str, Any]) -> dict[str, Any]:
@@ -169,6 +266,7 @@ def _mix_audio(
     add_sfx: bool = True,
     bgm: bool = True,
     bgm_wav: Path | None = None,
+    bed_wav: Path | None = None,
 ) -> Path:
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     fps = max(1, int(blueprint.get("fps") or 30))
@@ -199,8 +297,9 @@ def _mix_audio(
     resolved_bgm: Path | None = bgm_wav if (bgm_wav and bgm_wav.is_file()) else (
         _ensure_bgm_wav(out_wav.parent, dur) if bgm else None
     )
+    resolved_bed: Path | None = bed_wav if (bed_wav and Path(bed_wav).is_file()) else None
 
-    if proc_sfx_wav or resolved_bgm:
+    if proc_sfx_wav or resolved_bgm or resolved_bed:
         def _build_mix_cmd(duck_bgm: bool) -> list[str]:
             cmd = ["-i", str(base_wav)]
             filter_parts: list[str] = []
@@ -234,6 +333,15 @@ def _mix_audio(
                 bus_inputs.append("[bgmgain]")
                 next_idx += 1
 
+            if resolved_bed:
+                cmd += ["-stream_loop", "-1", "-i", str(resolved_bed)]
+                filter_parts.append(
+                    f"[{next_idx}:a]atrim=duration={dur:.3f},asetpts=PTS-STARTPTS,"
+                    f"aformat=channel_layouts=stereo,volume={BED_VOLUME_DB}dB[bedgain]"
+                )
+                bus_inputs.append("[bedgain]")
+                next_idx += 1
+
             filter_parts.append(
                 f"{''.join(bus_inputs)}amix=inputs={len(bus_inputs)}:duration=first:normalize=0[aout]"
             )
@@ -253,7 +361,13 @@ def _mix_audio(
     return out_wav
 
 
-def _local_render(props_file: Path, job_dir: Path, raw_mp4: Path, scale: float) -> None:
+def mix_bed_under_voice(master_wav: Path, bed_wav: Path, out_wav: Path, duration: float | None = None) -> Path:
+    dur = float(duration or probe(master_wav).get("duration") or 5.0)
+    blueprint = {"fps": 30, "total_frames": int(round(max(1.0, dur) * 30)), "shots": []}
+    return _mix_audio(Path(master_wav), blueprint, Path(out_wav), add_sfx=False, bgm=False, bed_wav=Path(bed_wav))
+
+
+def _local_render(props_file: Path, job_dir: Path, raw_mp4: Path, scale: float, composition_id: str = COMPOSITION_3D) -> None:
     proj_dir = settings.remotion_dir.resolve()
     if not (proj_dir / "node_modules").is_dir():
         raise RuntimeError(
@@ -262,6 +376,8 @@ def _local_render(props_file: Path, job_dir: Path, raw_mp4: Path, scale: float) 
 
     remotion_tmp = Path(job_dir) / "_remotion_tmp"
     remotion_tmp.mkdir(parents=True, exist_ok=True)
+    if composition_id == COMPOSITION_2D:
+        sync_frames_to_public(Path(job_dir))
     env = {**os.environ, "TEMP": str(remotion_tmp), "TMP": str(remotion_tmp), "TMPDIR": str(remotion_tmp)}
     npx_bin = shutil.which("npx") or ("npx.cmd" if os.name == "nt" else "npx")
 
@@ -269,7 +385,7 @@ def _local_render(props_file: Path, job_dir: Path, raw_mp4: Path, scale: float) 
     # tabs is ~3x faster than --concurrency 1 on an 8-thread laptop.
     concurrency = max(1, min(4, (os.cpu_count() or 2) // 2))
     cmd = [
-        npx_bin, "remotion", "render", "src/index.ts", "Cartoon3DShort", str(raw_mp4),
+        npx_bin, "remotion", "render", "src/index.ts", composition_id or COMPOSITION_3D, str(raw_mp4),
         "--props", str(props_file),
         "--codec", "h264", "--crf", "16" if scale >= 1.0 else "20", "--scale", str(scale),
         "--concurrency", str(concurrency), "--gl", "angle",
@@ -296,6 +412,7 @@ def _write_props(
     bgm: bool = True,
     bgm_wav: Path | None = None,
     aspect_ratio: str | None = None,
+    visual_render_mode: str | None = None,
 ) -> Path:
     """Write remotion_props.json + mix.wav from a validated blueprint and word timeline."""
     blueprint = _with_persisted_cast(blueprint)
@@ -318,23 +435,28 @@ def _write_props(
                 caption = old["captionConfig"]
             if isinstance(old.get("fxConfig"), dict):
                 fx = old["fxConfig"]
+            if visual_render_mode is None and old.get("visualRenderMode"):
+                visual_render_mode = str(old.get("visualRenderMode"))
         except Exception:
             pass
-    # Layer 03 caption studio choices are authoritative: burn them from the first render instead
-    # of waiting for a post-render Frame Editor restyle.
+    vrm = normalize_visual_render_mode(
+        visual_render_mode or blueprint.get("visual_render_mode") or blueprint.get("visualRenderMode")
+    )
     if isinstance(caption_config, dict) and caption_config:
         caption = {**caption, **{k: v for k, v in caption_config.items() if v is not None}}
+    props_payload: dict[str, Any] = {
+        "blueprint": blueprint,
+        "aspectRatio": resolved_aspect,
+        "words": words,
+        "captionConfig": caption,
+        "fxConfig": fx,
+        "visualRenderMode": vrm,
+        "jobId": Path(job_dir).name,
+    }
+    if vrm == "2d_frames":
+        stamp_frame_sources(props_payload, Path(job_dir))
     props_file.write_text(
-        json.dumps(
-            {
-                "blueprint": blueprint,
-                "aspectRatio": resolved_aspect,
-                "words": words,
-                "captionConfig": caption,
-                "fxConfig": fx,
-            },
-            indent=2,
-        ),
+        json.dumps(props_payload, indent=2),
         encoding="utf-8",
     )
     _mix_audio(
@@ -344,6 +466,7 @@ def _write_props(
         add_sfx=add_sfx,
         bgm=bgm,
         bgm_wav=bgm_wav,
+        bed_wav=detect_bed_audio(Path(job_dir)),
     )
     return props_file
 
@@ -443,6 +566,7 @@ def save_episode_blueprint(
     master_wav: str = "",
     caption_config: dict[str, Any] | None = None,
     aspect_ratio: str | None = None,
+    visual_render_mode: str | None = None,
 ) -> Path:
     """Persist a re-synced blueprint to episode.json + remotion_props.json (keeps caption/FX styles)."""
     job_dir = Path(job_dir)
@@ -453,7 +577,7 @@ def save_episode_blueprint(
     )
     return _write_props(
         blueprint, words, job_dir, master_wav=master_wav, reset_style=False,
-        caption_config=caption_config, aspect_ratio=aspect_ratio,
+        caption_config=caption_config, aspect_ratio=aspect_ratio, visual_render_mode=visual_render_mode,
     )
 
 
@@ -474,6 +598,7 @@ def render_blueprint(
     bgm_path: str = "",
     strict_gpu: bool | None = None,
     aspect_ratio: str | None = None,
+    visual_render_mode: str | None = None,
 ) -> dict[str, Any]:
     """Render an already-directed (optionally hand-edited) episode.json without re-running the LLM."""
     job_dir = Path(job_dir).resolve()
@@ -503,7 +628,7 @@ def render_blueprint(
     _write_props(
         blueprint, words, job_dir, master_wav=master_wav, reset_style=False,
         caption_config=caption_config, add_sfx=add_sfx, bgm=True, bgm_wav=bgm_wav,
-        aspect_ratio=aspect_ratio,
+        aspect_ratio=aspect_ratio, visual_render_mode=visual_render_mode,
     )
     return render_from_props(
         job_dir=job_dir,
@@ -512,6 +637,7 @@ def render_blueprint(
         on_progress=on_progress,
         on_stage=on_stage,
         strict_gpu=strict_gpu,
+        visual_render_mode=visual_render_mode,
     )
 
 
@@ -522,6 +648,7 @@ def render_from_props(
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
     strict_gpu: bool | None = None,
+    visual_render_mode: str | None = None,
 ) -> dict[str, Any]:
     """Render `remotion_props.json` + `mix.wav` in `job_dir`. Keeps Layer 1 script & Layer 2 voice."""
     job_dir = Path(job_dir).resolve()
@@ -547,8 +674,19 @@ def render_from_props(
     if aspect_changed:
         props["aspectRatio"] = resolved_aspect
         blueprint = {**blueprint, "aspect": resolved_aspect}
+    resolved_vrm = normalize_visual_render_mode(
+        visual_render_mode or props.get("visualRenderMode") or blueprint.get("visual_render_mode") or blueprint.get("visualRenderMode")
+    )
+    composition_id = composition_for_visual_mode(resolved_vrm)
+    vrm_changed = props.get("visualRenderMode") != resolved_vrm or props.get("jobId") != job_dir.name
+    if vrm_changed:
+        props["visualRenderMode"] = resolved_vrm
+        props["jobId"] = job_dir.name
+    if resolved_vrm == "2d_frames":
+        stamp_frame_sources(props, job_dir)
+        blueprint = props.get("blueprint") or blueprint
     merged_blueprint = _with_persisted_cast(blueprint)
-    if merged_blueprint is not blueprint or quality_changed or aspect_changed:
+    if merged_blueprint is not blueprint or quality_changed or aspect_changed or vrm_changed or resolved_vrm == "2d_frames":
         blueprint = merged_blueprint
         if blueprint.get("aspect") != resolved_aspect:
             blueprint = {**blueprint, "aspect": resolved_aspect}
@@ -563,6 +701,7 @@ def render_from_props(
         job_dir / "mix_render.wav",
         add_sfx=not has_mix,
         bgm=not has_mix,
+        bed_wav=None if has_mix else detect_bed_audio(job_dir),
     )
     scale = scale_for(quality)
 
@@ -570,7 +709,7 @@ def render_from_props(
         """Remotion on the local machine (ANGLE/CPU), then mux the saved mix.wav back on."""
         if on_progress:
             on_progress(0.10)
-        _local_render(props_file, job_dir, raw_mp4, scale)
+        _local_render(props_file, job_dir, raw_mp4, scale, composition_id=composition_id)
         if on_progress:
             on_progress(0.85)
         mux = run_ffmpeg([
@@ -587,6 +726,8 @@ def render_from_props(
             "final_mp4": str(final_mp4),
             "engine": "remotion_3d",
             "render_mode": "local",
+            "composition_id": composition_id,
+            "visual_render_mode": resolved_vrm,
             "quality": quality,
             "scale": scale,
             "blueprint": blueprint,
@@ -614,6 +755,8 @@ def render_from_props(
                 url=worker_url,
                 on_progress=on_progress,
                 on_stage=on_stage,
+                composition_id=composition_id,
+                frames=sorted_frame_files(job_dir) if resolved_vrm == "2d_frames" else None,
             )
         except Exception as exc:
             # Explicit colab/kaggle always surfaces the remote error. `auto` may fall back to this
@@ -635,6 +778,8 @@ def render_from_props(
             "final_mp4": str(final_mp4),
             "engine": "remotion_3d",
             "render_mode": f"gpu_{worker_client.resolve()['kind'] or 'worker'}",
+            "composition_id": composition_id,
+            "visual_render_mode": resolved_vrm,
             "quality": quality,
             "scale": scale,
             "blueprint": blueprint,
@@ -663,6 +808,7 @@ def render_episode(
     bgm_path: str = "",
     strict_gpu: bool | None = None,
     aspect_ratio: str | None = None,
+    visual_render_mode: str | None = None,
 ) -> dict[str, Any]:
     job_dir = Path(job_dir).resolve()
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -727,6 +873,7 @@ def render_episode(
         bgm=True,
         bgm_wav=bgm_wav,
         aspect_ratio=aspect,
+        visual_render_mode=visual_render_mode,
     )
     def _scaled(f: float) -> None:
         # Re-map render progress (0..1) into the Layer 3 slice of the job progress bar.
@@ -740,6 +887,7 @@ def render_episode(
         on_progress=_scaled,
         on_stage=on_stage,
         strict_gpu=strict_gpu,
+        visual_render_mode=visual_render_mode,
     )
 
 

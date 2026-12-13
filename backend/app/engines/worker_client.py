@@ -81,6 +81,7 @@ def build_render_command(
     project: str,
     output: str,
     *,
+    composition_id: str | None = None,
     props: str | None = None,
     codec: str = "h264",
     crf: int = 18,
@@ -95,7 +96,10 @@ def build_render_command(
     (concurrency configurable via REMOTION_CONCURRENCY). GPU mode passes
     `--gl=angle-egl`.
     """
-    cmd = ["npx", "remotion", "render", str(project), str(output)]
+    cmd = ["npx", "remotion", "render", str(project)]
+    if composition_id:
+        cmd.append(str(composition_id))
+    cmd.append(str(output))
     if props:
         cmd += ["--props", str(props)]
     cmd += ["--codec", str(codec), "--crf", str(int(crf))]
@@ -208,6 +212,8 @@ def render(
     url: str | None = None,
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
+    composition_id: str | None = None,
+    frames: list[Path] | None = None,
 ) -> Path:
     """Queue an async render on the worker and download the MP4 when it lands."""
     base = (url or get_worker_url()).strip().rstrip("/")
@@ -222,4 +228,6 @@ def render(
         url=base,
         on_progress=on_progress,
         on_stage=on_stage,
+        composition_id=composition_id,
+        frames=frames,
     )

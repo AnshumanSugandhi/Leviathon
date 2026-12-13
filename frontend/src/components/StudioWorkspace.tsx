@@ -19,10 +19,12 @@ import {
   type HookOption,
   type InstagramQueueItem,
   type JobClipInfo,
+  type JobFrameInfo,
   type PublishPack,
   type SkillItem,
   type StoryboardScene,
   type StudioJob,
+  type VisualRenderMode,
   type VoiceoverScene,
 } from "../api/client";
 import { Bar, Btn, Card, Dot, Empty, Field, LayerRail, Pill, Spinner, fmtTime, statusClass } from "./ui";
@@ -503,6 +505,10 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [catalog, setCatalog] = useState<AssetCatalog>(DEFAULT_CATALOG);
   const [blueprint, setBlueprint] = useState<EpisodeBlueprint | null>(null);
   const [blueprintDirty, setBlueprintDirty] = useState(false);
+  const [timingDraft, setTimingDraft] = useState<{ shotIdx: number; start: string; end: string } | null>(null);
+  const timingStartRef = useRef<HTMLInputElement | null>(null);
+  const timingEndRef = useRef<HTMLInputElement | null>(null);
+  const timingCommitKeyRef = useRef("");
   const [globalCast, setGlobalCast] = useState<CatalogCharacterItem[]>([]);
   const [selectedShotIdx, setSelectedShotIdx] = useState(0);
   const [previewComp, setPreviewComp] = useState<ShotComposition>({
@@ -520,6 +526,15 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [quality, setQuality] = useState<"draft" | "hd">("draft");
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [renderMode, setRenderMode] = useState<"auto" | "local" | "kaggle" | "colab">("auto");
+  // Visual mode (distinct from worker renderMode above): 3D Cartoon (Remotion) vs 2D Frames upload.
+  const [visualRenderMode, setVisualRenderMode] = useState<VisualRenderMode>("3d_cartoon");
+  const [jobFrames, setJobFrames] = useState<JobFrameInfo[]>([]);
+  const [frameBust, setFrameBust] = useState(() => Date.now());
+  const [bedName, setBedName] = useState("");
+  const [frameUploadBusy, setFrameUploadBusy] = useState("");
+  const bulkFramesInputRef = useRef<HTMLInputElement | null>(null);
+  const bedInputRef = useRef<HTMLInputElement | null>(null);
+  const is2dMode = visualRenderMode === "2d_frames";
   const [strictGpu, setStrictGpu] = useState(false);
   const [videoBust, setVideoBust] = useState(() => Date.now());
   const [caption, setCaption] = useState<CaptionConfig>({ ...DEFAULT_CAPTION });
@@ -843,6 +858,8 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (preset.default_font) {
       setCaption((c) => ({ ...c, fontFamily: preset.default_font }));
     }
+    // Deadlock.2D / Chitraverse channels default to uploaded still frames; others to 3D Cartoon.
+    setVisualRenderMode(cid === "deadlock" || cid === "chitraverse" ? "2d_frames" : "3d_cartoon");
   };
 
   useEffect(() => {
@@ -1054,6 +1071,17 @@ export const StudioWorkspace: React.FC<Props> = ({
     setQuality((job.options?.quality as "draft" | "hd") || "draft");
     setAspectRatio(normalizeAspectRatio(job.options?.aspect_ratio || job.options?.aspect || job.blueprint?.aspect));
     setRenderMode((job.options?.render_mode as typeof renderMode) || "auto");
+    const jobVrm = job.render_mode || job.options?.visual_render_mode || job.blueprint?.visual_render_mode;
+    setVisualRenderMode(
+      jobVrm === "2d_frames" || jobVrm === "3d_cartoon"
+        ? jobVrm
+        : job.channel_id === "deadlock" || job.channel_id === "chitraverse"
+          ? "2d_frames"
+          : "3d_cartoon",
+    );
+    setJobFrames([]);
+    setBedName("");
+    setFrameBust(Date.now());
     setCaption({ ...DEFAULT_CAPTION, ...(job.options?.caption_config || {}) });
     setThumbnailText(job.thumbnail_text || job.script?.thumbnail_text || "");
     setThumbUrl(job.thumbnail_url || "");
@@ -1165,6 +1193,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       chosen_hook: chosenHook,
       skill_ids: activeSkills,
       render_mode: showRemoteGpu ? renderMode : "auto",
+      visual_render_mode: visualRenderMode,
       quality,
       tts_engine: ttsEngine,
       script: scenes.length > 0 ? { title: scriptTitle || topic, thumbnail_text: thumbnailText, scenes } : undefined,
@@ -1189,6 +1218,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       chosen_hook: chosenHook,
       skill_ids: activeSkills,
       render_mode: showRemoteGpu ? renderMode : "auto",
+      visual_render_mode: visualRenderMode,
       quality,
       tts_engine: ttsEngine,
       script: scenes.length > 0 ? { title: scriptTitle || topic || fallbackTitle, thumbnail_text: thumbnailText, scenes } : undefined,
@@ -1559,6 +1589,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       const res = await api.layer3Direct(jid, {
         quality,
         aspect_ratio: aspectRatio,
+        visual_render_mode: visualRenderMode,
         default_set: defaultSet,
         default_light: defaultLight,
         director_score: directorScore,
@@ -1586,6 +1617,65 @@ export const StudioWorkspace: React.FC<Props> = ({
       showJobPopup({ title: "3D Director Failed", msg: String(e), kind: "err", layerTag: "Layer 03" });
     } finally {
       setBusyAction("");
+    }
+  };
+
+  // --- Layer 03: 2D Frames upload (per-shot stills, bulk stills, optional bed music)
+  const handleUploadShotFrame = async (fileList: FileList | null, shotIdx: number) => {
+    const file = fileList?.[0];
+    if (!file) return;
+    setFrameUploadBusy(`shot_${shotIdx}`);
+    try {
+      const jid = await ensureDraftJob();
+      const shotId = blueprint?.shots?.[shotIdx]?.id;
+      const res = await api.uploadJobFrames(jid, [file], { shot_index: shotIdx, shot_id: shotId });
+      setJobFrames(res.frames);
+      setVisualRenderMode("2d_frames");
+      setFrameBust(Date.now());
+      notify(`Frame saved for shot ${shotIdx + 1} (${res.saved[0] || file.name}).`, "ok");
+    } catch (e) {
+      notify(`Frame upload failed: ${String(e)}`, "err");
+    } finally {
+      setFrameUploadBusy("");
+    }
+  };
+
+  const handleUploadBulkFrames = async (fileList: FileList | null) => {
+    const files = Array.from(fileList || []).filter((f) => /\.(png|jpe?g|webp)$/i.test(f.name));
+    if (files.length === 0) {
+      notify("Choose at least one frame image (.png, .jpg, .jpeg, .webp).", "err");
+      return;
+    }
+    setFrameUploadBusy("bulk");
+    try {
+      const jid = await ensureDraftJob();
+      const res = await api.uploadJobFrames(jid, files);
+      setJobFrames(res.frames);
+      setVisualRenderMode("2d_frames");
+      setFrameBust(Date.now());
+      notify(`Uploaded ${res.count} frame(s); they map onto shots in filename order (01, 02, …).`, "ok");
+    } catch (e) {
+      notify(`Bulk frame upload failed: ${String(e)}`, "err");
+    } finally {
+      setFrameUploadBusy("");
+      if (bulkFramesInputRef.current) bulkFramesInputRef.current.value = "";
+    }
+  };
+
+  const handleUploadBed = async (fileList: FileList | null) => {
+    const file = fileList?.[0];
+    if (!file) return;
+    setFrameUploadBusy("bed");
+    try {
+      const jid = await ensureDraftJob();
+      const res = await api.uploadJobBed(jid, file);
+      setBedName(res.filename);
+      notify(`Bed audio saved (${res.filename}); it mixes under the voice at −18 dB.`, "ok");
+    } catch (e) {
+      notify(`Bed audio upload failed: ${String(e)}`, "err");
+    } finally {
+      setFrameUploadBusy("");
+      if (bedInputRef.current) bedInputRef.current.value = "";
     }
   };
 
@@ -1806,6 +1896,65 @@ export const StudioWorkspace: React.FC<Props> = ({
     setBlueprintDirty(true);
   };
 
+  const commitShotTiming = async (shotIdx: number, startRaw: string, endRaw: string) => {
+    if (!blueprint) return;
+    const shot = blueprint.shots[shotIdx];
+    if (!shot) return;
+    const fps = blueprint.fps || 30;
+    const totalFrames = blueprint.total_frames || 0;
+    const startSecIn = Number(startRaw);
+    const endSecIn = Number(endRaw);
+    if (!Number.isFinite(startSecIn) || !Number.isFinite(endSecIn)) {
+      notify("Enter valid start and end times in seconds.", "err");
+      return;
+    }
+    let startFrame = Math.max(0, Math.round(startSecIn * fps));
+    let endFrame = Math.round(endSecIn * fps);
+    if (totalFrames > 0) {
+      startFrame = Math.min(startFrame, totalFrames - 1);
+      endFrame = Math.min(endFrame, totalFrames);
+    }
+    if (endFrame <= startFrame) endFrame = startFrame + 1;
+    if (totalFrames > 0 && endFrame > totalFrames) endFrame = totalFrames;
+    const startSec = Number((startFrame / fps).toFixed(3));
+    const endSec = Number((endFrame / fps).toFixed(3));
+    setTimingDraft(null);
+    if (startFrame === shot.a && endFrame === shot.b && shot.start_sec === startSec && shot.end_sec === endSec) {
+      return;
+    }
+    const commitKey = `${shot.id}:${startFrame}:${endFrame}`;
+    if (timingCommitKeyRef.current === commitKey) return;
+    timingCommitKeyRef.current = commitKey;
+    const patch: Partial<BlueprintShot> = {
+      a: startFrame,
+      b: endFrame,
+      start_sec: startSec,
+      end_sec: endSec,
+      start_frame: startFrame,
+      end_frame: endFrame,
+    };
+    const nextBp: EpisodeBlueprint = {
+      ...blueprint,
+      shots: blueprint.shots.map((s, i) => (i === shotIdx ? { ...s, ...patch } : s)),
+    };
+    setBlueprint(nextBp);
+    setBlueprintDirty(true);
+    const jid = activeJob?.id || studioJobId;
+    if (!jid) {
+      notify(`Shot timing set to ${startSec.toFixed(1)}s–${endSec.toFixed(1)}s locally.`, "ok");
+      return;
+    }
+    try {
+      const res = await api.saveBlueprint(jid, nextBp);
+      setBlueprint(res.blueprint || nextBp);
+      setBlueprintDirty(false);
+      notify(`Shot timing saved (${startSec.toFixed(1)}s–${endSec.toFixed(1)}s).`, "ok");
+      onRefreshJobs?.();
+    } catch (e) {
+      notify(`Shot timing kept locally; server save failed: ${String(e)}`, "err");
+    }
+  };
+
   const updateShotSet = (shotIdx: number, newSetId: string) => {
     const anchors = catalog.sets[newSetId]?.anchors || [];
     setBlueprint((prev) => {
@@ -1902,6 +2051,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         aspect: aspectRatio,
         aspect_ratio: aspectRatio,
         render_mode: showRemoteGpu ? renderMode : "auto",
+        visual_render_mode: visualRenderMode,
         strict_gpu: showRemoteGpu ? strictGpu : undefined,
         caption_config: caption,
       });
@@ -2315,6 +2465,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           chosen_hook: chosenHook,
           skill_ids: activeSkills,
           render_mode: showRemoteGpu ? renderMode : "auto",
+          visual_render_mode: visualRenderMode,
           strict_gpu: showRemoteGpu ? strictGpu : undefined,
           quality,
           tts_engine: ttsEngine,
@@ -2335,6 +2486,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           chosen_hook: chosenHook,
           skill_ids: activeSkills,
           render_mode: showRemoteGpu ? renderMode : "auto",
+          visual_render_mode: visualRenderMode,
           strict_gpu: showRemoteGpu ? strictGpu : undefined,
           quality,
           tts_engine: ttsEngine,
@@ -3826,11 +3978,11 @@ export const StudioWorkspace: React.FC<Props> = ({
           <div style={{ display: "grid", gap: "var(--sp-4)", minWidth: 0 }}>
             <Card
               className="hero"
-              title="Layer 03 · 3D Director & Blueprint"
-              sub="Direct your storyboard into 3D shots, refine the selected cut on the right stage, and render when ready."
+              title={is2dMode ? "Layer 03 · 2D Frames & Blueprint" : "Layer 03 · 3D Director & Blueprint"}
+              sub={is2dMode ? "Upload still frames per shot (or in bulk), add optional bed music, and render the Deadlock 2D short." : "Direct your storyboard into 3D shots, refine the selected cut on the right stage, and render when ready."}
               right={
                 <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-                  <div>
+                  <div style={{ display: is2dMode ? "none" : undefined }}>
                     <label className="tiny">3D Set</label>
                     <select
                       value={defaultSet}
@@ -3845,7 +3997,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                       ))}
                     </select>
                   </div>
-                  <div>
+                  <div style={{ display: is2dMode ? "none" : undefined }}>
                     <label className="tiny">Lighting</label>
                     <select
                       value={defaultLight}
@@ -3865,13 +4017,21 @@ export const StudioWorkspace: React.FC<Props> = ({
                     onClick={handleDirectBlueprint}
                     disabled={busyAction !== "" || isRunning || scenes.length === 0}
                   >
-                    {busyAction === "direct" ? <Spinner /> : "Direct 3D Blueprint"}
+                    {busyAction === "direct" ? <Spinner /> : is2dMode ? "Direct 2D Blueprint" : "Direct 3D Blueprint"}
                   </Btn>
                 </div>
               }
             >
               <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
-                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                <div className="row" style={{ flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                  <div className="toggle" role="group" aria-label="Visual mode">
+                    <button type="button" className={!is2dMode ? "active" : ""} onClick={() => setVisualRenderMode("3d_cartoon")} aria-pressed={!is2dMode}>
+                      3D Cartoon
+                    </button>
+                    <button type="button" className={is2dMode ? "active" : ""} onClick={() => setVisualRenderMode("2d_frames")} aria-pressed={is2dMode}>
+                      2D Frames
+                    </button>
+                  </div>
                   {blueprint ? (
                     <>
                       <Pill tone="accent">Set: {blueprint.set_id}</Pill>
@@ -3904,6 +4064,44 @@ export const StudioWorkspace: React.FC<Props> = ({
                   </Link>
                 </div>
               </div>
+
+              {is2dMode && (
+                <div className="grid-2" style={{ marginTop: 10, gap: 12 }}>
+                  <div>
+                    <label className="tiny">Bulk Upload Frames (10–15 images)</label>
+                    <div className="tiny" style={{ margin: "4px 0 8px" }}>
+                      Name files 01.png, 02.png, … — they map in filename order onto shots 1…N. Frames already saved: {jobFrames.length}.
+                    </div>
+                    <label className="btn btn-ghost btn-sm" style={{ cursor: "pointer" }}>
+                      {frameUploadBusy === "bulk" ? "Uploading…" : "Bulk Upload Frames"}
+                      <input
+                        ref={bulkFramesInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        multiple
+                        hidden
+                        onChange={(e) => void handleUploadBulkFrames(e.target.files)}
+                      />
+                    </label>
+                  </div>
+                  <div>
+                    <label className="tiny">Bed Audio (optional)</label>
+                    <div className="tiny" style={{ margin: "4px 0 8px" }}>
+                      {bedName ? `Loaded: ${bedName}` : "bed.wav / bed.mp3 — mixed under the voice at −18 dB."}
+                    </div>
+                    <label className="btn btn-ghost btn-sm" style={{ cursor: "pointer" }}>
+                      {frameUploadBusy === "bed" ? "Uploading…" : "Upload Bed Audio"}
+                      <input
+                        ref={bedInputRef}
+                        type="file"
+                        accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac"
+                        hidden
+                        onChange={(e) => void handleUploadBed(e.target.files)}
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
 
               {directorScoreOpen && (
                 <div style={{ marginTop: "var(--sp-3)" }}>
@@ -4021,25 +4219,19 @@ export const StudioWorkspace: React.FC<Props> = ({
                     const fps = blueprint.fps || 30;
                     const shotStart = shot.a / fps;
                     const shotEnd = shot.b / fps;
-                    const overlappingScenes = sceneWindows.filter(
-                      (sw) => Math.min(shotEnd, sw.end) - Math.max(shotStart, sw.start) > 0.15 && sw.voiceover,
-                    );
-                    const matchedScenes =
-                      overlappingScenes.length > 0
-                        ? overlappingScenes
-                        : sceneWindows[sIdx]?.voiceover && blueprint.shots.length === sceneWindows.length
-                          ? [sceneWindows[sIdx]]
-                          : [];
-                    const shotWords = words.filter((w) => w.s >= shotStart - 0.02 && w.e <= shotEnd + 0.02);
+                    // Render the shot's own dialogue/speaker (backend stamps
+                    // scene_index, speaker and dialogue on scene-bound shots).
+                    // Never derive the quote by time-overlapping scene or word
+                    // ranges, which duplicated dialogue across consecutive
+                    // shots and concatenated multiple speakers into one shot.
+                    const sceneIdx = typeof shot.scene_index === "number" ? shot.scene_index : (blueprint.shots.length === sceneWindows.length ? sIdx : -1);
+                    const sceneFallback = sceneIdx >= 0 ? sceneWindows[sceneIdx] : undefined;
                     const scriptSpeaker =
-                      matchedScenes[0]?.speaker ||
-                      shotWords.find((w) => w.speaker)?.speaker ||
+                      shot.speaker ||
+                      sceneFallback?.speaker ||
                       shot.actors?.[0]?.cast_id ||
                       "narrator";
-                    const scriptLine =
-                      matchedScenes.length > 0
-                        ? matchedScenes.map((sw) => sw.voiceover).join(" ")
-                        : shotWords.map((w) => w.w).join(" ").trim();
+                    const scriptLine = shot.dialogue || shot.text || (sceneFallback?.voiceover || "");
                     const hudBadge = shot.hud_badge;
                     const hudText = hudBadge
                       ? typeof hudBadge.to === "number"
@@ -4052,9 +4244,62 @@ export const StudioWorkspace: React.FC<Props> = ({
                         <div className="row-between" style={{ marginBottom: 10 }}>
                           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                             <Pill tone="accent">Selected · {shot.id}</Pill>
-                            <span className="tiny">
-                              {shotStart.toFixed(1)}s – {shotEnd.toFixed(1)}s (f{shot.a}–{shot.b})
-                            </span>
+                            {(() => {
+                              const draft = timingDraft && timingDraft.shotIdx === sIdx ? timingDraft : null;
+                              const startVal = draft ? draft.start : shotStart.toFixed(1);
+                              const endVal = draft ? draft.end : shotEnd.toFixed(1);
+                              const liveStartF = Number.isFinite(Number(startVal)) ? Math.round(Number(startVal) * fps) : shot.a;
+                              const liveEndF = Number.isFinite(Number(endVal)) ? Math.round(Number(endVal) * fps) : shot.b;
+                              const setDraft = (start: string, end: string) =>
+                                setTimingDraft({ shotIdx: sIdx, start, end });
+                              const commit = () => void commitShotTiming(sIdx, startVal, endVal);
+                              const onBlurCommit =
+                                (other: React.RefObject<HTMLInputElement | null>) =>
+                                (e: React.FocusEvent<HTMLInputElement>) => {
+                                  if (other.current && e.relatedTarget === other.current) return;
+                                  commit();
+                                };
+                              return (
+                                <div className="row" style={{ gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+                                  <input
+                                    ref={timingStartRef}
+                                    type="number"
+                                    step="0.1"
+                                    min="0"
+                                    style={{ width: 76, padding: "2px 6px", fontSize: 12 }}
+                                    value={startVal}
+                                    aria-label="Shot start seconds"
+                                    title="Shot start (seconds)"
+                                    onChange={(e) => setDraft(e.target.value, endVal)}
+                                    onBlur={onBlurCommit(timingEndRef)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") commit();
+                                    }}
+                                  />
+                                  <span className="tiny">s –</span>
+                                  <input
+                                    ref={timingEndRef}
+                                    type="number"
+                                    step="0.1"
+                                    min="0"
+                                    style={{ width: 76, padding: "2px 6px", fontSize: 12 }}
+                                    value={endVal}
+                                    aria-label="Shot end seconds"
+                                    title="Shot end (seconds)"
+                                    onChange={(e) => setDraft(startVal, e.target.value)}
+                                    onBlur={onBlurCommit(timingStartRef)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") commit();
+                                    }}
+                                  />
+                                  <span className="tiny">s</span>
+                                  <Pill>{`(f${liveStartF}–f${liveEndF})`}</Pill>
+                                  <Btn variant="ghost" sm onClick={commit} title="Save manual shot timing to the blueprint">
+                                    Save
+                                  </Btn>
+                                </div>
+                              );
+                            })()}
                             {hudBadge && (
                               <Pill tone={hudBadge.tone === "bad" ? "err" : hudBadge.tone === "good" ? "ok" : "warn"}>
                                 HUD: {hudBadge.label}{hudText ? ` · ${hudText}` : ""}
@@ -4105,7 +4350,55 @@ export const StudioWorkspace: React.FC<Props> = ({
                           </div>
                         )}
 
-                        <div className="grid-3" style={{ marginBottom: 10 }}>
+                        {is2dMode && (() => {
+                          const frameInfo = jobFrames.find((f) => f.shot_index === sIdx) || jobFrames[sIdx];
+                          const previewUrl = frameInfo?.url;
+                          return (
+                            <div style={{ marginBottom: 10 }}>
+                              <label className="tiny">Frame Preview · Shot {sIdx + 1}</label>
+                              <div className="row" style={{ gap: 10, alignItems: "flex-start", flexWrap: "wrap", marginTop: 6 }}>
+                                {previewUrl ? (
+                                  <img
+                                    src={`${previewUrl}?v=${frameBust}`}
+                                    alt={`Shot ${sIdx + 1} frame`}
+                                    style={{ width: 120, height: 150, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line, #888)" }}
+                                  />
+                                ) : (
+                                  <div
+                                    style={{
+                                      width: 120,
+                                      height: 150,
+                                      borderRadius: 8,
+                                      border: "1px dashed var(--line, #888)",
+                                      display: "flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      padding: 8,
+                                      textAlign: "center",
+                                    }}
+                                  >
+                                    <span className="tiny">No frame uploaded yet</span>
+                                  </div>
+                                )}
+                                <div style={{ display: "grid", gap: 6 }}>
+                                  <label className="btn btn-ghost btn-sm" style={{ cursor: "pointer" }}>
+                                    {frameUploadBusy === `shot_${sIdx}` ? "Uploading…" : previewUrl ? "Replace Image" : "Upload Image"}
+                                    <input
+                                      type="file"
+                                      accept="image/png,image/jpeg,image/webp"
+                                      hidden
+                                      onChange={(e) => void handleUploadShotFrame(e.target.files, sIdx)}
+                                    />
+                                  </label>
+                                  {frameInfo && <Pill>{frameInfo.filename}</Pill>}
+                                  <span className="tiny">Still fills the frame (Ken Burns move + vignette at render).</span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {!is2dMode && (<div className="grid-3" style={{ marginBottom: 10 }}>
                           <div>
                             <label className="tiny">3D Set</label>
                             <select value={shotSet} onChange={(e) => updateShotSet(sIdx, e.target.value)}>
@@ -4142,9 +4435,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                               ))}
                             </select>
                           </div>
-                        </div>
+                        </div>)}
 
-                        <div style={{ marginBottom: 10 }}>
+                        {!is2dMode && (<div style={{ marginBottom: 10 }}>
                           <div className="row-between" style={{ marginBottom: 4 }}>
                             <label className="tiny" style={{ margin: 0 }}>
                               3D Props ({(shot.props || []).length}/3 max)
@@ -4172,8 +4465,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                               );
                             })}
                           </div>
-                        </div>
+                        </div>)}
 
+                        {!is2dMode && (<>
                         <div className="row-between" style={{ marginTop: 6 }}>
                           <span className="tiny">{shot.beat_note || "Actors staged in this shot:"}</span>
                           <Btn variant="ghost" sm onClick={() => addShotActor(sIdx)}>
@@ -4246,7 +4540,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                               ✕
                             </Btn>
                           </div>
-                        ))}
+                        ))}</>)}
                       </div>
                     );
                   })()}
@@ -4317,12 +4611,16 @@ export const StudioWorkspace: React.FC<Props> = ({
                 camera_preset={stageComposition.camera_preset}
                 light={stageLight}
                 style={stageComposition.style}
-                dialogue={
-                  scenes[selectedShotIdx]?.voiceover ||
-                  scenes[0]?.voiceover ||
-                  topic ||
-                  "Bunty ne office hila diya!"
-                }
+                dialogue={(() => {
+                  const shot = blueprint?.shots?.[selectedShotIdx];
+                  if (shot?.dialogue) return shot.dialogue;
+                  if (shot?.text) return shot.text;
+                  if (typeof shot?.scene_index === "number") {
+                    const sc = scenes[shot.scene_index];
+                    if (sc?.voiceover) return sc.voiceover;
+                  }
+                  return scenes[selectedShotIdx]?.voiceover || scenes[0]?.voiceover || topic || "Bunty ne office hila diya!";
+                })()}
                 captionFont={caption.fontFamily}
                 highlightColor={caption.highlightColor}
                 props={stageComposition.props}
@@ -4456,7 +4754,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 onClick={handleRenderVideo}
                 disabled={isRunning || scenes.length === 0}
               >
-                {isRunning ? <Spinner /> : `Render 3D Video · ${quality.toUpperCase()}`}
+                {isRunning ? <Spinner /> : `Render ${is2dMode ? "2D" : "3D"} Video · ${quality.toUpperCase()}`}
               </Btn>
             </Card>
           </div>

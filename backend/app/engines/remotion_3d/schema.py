@@ -338,6 +338,7 @@ class EpisodeBlueprint:
     cast: list[dict] = field(default_factory=list)
     shots: list[dict] = field(default_factory=list)
     director_score: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_DIRECTOR_SCORE))
+    visual_render_mode: str = "3d_cartoon"
 
     def to_dict(self) -> dict:
         return {
@@ -345,6 +346,7 @@ class EpisodeBlueprint:
             "set_id": self.set_id,
             "style": self.style,
             "visual_style": self.visual_style,
+            "visual_render_mode": self.visual_render_mode,
             "show_character_labels": self.show_character_labels,
             "fps": self.fps,
             "total_frames": self.total_frames,
@@ -709,6 +711,184 @@ def build_scene_windows(
     return windows
 
 
+# Scene-bound shot building: shots are derived 1-to-1 from the ordered scene
+# windows. A scene is only split into `shot_XX` + `shot_XX_b` style parts when
+# the scene itself exceeds MAX_SCENE_SPLIT_SEC; split parts never duplicate
+# dialogue (each part owns a disjoint slice of the scene text).
+MAX_SCENE_SPLIT_SEC = 6.5
+MAX_PART_SEC = 7.0
+
+
+def _scene_window_text(win: dict[str, Any]) -> str:
+    return str(win.get("voiceover") or "").strip()
+
+
+def normalize_scene_windows(
+    windows: list[dict[str, Any]],
+    total_duration: float | None = None,
+) -> list[dict[str, Any]]:
+    """Force scene windows to tile [0 .. total] with zero gaps and zero overlaps."""
+    total = float(total_duration) if total_duration else (float(windows[-1]["end_sec"]) if windows else 0.0)
+    fixed: list[dict[str, Any]] = []
+    cursor = 0.0
+    for w in windows:
+        if not isinstance(w, dict):
+            continue
+        start = max(0.0, float(w.get("start_sec") or 0.0))
+        end = max(start, float(w.get("end_sec") or 0.0))
+        if start > cursor and fixed:
+            fixed[-1]["end_sec"] = round(start, 3)
+        start = max(start, cursor)
+        if end <= start:
+            end = start + max(0.15, min(0.5, max(0.0, total - start)))
+        if end > total:
+            end = total
+        if end <= start:
+            continue
+        nw = dict(w)
+        nw["start_sec"] = round(start, 3)
+        nw["end_sec"] = round(end, 3)
+        fixed.append(nw)
+        cursor = max(cursor, end)
+    if fixed and cursor < total:
+        last = dict(fixed[-1])
+        last["end_sec"] = round(total, 3)
+        fixed[-1] = last
+    return fixed
+
+
+def _window_word_slice(win: dict[str, Any], words: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    start = float(win.get("start_sec") or 0.0)
+    end = float(win.get("end_sec") or 0.0)
+    return [
+        w for w in (words or [])
+        if float(w.get("e") or 0.0) > start and float(w.get("s") or 0.0) < end
+    ]
+
+
+def _text_to_parts(text: str, count: int) -> list[str]:
+    toks = text.split()
+    if not toks or count <= 1:
+        return [text] if text else []
+    base = max(1, len(toks) // count)
+    parts: list[str] = []
+    idx = 0
+    for _ in range(count):
+        chunk = toks[idx:idx + base]
+        idx += base
+        if chunk:
+            parts.append(" ".join(chunk))
+    while len(parts) < count:
+        parts.append("")
+    return parts[:count] if len(parts) >= count else parts
+
+
+def _split_window_parts(
+    win: dict[str, Any],
+    words: list[dict[str, Any]] | None = None,
+    max_part_sec: float = MAX_PART_SEC,
+    max_split_sec: float = MAX_SCENE_SPLIT_SEC,
+) -> list[dict[str, Any]]:
+    """Split one scene window into parts with disjoint, contiguous time ranges.
+
+    Each part keeps the scene's single speaker; dialogue is sliced from the
+    scene text (word-timestamp aligned when available) so no text is ever
+    duplicated across parts.
+    """
+    start = float(win.get("start_sec") or 0.0)
+    end = float(win.get("end_sec") or 0.0)
+    dur = end - start
+    text = _scene_window_text(win)
+    speaker = str(win.get("speaker") or "narrator").strip()
+    scene_index = win.get("scene")
+    if dur <= max_split_sec or dur <= 0.0 or not text:
+        return [{"start_sec": round(start, 3), "end_sec": round(end, 3), "dialogue": text, "speaker": speaker, "scene_index": scene_index}]
+
+    ws = _window_word_slice(win, words)
+    n = len(ws)
+    if n == 0:
+        count = max(2, int(math.ceil(dur / max_part_sec)))
+        pieces = _text_to_parts(text, count)
+        # evenly space part boundaries across the scene window
+        step = dur / count
+        out: list[dict[str, Any]] = []
+        for k, piece in enumerate(pieces):
+            s = round(start + step * k, 3)
+            e = round(start + step * (k + 1), 3) if k < count - 1 else round(end, 3)
+            if e <= s:
+                continue
+            out.append({"start_sec": s, "end_sec": e, "dialogue": piece, "speaker": speaker, "scene_index": scene_index})
+        return out
+
+    count = max(2, int(math.ceil(dur / max_part_sec)))
+    edges = [0]
+    for k in range(1, count):
+        target = start + (end - start) * (k / count)
+        c = sum(1 for w in ws if float(w["s"]) < target)
+        c = max(edges[-1] + 1, min(c, n - (count - k)))
+        edges.append(c)
+    edges.append(n)
+
+    bounds = [round(start, 3)]
+    for k in range(1, count):
+        li = edges[k] - 1
+        if 0 <= li < n:
+            b = float(ws[li]["e"])
+        else:
+            b = start + (end - start) * k / count
+        b = min(max(b, bounds[-1]), max(bounds[-1], end))
+        bounds.append(round(b, 3))
+    bounds.append(round(end, 3))
+
+    out = []
+    for k in range(count):
+        s = bounds[k]
+        e = bounds[k + 1]
+        if e <= s:
+            continue
+        piece_words = ws[edges[k]:edges[k + 1]]
+        if piece_words:
+            dialogue = " ".join(str(w.get("w") or "") for w in piece_words).strip()
+        else:
+            dialogue = _text_to_parts(text, count)[k] if k < len(_text_to_parts(text, count)) else ""
+        out.append({"start_sec": s, "end_sec": e, "dialogue": dialogue, "speaker": speaker, "scene_index": scene_index})
+    return out
+
+
+def build_scene_shots(
+    windows: list[dict[str, Any]] | None,
+    words: list[dict[str, Any]] | None = None,
+    total_duration: float | None = None,
+    max_part_sec: float = MAX_PART_SEC,
+    max_split_sec: float = MAX_SCENE_SPLIT_SEC,
+) -> list[dict[str, Any]]:
+    """Build the shot table from ordered scene windows.
+
+    Each shot stores scene_index, speaker and dialogue explicitly. A scene is
+    only split (base + `_b` suffix parts) when it exceeds max_split_sec, and
+    split parts own disjoint dialogue slices.
+    """
+    if not windows:
+        return []
+    wins = normalize_scene_windows(windows, total_duration=total_duration)
+    shots: list[dict[str, Any]] = []
+    for win in wins:
+        parts = _split_window_parts(win, words=words, max_part_sec=max_part_sec, max_split_sec=max_split_sec)
+        scene_index = win.get("scene")
+        base_id = f"shot_{int(scene_index) if scene_index is not None else len(shots) + 1:02d}"
+        for k, p in enumerate(parts):
+            sid = base_id if k == 0 else f"{base_id}_{chr(ord('b') + k - 1)}"
+            shots.append({
+                "id": sid,
+                "scene_index": p.get("scene_index") if p.get("scene_index") is not None else scene_index,
+                "speaker": p.get("speaker") or str(win.get("speaker") or "narrator"),
+                "dialogue": p.get("dialogue") or "",
+                "start_sec": round(float(p["start_sec"]), 3),
+                "end_sec": round(float(p["end_sec"]), 3),
+            })
+    return shots
+
+
 def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | None = None,
                        aspect: str = "9:16", fps: int = 30,
                        scene_windows: list[dict[str, Any]] | None = None) -> dict:
@@ -772,8 +952,16 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
     cleaned_shots = []
     windows = [w for w in (scene_windows or []) if isinstance(w, dict)]
     if windows:
-        # 1-to-1 lock: exactly one shot per Layer 2 scene audio window.
-        shot_sources: list[tuple[dict[str, Any], dict[str, Any] | None]] = []
+        # 1-to-1 lock: shots are built from the ordered scene windows via
+        # build_scene_shots; each part of a split scene becomes its own shot
+        # (base id + `_b` suffix) with scene_index/speaker/dialogue bound to
+        # that scene part. No time-grid shots and no dialogue grabbed by
+        # timestamp overlap.
+        shot_sources: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]] = []
+        scene_shot_list = build_scene_shots(windows, words=words, total_duration=total_duration) if windows else []
+        parts_by_scene: dict[Any, list[dict[str, Any]]] = {}
+        for sh in scene_shot_list:
+            parts_by_scene.setdefault(sh.get("scene_index"), []).append(sh)
         for i, w in enumerate(windows):
             if i < len(raw_shots) and isinstance(raw_shots[i], dict):
                 src = raw_shots[i]
@@ -787,14 +975,18 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                     ),
                     raw_shots[-1] if isinstance(raw_shots[-1], dict) else {},
                 )
-            shot_sources.append((src, w))
+            parts = parts_by_scene.get(w.get("scene"), [])
+            for p in parts:
+                shot_sources.append((src, w, p))
+            if not parts:
+                shot_sources.append((src, w, None))
     else:
-        shot_sources = [(s, None) for s in raw_shots if isinstance(s, dict)]
+        shot_sources = [(s, None, None) for s in raw_shots if isinstance(s, dict)]
 
     n_shots = max(1, len(shot_sources))
     two_shot_idx = 0
     prev_two_shot_anchor = ""
-    for i, (s, win) in enumerate(shot_sources):
+    for i, (s, win, part) in enumerate(shot_sources):
         set_id = str(s.get("set_id") or default_set).strip()
         if set_id not in valid_sets:
             set_id = default_set
@@ -806,7 +998,13 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         if cam not in valid_cams:
             cam = "medium_two_shot"
 
-        if win is not None:
+        if win is not None and part is not None:
+            # Scene-bound shot: use the part's own [start_sec, end_sec].
+            start_s = float(part.get("start_sec") or 0.0)
+            end_s = float(part.get("end_sec") or total_dur)
+            start_f = max(0, min(total_frames - 12, int(round(start_s * fps))))
+            end_f = max(start_f + 12, min(total_frames, int(round(end_s * fps))))
+        elif win is not None:
             start_s = float(win.get("start_sec") or 0.0)
             end_s = float(win.get("end_sec") or total_dur)
             start_f = max(0, min(total_frames - 12, int(round(start_s * fps))))
@@ -1064,7 +1262,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             scene_direction = None
         
         cleaned_shots.append({
-            "id": str(s.get("id") or f"shot_{i+1:02d}")[:24],
+            "id": str((part or s).get("id") or f"shot_{i+1:02d}")[:24],
             "a": start_f,
             "b": end_f,  # patched below for strict contiguity
             "set_id": set_id,
@@ -1082,11 +1280,17 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "actors": actors,
             "sfx": sfx,
             "beat_note": str(s.get("beat_note") or "")[:140],
+            "frame_src": str(s.get("frame_src") or "")[:200] or None,
             "hud_badge": raw_badge,
             "visual_insert": visual_insert,
             "scene_direction": scene_direction,
-            "_win_voiceover": str(win.get("voiceover") or "").strip() if win is not None else None,
+            "_win_voiceover": (str(part.get("dialogue") or "") if part is not None else (str(win.get("voiceover") or "").strip() if win is not None else None)),
         })
+        if part is not None:
+            # Explicit scene ownership on every scene-bound shot.
+            cleaned_shots[-1]["scene_index"] = part.get("scene_index")
+            cleaned_shots[-1]["speaker"] = part.get("speaker") or str(win.get("speaker") or "narrator")
+            cleaned_shots[-1]["dialogue"] = part.get("dialogue") or ""
 
     # Enforce strict monotonic contiguous frame boundaries [0 .. total_frames]
     if not cleaned_shots:
@@ -1172,10 +1376,16 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
                     prev_solo = ""
 
     # Enforce strict <= 7.0s pacing limit by splitting any oversized shot into balanced cuts.
+    # Scene-bound shots (with scene_index) are already split cleanly by build_scene_shots
+    # (only scenes > MAX_SCENE_SPLIT_SEC are split, at disjoint dialogue boundaries),
+    # so they are never re-split here and never duplicate dialogue.
     max_shot_frames = max(fps * 2, int(round(7.0 * fps)))
     paced_shots: list[dict[str, Any]] = []
     cut_cams = ("dramatic_push", "closeup_eyes", "tracking_side")
     for sh in cleaned_shots:
+        if sh.get("scene_index") is not None:
+            paced_shots.append(sh)
+            continue
         span = int(sh["b"]) - int(sh["a"])
         if span <= max_shot_frames:
             paced_shots.append(sh)
@@ -1208,6 +1418,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         set_id=default_set,
         style=style,
         visual_style=visual_style,
+        visual_render_mode=str(raw.get("visual_render_mode") or raw.get("visualRenderMode") or "3d_cartoon").strip().lower(),
         show_character_labels=raw.get("show_character_labels") is not False,
         fps=fps,
         total_frames=total_frames,

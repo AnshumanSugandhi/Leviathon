@@ -12,7 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 DEFAULT_CHANNEL = "chupchaap"
-ALLOWED_CHANNELS = ("chupchaap", "deadlock", "clipper")
+ALLOWED_CHANNELS = ("chupchaap", "deadlock", "chitraverse", "clipper")
 ACTIVE_CHANNEL_CTX: contextvars.ContextVar[str] = contextvars.ContextVar(
     "leviathon_active_channel", default=DEFAULT_CHANNEL
 )
@@ -44,6 +44,12 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
     },
     "deadlock": {
         "label": "Deadlock.2D",
+        "engine": "deadlock_2d",
+        "default_set": "deserted_classroom",
+        "default_font": "Anton",
+    },
+    "chitraverse": {
+        "label": "Chitraverse",
         "engine": "deadlock_2d",
         "default_set": "deserted_classroom",
         "default_font": "Anton",

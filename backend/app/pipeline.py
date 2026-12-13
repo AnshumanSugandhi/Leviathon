@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .core.config import ACTIVE_CHANNEL_CTX, DEFAULT_CHANNEL
-from .core.jobs import job_store
+from .core.jobs import job_store, job_visual_render_mode
 from .core.media import probe
 from .engines.remotion_3d import director, qa
 from .engines.remotion_3d import renderer as remotion_renderer
@@ -168,6 +168,7 @@ def run_pipeline(job: dict[str, Any]) -> None:
             bgm_path=str(o.get("bgm_path") or ""),
             strict_gpu=o.get("strict_gpu"),
             aspect_ratio=aspect,
+            visual_render_mode=job_visual_render_mode(job),
         )
         final_mp4 = Path(vis["final_mp4"])
         qa_report = qa.check_rendered_animation(final_mp4, vis["blueprint"])
@@ -175,6 +176,7 @@ def run_pipeline(job: dict[str, Any]) -> None:
             status="done",
             engine=vis["engine"],
             render_mode=vis["render_mode"],
+            visual_render_mode=vis.get("visual_render_mode") or job_visual_render_mode(job),
             scale=vis.get("scale"),
             qa=qa_report,
         )
@@ -250,11 +252,13 @@ def _rerender_worker(job: dict[str, Any], quality: str, label: str) -> None:
             on_progress=lambda f: _update(progress=LAYER3_START + 0.46 * f),
             on_stage=lambda s: _update(stage=f"{label} - {s}"),
             strict_gpu=o.get("strict_gpu"),
+            visual_render_mode=job_visual_render_mode(job),
         )
         qa_report = qa.check_rendered_animation(Path(vis["final_mp4"]), vis["blueprint"])
         job["layers"]["visuals"].update(
             status="done",
             render_mode=vis["render_mode"],
+            visual_render_mode=vis.get("visual_render_mode") or job_visual_render_mode(job),
             scale=vis.get("scale"),
             qa=qa_report,
         )

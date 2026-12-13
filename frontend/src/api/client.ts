@@ -1,4 +1,6 @@
-export type ChannelId = "chupchaap" | "deadlock" | "clipper";
+export type ChannelId = "chupchaap" | "deadlock" | "chitraverse" | "clipper";
+/** Visual render mode (distinct from the worker `render_mode`: auto/local/kaggle/colab). */
+export type VisualRenderMode = "3d_cartoon" | "2d_frames";
 export type ActiveChannel = "all" | ChannelId;
 
 export interface ChannelKeyStatus {
@@ -148,6 +150,11 @@ export interface BlueprintShot {
   id: string;
   a: number;
   b: number;
+  /** Manual timing overrides from the Shot Inspector (seconds, 30fps frames). */
+  start_sec?: number;
+  end_sec?: number;
+  start_frame?: number;
+  end_frame?: number;
   set_id?: string;
   light: string;
   camera_preset: string;
@@ -172,6 +179,13 @@ export interface BlueprintShot {
   hud_badge?: BlueprintHudBadge | null;
   visual_insert?: VisualInsert;
   scene_direction?: SceneDirection;
+  /** Scene ownership for scene-bound shots (backend stamps these). */
+  scene_index?: number;
+  speaker?: string;
+  dialogue?: string;
+  text?: string;
+  /** 2D Frames mode: backend-stamped still path for this shot ("jobs/{jobId}/frames/..."). */
+  frame_src?: string | null;
 }
 
 export type VisualInsertType = "whatsapp_chat" | "notification" | "checklist_card" | "law_card";
@@ -317,6 +331,8 @@ export interface VisualAssetCatalog {
 export interface EpisodeBlueprint {
   title: string;
   set_id: string;
+  /** Visual mode ("3d_cartoon" | "2d_frames"); 2d_frames renders via Deadlock2DShort. */
+  visual_render_mode?: string;
   /** Legacy style ID retained for backwards compatibility. */
   style?: string;
   visual_style?: VisualStyle;
@@ -396,6 +412,30 @@ export interface JobClipInfo {
   height?: number;
   has_audio?: boolean;
   normalized?: boolean;
+}
+
+export interface JobFrameInfo {
+  filename: string;
+  url: string;
+  shot_id?: string | null;
+  shot_index?: number | null;
+}
+
+export interface JobFramesResponse {
+  ok: boolean;
+  job_id: string;
+  saved: string[];
+  frames: JobFrameInfo[];
+  count: number;
+  visual_render_mode: string;
+}
+
+export interface JobBedResponse {
+  ok: boolean;
+  job_id: string;
+  filename: string;
+  url: string;
+  visual_render_mode: string;
 }
 
 export interface ClipUploadResponse {
@@ -699,6 +739,8 @@ export interface InstagramQueueItem {
 export interface StudioJob {
   id: string;
   channel_id?: ChannelId;
+  /** Visual mode ("3d_cartoon" | "2d_frames") mirrored from options.visual_render_mode. */
+  render_mode?: string;
   title: string;
   status: "queued" | "running" | "done" | "error" | "draft" | "published";
   published?: boolean;
@@ -718,6 +760,7 @@ export interface StudioJob {
     chosen_hook?: string;
     skill_ids?: string[];
     render_mode?: string;
+    visual_render_mode?: string;
     quality?: string;
     tts_engine?: string;
     notes?: string;
@@ -1215,6 +1258,7 @@ export const api = {
       ok: boolean;
       job_id: string;
       blueprint: EpisodeBlueprint;
+      visual_render_mode?: string;
       shots: BlueprintShot[];
       set_id: string;
       total_frames: number;
@@ -1223,18 +1267,36 @@ export const api = {
     }>(`/api/jobs/${jobId}/layer3-direct`, jsonInit(payload)),
   layer3Render: (
     jobId: string,
-    payload: { episode?: EpisodeBlueprint; quality?: string; aspect?: string; aspect_ratio?: string; render_mode?: string; strict_gpu?: boolean } & CaptionStudioPayload,
+    payload: { episode?: EpisodeBlueprint; quality?: string; aspect?: string; aspect_ratio?: string; render_mode?: string; visual_render_mode?: VisualRenderMode; strict_gpu?: boolean } & CaptionStudioPayload,
   ) =>
     req<{
       ok: boolean;
       job_id: string;
       quality: string;
       render_mode: string;
+      visual_render_mode?: string;
+      composition_id?: string | null;
       scale: number;
       status: string;
       blueprint?: EpisodeBlueprint;
       video_url: string;
     }>(`/api/jobs/${jobId}/layer3-render`, jsonInit(payload)),
+  uploadJobFrames: (
+    jobId: string,
+    files: File[],
+    target?: { shot_id?: string; shot_index?: number },
+  ) => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f));
+    if (target?.shot_id) fd.append("shot_id", target.shot_id);
+    if (typeof target?.shot_index === "number") fd.append("shot_index", String(target.shot_index));
+    return req<JobFramesResponse>(`/api/jobs/${jobId}/frames`, { method: "POST", body: fd });
+  },
+  uploadJobBed: (jobId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return req<JobBedResponse>(`/api/jobs/${jobId}/bed`, { method: "POST", body: fd });
+  },
   uploadJobClip: (jobId: string, file: File) => {
     const fd = new FormData();
     fd.append("file", file);
