@@ -727,21 +727,24 @@ def normalize_scene_windows(
     windows: list[dict[str, Any]],
     total_duration: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Force scene windows to tile [0 .. total] with zero gaps and zero overlaps."""
+    """Clamp scene windows to [0 .. total] without rewriting their timing.
+
+    Start/end seconds are preserved exactly as given (Layer 2 voice windows
+    or manual Shot Inspector edits): no gap closing, no cursor push, and no
+    last-window extension. Frame-level contiguity is enforced later in
+    validate_blueprint, as in the proven pipeline. Only rounding, clamping
+    to the episode bounds, and a minimum positive duration are applied.
+    """
     total = float(total_duration) if total_duration else (float(windows[-1]["end_sec"]) if windows else 0.0)
     fixed: list[dict[str, Any]] = []
-    cursor = 0.0
     for w in windows:
         if not isinstance(w, dict):
             continue
-        start = max(0.0, float(w.get("start_sec") or 0.0))
+        start = min(max(0.0, float(w.get("start_sec") or 0.0)), total) if total > 0 else max(0.0, float(w.get("start_sec") or 0.0))
         end = max(start, float(w.get("end_sec") or 0.0))
-        if start > cursor and fixed:
-            fixed[-1]["end_sec"] = round(start, 3)
-        start = max(start, cursor)
         if end <= start:
-            end = start + max(0.15, min(0.5, max(0.0, total - start)))
-        if end > total:
+            end = start + max(0.15, min(0.5, max(0.0, total - start))) if total > 0 else start + 0.15
+        if total > 0 and end > total:
             end = total
         if end <= start:
             continue
@@ -749,20 +752,17 @@ def normalize_scene_windows(
         nw["start_sec"] = round(start, 3)
         nw["end_sec"] = round(end, 3)
         fixed.append(nw)
-        cursor = max(cursor, end)
-    if fixed and cursor < total:
-        last = dict(fixed[-1])
-        last["end_sec"] = round(total, 3)
-        fixed[-1] = last
     return fixed
 
 
 def _window_word_slice(win: dict[str, Any], words: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    # Assign each word to exactly one window by its start time, so a word
+    # straddling a boundary can never be counted in two scenes/shots.
     start = float(win.get("start_sec") or 0.0)
     end = float(win.get("end_sec") or 0.0)
     return [
         w for w in (words or [])
-        if float(w.get("e") or 0.0) > start and float(w.get("s") or 0.0) < end
+        if start <= float(w.get("s") or 0.0) < end
     ]
 
 
@@ -770,17 +770,12 @@ def _text_to_parts(text: str, count: int) -> list[str]:
     toks = text.split()
     if not toks or count <= 1:
         return [text] if text else []
-    base = max(1, len(toks) // count)
-    parts: list[str] = []
-    idx = 0
-    for _ in range(count):
-        chunk = toks[idx:idx + base]
-        idx += base
-        if chunk:
-            parts.append(" ".join(chunk))
+    count = min(count, len(toks))
+    step = -(-len(toks) // count)
+    parts = [" ".join(toks[i:i + step]) for i in range(0, len(toks), step)]
     while len(parts) < count:
         parts.append("")
-    return parts[:count] if len(parts) >= count else parts
+    return parts
 
 
 def _split_window_parts(
@@ -840,18 +835,43 @@ def _split_window_parts(
         bounds.append(round(b, 3))
     bounds.append(round(end, 3))
 
+    # Dialogue always comes from this scene's own script tokens, sliced
+    # disjointly at the same fractional edges used for the word timing.
+    # Never build dialogue from the overlapping Whisper word slice: a word
+    # straddling/misaligned at a boundary would otherwise leak the previous
+    # scene's tail into this shot (duplicate dialogue).
+    toks = text.split()
+    tok_edges = [round(e * len(toks) / n) if n else 0 for e in edges]
+    tok_edges[0] = 0
+    tok_edges[-1] = len(toks)
+    for k in range(1, len(tok_edges)):
+        tok_edges[k] = max(tok_edges[k], tok_edges[k - 1])
+
     out = []
+    pending = ""
     for k in range(count):
         s = bounds[k]
         e = bounds[k + 1]
-        if e <= s:
+        piece = " ".join(toks[tok_edges[k]:tok_edges[k + 1]]).strip()
+        if pending:
+            piece = f"{pending} {piece}".strip()
+            pending = ""
+        if e <= s or not piece:
+            if out:
+                prev = out[-1]
+                if piece:
+                    prev["dialogue"] = f"{prev['dialogue']} {piece}".strip()
+                prev["end_sec"] = round(max(float(prev["end_sec"]), e), 3)
+            else:
+                pending = piece
             continue
-        piece_words = ws[edges[k]:edges[k + 1]]
-        if piece_words:
-            dialogue = " ".join(str(w.get("w") or "") for w in piece_words).strip()
+        out.append({"start_sec": s, "end_sec": e, "dialogue": piece, "speaker": speaker, "scene_index": scene_index})
+    if pending:
+        if out:
+            prev = out[-1]
+            prev["dialogue"] = f"{prev['dialogue']} {pending}".strip()
         else:
-            dialogue = _text_to_parts(text, count)[k] if k < len(_text_to_parts(text, count)) else ""
-        out.append({"start_sec": s, "end_sec": e, "dialogue": dialogue, "speaker": speaker, "scene_index": scene_index})
+            out.append({"start_sec": round(start, 3), "end_sec": round(end, 3), "dialogue": pending, "speaker": speaker, "scene_index": scene_index})
     return out
 
 

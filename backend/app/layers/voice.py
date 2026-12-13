@@ -1769,73 +1769,22 @@ def _map_whisper_words_to_scenes(
 
     anchors = _align_anchor_indices(flat_script, flat_whisper)
     covered_s = raw_words[-1]["e"] if raw_words else 0.0
-    total = max(0.0, float(total_dur or 0.0))
-
-    # Scene weights by character count drive the proportional fallback, so every
-    # scene's share of the audio matches how much script it actually speaks
-    # (never fixed equal seconds per scene).
-    char_weights = [max(1, len(str(sc.get("voiceover") or "").strip())) for sc in scenes]
-    weight_total = sum(char_weights) or 1
-    cum_frac: list[float] = [0.0]
-    _acc = 0
-    for _w in char_weights:
-        _acc += _w
-        cum_frac.append(_acc / weight_total)
-    prop_bounds: list[float] = [round(total * f, 3) for f in cum_frac]
-    if prop_bounds:
-        prop_bounds[-1] = round(total, 3)
-
-    distinctive = sum(1 for t in flat_script if len(t) >= 3 or t.isdigit())
-    confidence = (len(anchors) / distinctive) if distinctive else 0.0
-    low_confidence = bool(raw_words) and confidence < 0.30
     print(
         f"[voice] whisper matched {len(anchors)}/{len(flat_script)} anchors across {len(raw_words)} words "
-        f"(covered up to {covered_s:.1f}s / {total_dur:.1f}s, confidence={confidence:.2f}, "
-        f"mode={'proportional' if low_confidence else 'anchors'})",
+        f"(covered up to {covered_s:.1f}s / {total_dur:.1f}s)",
         flush=True,
     )
-
-    if low_confidence and raw_words:
-        # Devanagari/Latin mismatch: anchor text-matching is unreliable, so map
-        # scene boundaries proportionally by character count across the actual
-        # Whisper words, rescaling the Whisper timeline onto [0, total_dur] so
-        # no words or captions are truncated before the final scenes.
-        first_s = float(raw_words[0]["s"])
-        last_e = float(raw_words[-1]["e"])
-        span = last_e - first_s
-        if span > 0 and total > 0 and n_wh >= len(scenes):
-            scale = total / span
-            raw_words = [
-                {
-                    **w,
-                    "s": round(max(0.0, (float(w["s"]) - first_s) * scale), 3),
-                    "e": round(max(0.04, (float(w["e"]) - first_s) * scale), 3),
-                }
-                for w in raw_words
-            ]
-        bound_idx: list[int] = [0]
-        for frac in cum_frac[1:-1]:
-            bound_idx.append(int(round(frac * n_wh)))
-        bound_idx.append(n_wh)
-        if n_wh >= len(scenes):
-            # Guarantee every scene receives at least one Whisper word.
-            for bi in range(1, len(bound_idx)):
-                bound_idx[bi] = max(bound_idx[bi], bound_idx[bi - 1] + 1)
-            for bi in range(len(bound_idx) - 2, -1, -1):
-                bound_idx[bi] = min(bound_idx[bi], bound_idx[bi + 1] - 1)
-            bound_idx[0] = 0
-            bound_idx[-1] = n_wh
-        knots = [(0, 0)]
-        for sfx, (_s0, s1) in enumerate(scene_token_ranges):
-            knots.append((s1, bound_idx[sfx + 1]))
-    else:
-        # Build piecewise-linear script_idx -> whisper_idx map pinned at anchors and endpoints.
-        knots = [(0, 0)]
-        for si, wi in anchors:
-            if si > knots[-1][0] and wi > knots[-1][1]:
-                knots.append((si, wi))
-        if knots[-1] != (n_script, n_wh):
-            knots.append((n_script, n_wh))
+    # Build piecewise-linear script_idx -> whisper_idx map pinned at anchors and endpoints.
+    # Word timestamps themselves are never rescaled: Whisper s/e are the ground
+    # truth for the audio, so captions stay locked to the spoken words even
+    # when anchors are sparse (e.g. Devanagari script vs Roman Whisper output
+    # simply interpolates by token index between the (0,0)/(n_script,n_wh) ends).
+    knots: list[tuple[int, int]] = [(0, 0)]
+    for si, wi in anchors:
+        if si > knots[-1][0] and wi > knots[-1][1]:
+            knots.append((si, wi))
+    if knots[-1] != (n_script, n_wh):
+        knots.append((n_script, n_wh))
 
     def _script_to_whisper_idx(s_pos: int) -> int:
         if s_pos <= 0:
@@ -1897,67 +1846,36 @@ def _map_whisper_words_to_scenes(
 
             k_toks = len(toks)
             m_wh = len(slice_w)
-            # Pin the first scene to 0.0s and the last scene to audio_duration so
-            # captions cover the full audio even when Whisper words start late
-            # or end early; rescale this slice's word times into that span.
-            slice_lo = 0.0 if idx == 0 else curr_first_s
+            # Verbatim Whisper times: slice_lo/hi are this scene's actual first
+            # word start / last word end. Scene windows may extend to 0/total
+            # (above), but word timestamps are never stretched onto that span.
+            slice_lo = curr_first_s
             slice_hi = max(slice_lo + 0.04, curr_last_e)
-            if idx == len(scenes) - 1 and total > 0:
-                slice_hi = max(slice_hi, total)
-            eff_words = slice_w
-            if (idx == 0 or idx == len(scenes) - 1) and curr_last_e > curr_first_s:
-                _span = curr_last_e - curr_first_s
-                eff_words = [
-                    {
-                        "s": round(slice_lo + (float(w["s"]) - curr_first_s) / _span * (slice_hi - slice_lo), 3),
-                        "e": round(slice_lo + (float(w["e"]) - curr_first_s) / _span * (slice_hi - slice_lo), 3),
-                    }
-                    for w in slice_w
-                ]
             if k_toks > 0:
-                # Prefer Whisper's per-word speaker when available; only fall
-                # back to the scene speaker so words from multiple speakers in
-                # one scene are never force-merged onto a single speaker.
-                src_pool = slice_w if k_toks == m_wh else eff_words
                 if k_toks == m_wh:
                     for j, tok in enumerate(toks):
-                        ws = round(max(slice_lo, float(eff_words[j]["s"])), 3)
-                        we = round(max(ws + 0.02, min(slice_hi, float(eff_words[j]["e"]))), 3)
-                        src_word = src_pool[j] if j < len(src_pool) else {}
-                        w_spk = str(src_word.get("speaker") or spk).strip().lower() or spk
-                        tagged_words.append({"w": tok, "s": ws, "e": we, "speaker": w_spk})
+                        ws = round(float(slice_w[j]["s"]), 3)
+                        we = round(max(ws + 0.04, float(slice_w[j]["e"])), 3)
+                        tagged_words.append({"w": tok, "s": ws, "e": we, "speaker": spk})
                 else:
-                    # Distribute script words across the Whisper words in this
-                    # slice, clamped strictly within [slice_lo .. slice_hi].
+                    # Distribute Roman script words cleanly clamped strictly within [slice_lo .. slice_hi].
                     for j, tok in enumerate(toks):
                         u0 = (j / k_toks) * m_wh
                         u1 = ((j + 1) / k_toks) * m_wh
                         i0 = min(m_wh - 1, int(u0))
                         i1 = min(m_wh - 1, max(i0, int(u1 - 1e-6)))
-                        seg_a = float(eff_words[i0]["s"])
-                        seg_b = float(eff_words[i1]["e"])
+                        seg_a = float(slice_w[i0]["s"])
+                        seg_b = float(slice_w[i1]["e"])
                         frac0 = u0 - i0 if i0 == i1 else 0.0
                         frac1 = min(1.0, u1 - i1) if i0 == i1 else 1.0
                         span = max(0.02, seg_b - seg_a)
                         ws = max(slice_lo, min(slice_hi - 0.02, seg_a + frac0 * span))
                         we = max(ws + 0.02, min(slice_hi, seg_a + frac1 * span))
-                        src_word = src_pool[i0] if i0 < len(src_pool) else {}
-                        w_spk = str(src_word.get("speaker") or spk).strip().lower() or spk
-                        tagged_words.append({"w": tok, "s": round(ws, 3), "e": round(we, 3), "speaker": w_spk})
+                        tagged_words.append({"w": tok, "s": round(ws, 3), "e": round(we, 3), "speaker": spk})
         else:
-            # No Whisper words fell in this scene: use its character-proportional
-            # share of the full duration (not a fixed 1s slice) so later scenes
-            # keep their proportional timing and captions reach the end.
             sc_start = 0.0 if idx == 0 else prev_end_s
-            if idx == len(scenes) - 1:
-                sc_end = total
-            else:
-                sc_end = prop_bounds[idx + 1] if idx + 1 < len(prop_bounds) else total
-                sc_end = max(sc_end, sc_start + 0.25)
-                if total > 0:
-                    sc_end = min(max(sc_end, sc_start + 0.12), total)
+            sc_end = total_dur if idx == len(scenes) - 1 else min(total_dur, round(sc_start + 1.0, 3))
             prev_end_s = round(sc_end, 3)
-            prev_last_word_e = sc_end
             has_prev_words = False
             tagged_words.extend(
                 _estimate_words(str(sc.get("voiceover") or ""), sc_start, max(0.25, sc_end - sc_start), speaker=spk)
@@ -2078,22 +1996,65 @@ def align_audio_groq_whisper(
 
             raw_words = _groq_transcribe_words(upload_path, groq_key, prompt_text)
 
-            # Tail continuation if Whisper stopped early before the end of the audio.
-            if raw_words and raw_words[-1]["e"] < total_dur - 3.0:
-                last_end = raw_words[-1]["e"]
-                cur_s = max(0.0, last_end - 0.35)
-                c_idx = 0
-                while cur_s < total_dur - 0.3:
-                    slice_len = min(chunk_sec, total_dur - cur_s)
-                    if slice_len < 0.35:
-                        break
-                    tail_words = _transcribe_slice(cur_s, slice_len, c_idx)
-                    for tw in tail_words:
-                        if tw["s"] > last_end - 0.05:
-                            raw_words.append(tw)
-                            last_end = max(last_end, tw["e"])
-                    cur_s += slice_len
-                    c_idx += 1
+        # Tail continuation if Whisper stopped early before the end of the audio.
+        # Applies to both paths: chunked transcription can also drop the final
+        # chunk's tail (e.g. Day 7 chunk 25-41.4s stopped at 31.5s), which left
+        # the last scenes collapsed onto a single word segment.
+        if raw_words and raw_words[-1]["e"] < total_dur - 3.0:
+            last_end = raw_words[-1]["e"]
+            cur_s = max(0.0, last_end - 0.35)
+            c_idx = 100
+            while cur_s < total_dur - 0.3:
+                slice_len = min(chunk_sec, total_dur - cur_s)
+                if slice_len < 0.35:
+                    break
+                tail_words = _transcribe_slice(cur_s, slice_len, c_idx)
+                for tw in tail_words:
+                    if tw["s"] > last_end - 0.05:
+                        raw_words.append(tw)
+                        last_end = max(last_end, tw["e"])
+                cur_s += slice_len
+                c_idx += 1
+
+        # Collapsed-word retry: a single word spanning >2.5s is a Whisper
+        # segment-merge artifact (e.g. one token covering 0-11.7s of three
+        # spoken scenes, or "Law" covering 25-28s at a chunk boundary), never
+        # real speech. Re-transcribe just that span in
+        # a shorter slice and keep the original word unless the retry
+        # returns a plausible multi-word segmentation. Existing word times
+        # are otherwise untouched -- nothing is rescaled.
+        if raw_words:
+            fixed_words: list[dict[str, Any]] = []
+            retry_idx = 200
+            for w in raw_words:
+                span_s, span_e = float(w["s"]), float(w["e"])
+                if span_e - span_s <= 2.5:
+                    fixed_words.append(w)
+                    continue
+                try:
+                    # Extend the retry slice past the collapsed span end:
+                    # ending the slice mid-word degrades Whisper segmentation
+                    # (a 0-11.7s slice collapsed again, while 0-12.6s was exact).
+                    retry_end = min(total_dur, span_e + 1.5)
+                    retry = _transcribe_slice(span_s, max(0.35, retry_end - span_s), retry_idx)
+                    retry_idx += 1
+                except Exception as exc:
+                    print(f"[voice] collapsed-word retry failed at {span_s:.1f}s: {exc}", flush=True)
+                    fixed_words.append(w)
+                    continue
+                # Keep only words starting inside the original collapsed span
+                # so the following original words are never duplicated.
+                retry = [r for r in retry if span_s - 0.05 <= float(r["s"]) < span_e]
+                if len(retry) >= 2:
+                    print(
+                        f"[voice] collapsed word {w['w']!r} {span_s:.1f}-{span_e:.1f}s "
+                        f"re-transcribed into {len(retry)} words",
+                        flush=True,
+                    )
+                    fixed_words.extend(retry)
+                else:
+                    fixed_words.append(w)
+            raw_words = sorted(fixed_words, key=lambda r: float(r["s"]))
 
         if not raw_words:
             raise RuntimeError("Groq Whisper returned zero word timestamps.")
