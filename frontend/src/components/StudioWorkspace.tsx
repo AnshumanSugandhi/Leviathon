@@ -1920,11 +1920,71 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     if (endFrame <= startFrame) endFrame = startFrame + 1;
     if (totalFrames > 0 && endFrame > totalFrames) endFrame = totalFrames;
-    const startSec = Number((startFrame / fps).toFixed(3));
-    const endSec = Number((endFrame / fps).toFixed(3));
+    let startSec = Number((startFrame / fps).toFixed(3));
+    let endSec = Number((endFrame / fps).toFixed(3));
     setTimingDraft(null);
     if (startFrame === shot.a && endFrame === shot.b && shot.start_sec === startSec && shot.end_sec === endSec) {
       return;
+    }
+    const curStartSec = shot.start_sec ?? Number((shot.a / fps).toFixed(3));
+    const curEndSec = shot.end_sec ?? Number((shot.b / fps).toFixed(3));
+    const startChanged = startSec !== curStartSec;
+    const prevShot = shotIdx > 0 ? blueprint.shots[shotIdx - 1] : undefined;
+    const nextShot = shotIdx + 1 < blueprint.shots.length ? blueprint.shots[shotIdx + 1] : undefined;
+    let prevPatch: Partial<BlueprintShot> | null = null;
+    let nextPatch: Partial<BlueprintShot> | null = null;
+    if (startChanged && prevShot) {
+      const prevStartSec = prevShot.start_sec ?? Number((prevShot.a / fps).toFixed(3));
+      const minStartFrame = Math.round((prevStartSec + 0.2) * fps);
+      if (startFrame < minStartFrame) {
+        startFrame = minStartFrame;
+        if (totalFrames > 0) startFrame = Math.min(startFrame, totalFrames - 1);
+        if (endFrame <= startFrame) {
+          endFrame = startFrame + 1;
+          if (totalFrames > 0 && endFrame > totalFrames) endFrame = totalFrames;
+        }
+        startSec = Number((startFrame / fps).toFixed(3));
+        endSec = Number((endFrame / fps).toFixed(3));
+      }
+      const newStart = startSec;
+      prevPatch = {
+        b: Math.round(newStart * fps),
+        end_sec: newStart,
+        end_frame: Math.round(newStart * fps),
+      };
+    }
+    const endChanged = endSec !== curEndSec;
+    if (endChanged && nextShot) {
+      const newEnd = endSec;
+      const nextEndSec = nextShot.end_sec ?? Number((nextShot.b / fps).toFixed(3));
+      let pushedNextEndSec: number | null = null;
+      if (nextEndSec <= newEnd) {
+        const pushedEndSec = +(newEnd + 0.5).toFixed(2);
+        const pushedEndFrame = Math.round(pushedEndSec * fps);
+        if (totalFrames <= 0 || pushedEndFrame <= totalFrames) {
+          pushedNextEndSec = pushedEndSec;
+        } else {
+          const clampedEndFrame = Math.round((nextEndSec - 0.2) * fps);
+          if (clampedEndFrame > startFrame) {
+            endFrame = Math.min(clampedEndFrame, totalFrames);
+            endSec = Number((endFrame / fps).toFixed(3));
+          } else {
+            pushedNextEndSec = Number((totalFrames / fps).toFixed(3));
+          }
+        }
+      }
+      nextPatch = {
+        a: Math.round(endSec * fps),
+        start_sec: endSec,
+        start_frame: Math.round(endSec * fps),
+        ...(pushedNextEndSec !== null
+          ? {
+              b: Math.round(pushedNextEndSec * fps),
+              end_sec: pushedNextEndSec,
+              end_frame: Math.round(pushedNextEndSec * fps),
+            }
+          : {}),
+      };
     }
     const commitKey = `${shot.id}:${startFrame}:${endFrame}`;
     if (timingCommitKeyRef.current === commitKey) return;
@@ -1939,7 +1999,12 @@ export const StudioWorkspace: React.FC<Props> = ({
     };
     const nextBp: EpisodeBlueprint = {
       ...blueprint,
-      shots: blueprint.shots.map((s, i) => (i === shotIdx ? { ...s, ...patch } : s)),
+      shots: blueprint.shots.map((s, i) => {
+        if (i === shotIdx) return { ...s, ...patch };
+        if (prevPatch && i === shotIdx - 1) return { ...s, ...prevPatch };
+        if (nextPatch && i === shotIdx + 1) return { ...s, ...nextPatch };
+        return s;
+      }),
     };
     setBlueprint(nextBp);
     setBlueprintDirty(true);

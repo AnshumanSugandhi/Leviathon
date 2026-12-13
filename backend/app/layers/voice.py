@@ -1891,6 +1891,7 @@ def _map_whisper_words_to_scenes(
             "duration": round(max(0.15, sc_end - sc_start), 3),
         })
 
+    voiceovers, tagged_words = _repair_whisper_scene_timing(voiceovers, tagged_words, scenes, audio_path)
     return voiceovers, tagged_words
 
 
@@ -2320,3 +2321,120 @@ def upload_scene_audio(
             vo["provider"] = SCENE_AUDIO_PROVIDER
             vo["engine"] = SCENE_AUDIO_PROVIDER
     return result
+
+
+def _silence_midpoints(audio_path, span_start, span_end):
+    try:
+        r = run_ffmpeg([
+            "-i", str(audio_path),
+            "-af", "silencedetect=noise=-30dB:d=0.12",
+            "-f", "null", "-",
+        ])
+    except Exception:
+        return []
+    text = (getattr(r, "stderr", "") or "") + (getattr(r, "stdout", "") or "")
+    mids = []
+    cur_start = None
+    for line in text.splitlines():
+        ms = re.search(r"silence_start:\s*([0-9.]+)", line)
+        if ms:
+            cur_start = float(ms.group(1))
+            continue
+        me = re.search(r"silence_end:\s*([0-9.]+)", line)
+        if me and cur_start is not None:
+            end = float(me.group(1))
+            mid = (cur_start + end) / 2.0
+            if span_start - 0.05 <= mid <= span_end + 0.05:
+                mids.append(round(mid, 3))
+            cur_start = None
+    return sorted(set(mids))
+
+
+def _repair_whisper_scene_timing(voiceovers, tagged_words, scenes, audio_path):
+    vos = [dict(v) for v in (voiceovers or [])]
+    words = [dict(w) for w in (tagged_words or [])]
+    n = len(vos)
+    if n < 2:
+        return vos, words
+
+    chars = [max(1, len(str((scenes[i] if i < len(scenes) else {}).get("voiceover") or ""))) for i in range(n)]
+    total_chars = max(1, sum(chars))
+    total_span = max(0.1, float(vos[-1]["end_s"]) - float(vos[0]["start_s"]))
+    expected = [total_span * c / total_chars for c in chars]
+    actual = [max(0.0, float(v["end_s"]) - float(v["start_s"])) for v in vos]
+
+    flagged = [False] * n
+    for i in range(n):
+        if actual[i] < max(0.8, 0.35 * expected[i]) or actual[i] > max(6.0, 2.2 * expected[i]):
+            flagged[i] = True
+
+    if not any(flagged):
+        return vos, words
+
+    groups = []
+    i = 0
+    while i < n:
+        if flagged[i]:
+            j = i
+            while j + 1 < n and flagged[j + 1]:
+                j += 1
+            lo = i
+            hi = j
+            if i > 0 and not flagged[i - 1]:
+                lo = i - 1
+            if j + 1 < n and not flagged[j + 1]:
+                hi = j + 1
+            groups.append(list(range(lo, hi + 1)))
+            i = j + 1
+        else:
+            i += 1
+
+    merged = []
+    for g in groups:
+        if merged and g[0] <= merged[-1][-1] + 1:
+            merged[-1] = list(range(min(merged[-1][0], g[0]), max(merged[-1][-1], g[-1]) + 1))
+        else:
+            merged.append(g)
+
+    for grp in merged:
+        lo, hi = grp[0], grp[-1]
+        span_start = float(vos[lo]["start_s"])
+        span_end = float(vos[hi]["end_s"])
+        mids = _silence_midpoints(audio_path, span_start, span_end)
+        grp_total = max(1, sum(chars[k] for k in grp))
+        boundaries = [span_start]
+        cum = 0
+        for k in grp[:-1]:
+            cum += chars[k]
+            target = span_start + (span_end - span_start) * cum / grp_total
+            snap = target
+            if mids:
+                near = [m for m in mids if abs(m - target) <= 1.5]
+                if near:
+                    snap = min(near, key=lambda m: abs(m - target))
+            boundaries.append(snap)
+        boundaries.append(span_end)
+        for b in range(1, len(boundaries)):
+            if boundaries[b] - boundaries[b - 1] < 1.0:
+                boundaries[b] = boundaries[b - 1] + 1.0
+        if boundaries[-1] > span_end:
+            boundaries[-1] = span_end
+        for pos, k in enumerate(grp):
+            vos[k]["start_s"] = round(boundaries[pos], 3)
+            vos[k]["end_s"] = round(boundaries[pos + 1], 3)
+            vos[k]["duration"] = round(max(0.15, boundaries[pos + 1] - boundaries[pos]), 3)
+
+    for w in words:
+        ws = float(w.get("s", 0.0))
+        si = 0
+        for idx in range(n):
+            if float(vos[idx]["start_s"]) <= ws < float(vos[idx]["end_s"]):
+                si = idx
+                break
+            if ws >= float(vos[idx]["start_s"]):
+                si = idx
+        w["scene_index"] = si + 1
+        if si < len(scenes):
+            w["speaker"] = str((scenes[si] or {}).get("speaker") or w.get("speaker") or "narrator").strip().lower()
+
+    return vos, words
