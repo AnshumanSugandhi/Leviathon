@@ -444,6 +444,81 @@ def _write_props(
     )
     if isinstance(caption_config, dict) and caption_config:
         caption = {**caption, **{k: v for k, v in caption_config.items() if v is not None}}
+    # Sync caption words to shot timings
+    try:
+        fps = max(1, int(blueprint.get("fps") or 30))
+        shots = blueprint.get("shots") or []
+        # group words by scene_index if present
+        by_scene: dict[int, list[dict]] = {}
+        for w in words or []:
+            si = w.get("scene_index")
+            if si is None:
+                si = w.get("shot_id")
+            if isinstance(si, int):
+                by_scene.setdefault(si, []).append(w)
+        new_words = [dict(w) for w in (words or [])]
+        # build index map
+        idx_by_id = {id(w): i for i, w in enumerate(new_words)}
+        for sh in shots:
+            si = sh.get("scene_index")
+            if si is None:
+                # try dialogue scene
+                pass
+            start = float(sh.get("start_sec") if sh.get("start_sec") is not None else (sh.get("a", 0) / fps))
+            end = float(sh.get("end_sec") if sh.get("end_sec") is not None else (sh.get("b", 0) / fps))
+            # if a/b frames present convert
+            if "start_sec" not in sh and "a" in sh:
+                start = sh.get("a", 0) / fps
+                end = sh.get("b", 0) / fps
+            owned = []
+            if si is not None and si in by_scene:
+                owned = by_scene[si]
+            # fallback: words whose scene_index matches shot index+1?
+            if not owned:
+                # try matching by shot id
+                pass
+            if owned:
+                wstart = min(float(w.get("s", start)) for w in owned)
+                wend = max(float(w.get("e", end)) for w in owned)
+                if abs(wstart - start) > 0.25 or abs(wend - end) > 0.25:
+                    span = max(0.1, end - start)
+                    inset = 0.05
+                    inner_start = start + inset
+                    inner_end = end - inset
+                    if inner_end <= inner_start:
+                        inner_start, inner_end = start, end
+                    inner_span = max(0.05, inner_end - inner_start)
+                    wchars = [max(1, len(str(w.get("w") or ""))) for w in owned]
+                    wtotal = max(1, sum(wchars))
+                    cursor = 0
+                    for j, w in enumerate(owned):
+                        seg_s = inner_start + inner_span * (sum(wchars[:j]) / wtotal)
+                        seg_e = inner_start + inner_span * (sum(wchars[: j + 1]) / wtotal)
+                        for nw in new_words:
+                            if nw is w or (nw.get("w") == w.get("w") and float(nw.get("s", -999)) == float(w.get("s", -998))):
+                                nw["s"] = round(seg_s, 3)
+                                nw["e"] = round(max(seg_s + 0.02, seg_e), 3)
+                                break
+            else:
+                # synthesize from dialogue
+                dlg = str(sh.get("dialogue") or sh.get("voiceover") or "").strip()
+                if dlg:
+                    toks = dlg.split()
+                    if toks:
+                        inner_start = start + 0.05
+                        inner_end = end - 0.05
+                        if inner_end <= inner_start:
+                            inner_start, inner_end = start, end
+                        span = max(0.1, inner_end - inner_start)
+                        wchars = [max(1, len(t)) for t in toks]
+                        wtotal = max(1, sum(wchars))
+                        for j, t in enumerate(toks):
+                            seg_s = inner_start + span * (sum(wchars[:j]) / wtotal)
+                            seg_e = inner_start + span * (sum(wchars[: j + 1]) / wtotal)
+                            new_words.append({"w": t, "s": round(seg_s, 3), "e": round(max(seg_s + 0.02, seg_e), 3), "speaker": sh.get("speaker", "narrator")})
+        words = new_words
+    except Exception:
+        pass
     props_payload: dict[str, Any] = {
         "blueprint": blueprint,
         "aspectRatio": resolved_aspect,

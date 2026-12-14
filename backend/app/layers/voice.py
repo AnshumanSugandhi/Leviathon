@@ -2365,7 +2365,7 @@ def _repair_whisper_scene_timing(voiceovers, tagged_words, scenes, audio_path):
 
     flagged = [False] * n
     for i in range(n):
-        if actual[i] < max(0.8, 0.35 * expected[i]) or actual[i] > max(6.0, 2.2 * expected[i]):
+        if actual[i] < max(1.0, 0.50 * expected[i]) or actual[i] > max(5.5, 1.8 * expected[i]):
             flagged[i] = True
 
     if not any(flagged):
@@ -2424,6 +2424,8 @@ def _repair_whisper_scene_timing(voiceovers, tagged_words, scenes, audio_path):
             vos[k]["end_s"] = round(boundaries[pos + 1], 3)
             vos[k]["duration"] = round(max(0.15, boundaries[pos + 1] - boundaries[pos]), 3)
 
+    # determine original ownership before repair
+    owner = []
     for w in words:
         ws = float(w.get("s", 0.0))
         si = 0
@@ -2433,8 +2435,77 @@ def _repair_whisper_scene_timing(voiceovers, tagged_words, scenes, audio_path):
                 break
             if ws >= float(vos[idx]["start_s"]):
                 si = idx
-        w["scene_index"] = si + 1
-        if si < len(scenes):
-            w["speaker"] = str((scenes[si] or {}).get("speaker") or w.get("speaker") or "narrator").strip().lower()
+        owner.append(si)
 
-    return vos, words
+    repaired_indices = set()
+
+    # ... placeholder replaced below
+    for grp in merged:
+        lo, hi = grp[0], grp[-1]
+        span_start = float(vos[lo]["start_s"])
+        span_end = float(vos[hi]["end_s"])
+        mids = _silence_midpoints(audio_path, span_start, span_end)
+        grp_total = max(1, sum(chars[k] for k in grp))
+        boundaries = [span_start]
+        cum = 0
+        for k in grp[:-1]:
+            cum += chars[k]
+            target = span_start + (span_end - span_start) * cum / grp_total
+            snap = target
+            if mids:
+                near = [m for m in mids if abs(m - target) <= 1.5]
+                if near:
+                    snap = min(near, key=lambda m: abs(m - target))
+            boundaries.append(snap)
+        boundaries.append(span_end)
+        for b in range(1, len(boundaries)):
+            if boundaries[b] - boundaries[b - 1] < 1.0:
+                boundaries[b] = boundaries[b - 1] + 1.0
+        if boundaries[-1] > span_end:
+            boundaries[-1] = span_end
+        for pos, k in enumerate(grp):
+            vos[k]["start_s"] = round(boundaries[pos], 3)
+            vos[k]["end_s"] = round(boundaries[pos + 1], 3)
+            vos[k]["duration"] = round(max(0.15, boundaries[pos + 1] - boundaries[pos]), 3)
+            repaired_indices.add(k)
+
+    # rebuild words: redistribute owned words for repaired scenes across new windows
+    words_by_scene: list[list[dict]] = [[] for _ in range(n)]
+    for idx, w in enumerate(words):
+        words_by_scene[owner[idx]].append(w)
+
+    new_words: list[dict] = []
+    for idx in range(n):
+        owned = words_by_scene[idx]
+        if idx in repaired_indices and owned:
+            window_start = float(vos[idx]["start_s"])
+            window_end = float(vos[idx]["end_s"])
+            span = max(0.1, window_end - window_start)
+            wchars = [max(1, len(str(w.get("w") or ""))) for w in owned]
+            wtotal = max(1, sum(wchars))
+            cursor = window_start
+            for j, w in enumerate(owned):
+                nw = dict(w)
+                # char-weighted slice
+                seg_start = window_start + span * (sum(wchars[:j]) / wtotal)
+                seg_end = window_start + span * (sum(wchars[: j + 1]) / wtotal)
+                # small inset
+                seg_start = min(seg_end - 0.02, seg_start + 0.025)
+                seg_end = max(seg_start + 0.02, seg_end - 0.025)
+                nw["s"] = round(seg_start, 3)
+                nw["e"] = round(seg_end, 3)
+                nw["scene_index"] = idx + 1
+                if idx < len(scenes):
+                    nw["speaker"] = str((scenes[idx] or {}).get("speaker") or nw.get("speaker") or "narrator").strip().lower()
+                new_words.append(nw)
+        else:
+            for w in owned:
+                nw = dict(w)
+                nw["scene_index"] = idx + 1
+                if idx < len(scenes):
+                    nw["speaker"] = str((scenes[idx] or {}).get("speaker") or nw.get("speaker") or "narrator").strip().lower()
+                new_words.append(nw)
+
+    # preserve original order by scene then time
+    new_words.sort(key=lambda w: (w.get("scene_index", 0), float(w.get("s", 0.0))))
+    return vos, new_words
