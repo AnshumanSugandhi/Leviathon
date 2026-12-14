@@ -545,6 +545,20 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [scriptTitle, setScriptTitle] = useState("");
   const [scenes, setScenes] = useState<StoryboardScene[]>([]);
   const [scenesDirty, setScenesDirty] = useState(false);
+  const [manualDurationOverrides, setManualDurationOverrides] = useState<Set<number>>(new Set());
+
+  const CHAPTER_PRESETS = [
+    "HOOK",
+    "ESCALATION",
+    "FALSE VICTORY",
+    "DEADPAN BAIT",
+    "THE EXPOSE",
+    "THE RECEIPT",
+    "WHY IT WORKED",
+    "SAVAGE LAW PAYOFF",
+  ] as const;
+
+  const LIGHTING_OPTIONS = ["day", "golden", "night"] as const;
 
   // Layer 02 state
   const [ttsEngine, setTtsEngine] = useState<"edge" | "elevenlabs" | "sarvam" | "google_ai_studio">("google_ai_studio");
@@ -1678,8 +1692,67 @@ export const StudioWorkspace: React.FC<Props> = ({
   };
 
   const updateScene = (idx: number, patch: Partial<StoryboardScene>) => {
-    setScenes((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+    setScenes((prev) => {
+      const current = prev[idx];
+      const next = [...prev];
+      const updated = { ...current, ...patch };
+      
+      // Auto-calculate duration when voiceover changes, unless manually overridden
+      if (patch.voiceover !== undefined && patch.voiceover !== current.voiceover) {
+        const hasManualOverride = manualDurationOverrides.has(idx);
+        if (!hasManualOverride) {
+          const wordCount = (patch.voiceover || "").trim().split(/\s+/).filter(Boolean).length;
+          const autoDuration = Math.min(10.0, Math.max(1.8, Number((wordCount / 2.6).toFixed(2))));
+          updated.duration = autoDuration || 3.0;
+        }
+      }
+      
+      // Track manual duration overrides
+      if (patch.duration !== undefined && patch.duration !== current.duration) {
+        setManualDurationOverrides((prevOverrides) => {
+          const nextOverrides = new Set(prevOverrides);
+          nextOverrides.add(idx);
+          return nextOverrides;
+        });
+      }
+      
+      next[idx] = updated;
+      return next;
+    });
     setScenesDirty(true);
+  };
+
+  const getSmartDefaults = (prevScene: StoryboardScene | null, nextIndex: number): Partial<StoryboardScene> => {
+    const prevLight = prevScene?.light || "day";
+    const prevSpeaker = prevScene?.speaker || "narrator";
+    const speakerCycle: Record<string, string> = {
+      boss: "bunty",
+      bunty: "boss",
+      narrator: "bunty",
+      coworker: "narrator",
+    };
+    const nextSpeaker = speakerCycle[prevSpeaker] || "narrator";
+    const chapterPresets = [
+      "HOOK",
+      "ESCALATION",
+      "FALSE VICTORY",
+      "DEADPAN BAIT",
+      "THE EXPOSE",
+      "THE RECEIPT",
+      "WHY IT WORKED",
+      "SAVAGE LAW PAYOFF",
+    ];
+    const nextChapter = chapterPresets[Math.min(nextIndex - 1, chapterPresets.length - 1)] || `BEAT ${nextIndex}`;
+    return {
+      chapter: nextChapter,
+      speaker: nextSpeaker,
+      voiceover: "",
+      expr: "deadpan",
+      action: "talk",
+      light: prevLight,
+      prompt: "Character delivers the next punchline in medium shot",
+      duration: 3.0,
+    };
   };
 
   const addScene = () => {
@@ -1699,12 +1772,57 @@ export const StudioWorkspace: React.FC<Props> = ({
     setScenesDirty(true);
   };
 
+  const insertSceneBelow = (idx: number) => {
+    setScenes((prev) => {
+      const newScene = {
+        chapter: `BEAT ${idx + 2}`,
+        speaker: "narrator",
+        voiceover: "",
+        expr: "deadpan",
+        action: "talk",
+        light: "day",
+        prompt: "Character delivers the next punchline in medium shot",
+        duration: 3.0,
+      };
+      const smart = getSmartDefaults(prev[idx], idx + 2);
+      const merged = { ...newScene, ...smart };
+      const next = [...prev];
+      next.splice(idx + 1, 0, merged);
+      return next.map((s, i) => ({ ...s, chapter: s.chapter || `BEAT ${i + 1}` }));
+    });
+    setScenesDirty(true);
+    setTimeout(() => {
+      const textarea = document.querySelector(`textarea[data-scene-idx="${idx + 1}"]`) as HTMLTextAreaElement;
+      textarea?.focus();
+    }, 0);
+  };
+
+  const moveSceneUp = (idx: number) => {
+    if (idx <= 0) return;
+    setScenes((prev) => {
+      const next = [...prev];
+      [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+      return next.map((s, i) => ({ ...s, chapter: s.chapter || `BEAT ${i + 1}` }));
+    });
+    setScenesDirty(true);
+  };
+
+  const moveSceneDown = (idx: number) => {
+    if (idx >= scenes.length - 1) return;
+    setScenes((prev) => {
+      const next = [...prev];
+      [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+      return next.map((s, i) => ({ ...s, chapter: s.chapter || `BEAT ${i + 1}` }));
+    });
+    setScenesDirty(true);
+  };
+
   const deleteScene = (idx: number) => {
     if (scenes.length <= 1) {
       notify("Keep at least 1 scene in the storyboard.", "err");
       return;
     }
-    setScenes((prev) => prev.filter((_, i) => i !== idx));
+    setScenes((prev) => prev.filter((_, i) => i !== idx).map((s, i) => ({ ...s, chapter: s.chapter || `BEAT ${i + 1}` })));
     setScenesDirty(true);
   };
 
@@ -3941,20 +4059,22 @@ export const StudioWorkspace: React.FC<Props> = ({
                     <thead>
                       <tr>
                         <th style={{ width: 34 }}>#</th>
-                        <th style={{ width: 115 }}>Chapter</th>
+                        <th style={{ width: 140 }}>Chapter / Beat</th>
+                        <th style={{ width: 70 }}>Light</th>
                         {isCartoon3DActive && <th style={{ width: 135 }}>3D Set</th>}
                         <th style={{ width: 115 }}>Speaker</th>
                         <th>Voiceover Line</th>
+                        <th>Visual / Stage Direction</th>
                         <th style={{ width: 115 }}>Expression</th>
                         <th style={{ width: 100 }}>Action</th>
-                        <th style={{ width: 70 }}>Dur (s)</th>
+                        <th style={{ width: 100 }}>Dur (s)</th>
                         {isCartoon3DActive && (
                           <>
                             <th style={{ width: 200 }}>Visual Insert</th>
                             <th style={{ width: 200 }}>3D Scene Dir</th>
                           </>
                         )}
-                        <th style={{ width: 42 }}></th>
+                        <th style={{ width: 120 }}></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3964,22 +4084,65 @@ export const StudioWorkspace: React.FC<Props> = ({
                             {idx + 1}
                           </td>
                           <td>
-                            <input
-                              value={sc.chapter || ""}
-                              onChange={(e) => updateScene(idx, { chapter: e.target.value })}
-                              placeholder="HOOK"
-                            />
-                            <select
-                              style={{ marginTop: 6 }}
-                              value={sc.light || "day"}
-                              onChange={(e) => updateScene(idx, { light: e.target.value })}
-                            >
-                              {catalog.lighting_presets.map((l) => (
-                                <option key={l} value={l}>
-                                  light: {l}
-                                </option>
-                              ))}
-                            </select>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                              <select
+                                value={CHAPTER_PRESETS.includes(sc.chapter as any) ? sc.chapter : "CUSTOM"}
+                                onChange={(e) => {
+                                  if (e.target.value === "CUSTOM") return;
+                                  updateScene(idx, { chapter: e.target.value });
+                                }}
+                                style={{ fontSize: 12 }}
+                              >
+                                {CHAPTER_PRESETS.map((preset) => (
+                                  <option key={preset} value={preset}>
+                                    {preset}
+                                  </option>
+                                ))}
+                                <option value="CUSTOM">Custom…</option>
+                              </select>
+                              <input
+                                value={CHAPTER_PRESETS.includes(sc.chapter as any) ? "" : sc.chapter || ""}
+                                onChange={(e) => updateScene(idx, { chapter: e.target.value })}
+                                placeholder="Custom beat label…"
+                                style={{ fontSize: 12, padding: "4px 6px" }}
+                              />
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const current = LIGHTING_OPTIONS.indexOf(sc.light as any);
+                                  const next = LIGHTING_OPTIONS[(current + 1) % LIGHTING_OPTIONS.length];
+                                  updateScene(idx, { light: next });
+                                }}
+                                style={{
+                                  padding: "4px 8px",
+                                  fontSize: 11,
+                                  borderRadius: 6,
+                                  border: "1px solid var(--line)",
+                                  background: "var(--muted)",
+                                  cursor: "pointer",
+                                  minWidth: 70,
+                                  textTransform: "capitalize",
+                                }}
+                                title="Click to cycle: day → golden → night"
+                              >
+                                {sc.light || "day"}
+                              </button>
+                              <select
+                                value={sc.light || "day"}
+                                onChange={(e) => updateScene(idx, { light: e.target.value })}
+                                style={{ fontSize: 11, padding: "2px 6px", width: "auto" }}
+                              >
+                                {catalog.lighting_presets.map((l) => (
+                                  <option key={l} value={l}>
+                                    {l}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
                           </td>
                           {isCartoon3DActive && (
                             <td>
@@ -4020,12 +4183,22 @@ export const StudioWorkspace: React.FC<Props> = ({
                               value={sc.voiceover || ""}
                               onChange={(e) => updateScene(idx, { voiceover: e.target.value })}
                               placeholder="Spoken dialogue line…"
+                              data-scene-idx={idx}
                             />
                             <input
                               style={{ marginTop: 5, fontSize: 11.5 }}
                               value={sc.prompt || ""}
                               onChange={(e) => updateScene(idx, { prompt: e.target.value })}
                               placeholder="Visual action prompt…"
+                            />
+                          </td>
+                          <td>
+                            <textarea
+                              rows={2}
+                              value={sc.visual_description || ""}
+                              onChange={(e) => updateScene(idx, { visual_description: e.target.value } as any)}
+                              placeholder="Visual / camera direction (e.g., Boss slams desk, Bunty stays calm)..."
+                              style={{ fontSize: 12 }}
                             />
                           </td>
                           <td>
@@ -4053,14 +4226,50 @@ export const StudioWorkspace: React.FC<Props> = ({
                             </select>
                           </td>
                           <td>
-                            <input
-                              type="number"
-                              min={1}
-                              max={30}
-                              step={0.5}
-                              value={sc.duration ?? 5}
-                              onChange={(e) => updateScene(idx, { duration: Number(e.target.value) || 5 })}
-                            />
+                            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                              <input
+                                type="number"
+                                min={1}
+                                max={30}
+                                step={0.5}
+                                value={sc.duration ?? 3}
+                                onChange={(e) => updateScene(idx, { duration: Number(e.target.value) || 3 })}
+                                style={{ width: 56, padding: "4px 6px", fontSize: 12 }}
+                              />
+                              {manualDurationOverrides.has(idx) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setManualDurationOverrides((prev) => {
+                                      const next = new Set(prev);
+                                      next.delete(idx);
+                                      return next;
+                                    });
+                                    // Trigger auto-recalc
+                                    setScenes((prev) => {
+                                      const current = prev[idx];
+                                      const wordCount = (current.voiceover || "").trim().split(/\s+/).filter(Boolean).length;
+                                      const autoDuration = Math.min(10.0, Math.max(1.8, Number((wordCount / 2.6).toFixed(2))));
+                                      const next = [...prev];
+                                      next[idx] = { ...current, duration: autoDuration || 3.0 };
+                                      return next;
+                                    });
+                                  }}
+                                  style={{
+                                    padding: "2px 6px",
+                                    fontSize: 10,
+                                    borderRadius: 4,
+                                    border: "1px solid var(--line)",
+                                    background: "var(--muted)",
+                                    cursor: "pointer",
+                                    lineHeight: 1,
+                                  }}
+                                  title="Reset to auto-duration"
+                                >
+                                  auto
+                                </button>
+                              )}
+                            </div>
                           </td>
                           {isCartoon3DActive && (
                             <>
@@ -4154,9 +4363,41 @@ export const StudioWorkspace: React.FC<Props> = ({
                             </>
                           )}
                           <td>
-                            <Btn variant="danger" sm onClick={() => deleteScene(idx)} title="Delete scene">
-                              ✕
-                            </Btn>
+                            <div style={{ display: "flex", gap: 2, alignItems: "center" }}>
+                              <Btn
+                                variant="ghost"
+                                sm
+                                onClick={() => insertSceneBelow(idx)}
+                                title="Insert scene below"
+                                disabled={idx === scenes.length - 1 && false}
+                                style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}
+                              >
+                                +
+                              </Btn>
+                              <Btn
+                                variant="ghost"
+                                sm
+                                onClick={() => moveSceneUp(idx)}
+                                title="Move scene up"
+                                disabled={idx === 0}
+                                style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}
+                              >
+                                ↑
+                              </Btn>
+                              <Btn
+                                variant="ghost"
+                                sm
+                                onClick={() => moveSceneDown(idx)}
+                                title="Move scene down"
+                                disabled={idx === scenes.length - 1}
+                                style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}
+                              >
+                                ↓
+                              </Btn>
+                              <Btn variant="danger" sm onClick={() => deleteScene(idx)} title="Delete scene" style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
+                                ✕
+                              </Btn>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -4167,7 +4408,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 <div className="row-between" style={{ marginTop: 14 }}>
                   <span className="tiny">
                     Total storyboard runtime:{" "}
-                    <strong>{fmtTime(scenes.reduce((acc, s) => acc + Number(s.duration || 5), 0))}</strong>
+                    <strong>{fmtTime(scenes.reduce((acc, s) => acc + Number(s.duration || 3), 0))}</strong>
                   </span>
                   <Btn
                     variant="primary"

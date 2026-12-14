@@ -383,3 +383,100 @@ def test_studio_tts_script_endpoint_cached_and_refresh():
         assert missing.status_code == 404
     finally:
         job_store.delete(job["id"])
+
+
+# ------------------------------------------------------------------ 7. CTA enforcement fixes (no double-append, no raw braces, speaker gating)
+
+def test_enforce_series_cta_appends_once_no_double_append():
+    """CTA should be appended exactly once, not double-appended on re-entry."""
+    from backend.app.layers.story import enforce_series_cta
+    
+    scenes = [
+        {"speaker": "narrator", "voiceover": "Scene 1 hook"},
+        {"speaker": "bunty", "voiceover": "Scene 2 banter"},
+        {"speaker": "boss", "voiceover": "Scene 3 escalation"},
+        {"speaker": "narrator", "voiceover": "Final payoff scene"},  # narrator - allowed
+    ]
+    
+    info = enforce_series_cta(scenes, topic="Law 8: office trap", channel_id="chupchaap")
+    final_vo = scenes[-1]["voiceover"]
+    
+    # CTA appended once
+    assert final_vo.count("Law 9 ke liye follow karo... chupchaap!") == 1
+    # No raw braces
+    assert "{next_num}" not in final_vo
+    assert "{9}" not in final_vo
+    # Anchor present
+    assert "Law 8 ka yahi sach hai." in final_vo
+
+
+def test_enforce_series_cta_no_raw_braces_leftover():
+    """Ensure {next_num} placeholder never leaks into final voiceover."""
+    from backend.app.layers.story import enforce_series_cta
+    
+    scenes = [
+        {"speaker": "narrator", "voiceover": "Hook"},
+        {"speaker": "narrator", "voiceover": "Payoff"},
+    ]
+    
+    info = enforce_series_cta(scenes, topic="Law 5: test", channel_id="chupchaap")
+    final_vo = scenes[-1]["voiceover"]
+    
+    assert "{next_num}" not in final_vo
+    assert "{6}" not in final_vo
+    assert "Law 6 ke liye follow karo... chupchaap!" in final_vo
+
+
+def test_enforce_series_cta_not_appended_to_boss_antagonist():
+    """CTA should not be appended when final scene speaker is boss (antagonist)."""
+    from backend.app.layers.story import enforce_series_cta
+    
+    scenes = [
+        {"speaker": "narrator", "voiceover": "Hook"},
+        {"speaker": "boss", "voiceover": "Boss final line"},  # boss - NOT allowed
+    ]
+    
+    info = enforce_series_cta(scenes, topic="Law 3: test", channel_id="chupchaap")
+    final_vo = scenes[-1]["voiceover"]
+    
+    # CTA should NOT be appended to boss line
+    assert "Law 4 ke liye follow karo... chupchaap!" not in final_vo
+    # But anchor payoff may still be added if not present
+    assert final_vo == "Boss final line" or "Law 3 ka yahi sach hai." in final_vo
+
+
+def test_enforce_series_cta_appended_to_bunty_protagonist():
+    """CTA should be appended when final scene speaker is bunty (protagonist)."""
+    from backend.app.layers.story import enforce_series_cta
+    
+    scenes = [
+        {"speaker": "narrator", "voiceover": "Hook"},
+        {"speaker": "bunty", "voiceover": "Bunty final line"},  # bunty - allowed
+    ]
+    
+    info = enforce_series_cta(scenes, topic="Law 7: test", channel_id="chupchaap")
+    final_vo = scenes[-1]["voiceover"]
+    
+    # CTA should be appended to bunty line
+    assert "Law 8 ke liye follow karo... chupchaap!" in final_vo
+    assert "{next_num}" not in final_vo
+
+
+def test_enforce_series_cta_romanized_hinglish_clean():
+    """CTA and anchor payoff must stay in clean Romanized Hinglish (no Devanagari)."""
+    from backend.app.layers.story import enforce_series_cta
+    
+    scenes = [
+        {"speaker": "narrator", "voiceover": "Hook"},
+        {"speaker": "narrator", "voiceover": "Payoff"},
+    ]
+    
+    info = enforce_series_cta(scenes, topic="Law 2: test", channel_id="chupchaap")
+    final_vo = scenes[-1]["voiceover"]
+    
+    # No Devanagari characters
+    assert not any("\u0900" <= ch <= "\u097f" for ch in final_vo)
+    # Romanized Hinglish words present
+    assert "ka yahi sach hai" in final_vo
+    assert "follow karo" in final_vo
+    assert "chupchaap" in final_vo

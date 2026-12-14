@@ -348,10 +348,17 @@ def _normalize_scenes(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         item.setdefault("action", "talk")
         item.setdefault("light", "day")
         item.setdefault("prompt", "")
+        item.setdefault("visual_description", "")
+        item.setdefault("setId", "")
         try:
             item["duration"] = max(1.0, float(item.get("duration") or 6.0))
         except (TypeError, ValueError):
             item["duration"] = 6.0
+        # Preserve complex nested objects if present
+        if "visual_insert" in sc and isinstance(sc["visual_insert"], dict):
+            item["visual_insert"] = dict(sc["visual_insert"])
+        if "scene_direction" in sc and isinstance(sc["scene_direction"], dict):
+            item["scene_direction"] = dict(sc["scene_direction"])
         out.append(item)
     return out
 

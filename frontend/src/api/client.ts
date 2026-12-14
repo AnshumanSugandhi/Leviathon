@@ -139,6 +139,8 @@ export interface StoryboardScene {
   light: string;
   prompt: string;
   duration: number;
+  visual_description?: string;
+  setId?: string;
   image_prompt?: string;
   visual_insert?: VisualInsert;
   scene_direction?: SceneDirection;

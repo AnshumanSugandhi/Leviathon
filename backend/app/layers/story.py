@@ -118,10 +118,17 @@ def enforce_series_cta(
         anchor_label = _episode_anchor_label(topic, title, chosen_hook) or f"Law {episode_number}"
         final = scenes[-1]
         vo = str(final.get("voiceover") or "").strip()
+        final_speaker = str(final.get("speaker") or "").strip().lower()
+        # Only attach CTA to narrator or bunty (protagonist), never to boss (antagonist)
+        allowed_speakers = {"narrator", "bunty"}
         suffix_parts: list[str] = []
         if vo and not _anchor_present(vo, episode_number):
             suffix_parts.append(f"{anchor_label} ka yahi sach hai.")
-        if resolved_cta.lower() not in vo.lower():
+        # Check if resolved CTA is already fully present (avoid double-append)
+        cta_already_present = resolved_cta.lower() in vo.lower()
+        # Also check for any unresolved {next_num} placeholder leakage
+        has_raw_placeholder = "{next_num}" in vo
+        if not cta_already_present and not has_raw_placeholder and final_speaker in allowed_speakers:
             suffix_parts.append(resolved_cta)
         if suffix_parts:
             final["voiceover"] = (vo + " " if vo else "") + " ".join(suffix_parts)
