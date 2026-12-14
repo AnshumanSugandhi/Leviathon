@@ -177,6 +177,10 @@ export interface BlueprintShot {
   actors: BlueprintActor[];
   sfx?: string[];
   beat_note?: string;
+  /** Per-shot kinetic on-screen headline (renders even on silent shots with 0 words). */
+  on_screen_text?: string;
+  text_animation?: string;
+  text_position?: string;
   hud_badge?: BlueprintHudBadge | null;
   visual_insert?: VisualInsert;
   scene_direction?: SceneDirection;

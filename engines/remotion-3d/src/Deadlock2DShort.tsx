@@ -4,6 +4,7 @@ import {
   Img,
   getStaticFiles,
   interpolate,
+  spring,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
@@ -61,6 +62,242 @@ function kenBurnsTransform(shot: OrderedShot, frame: number): string {
       return `scale(1.16) translateX(${interpolate(frame, [shot.a, shot.b], [-2.2, 2.2], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })}%)`;
   }
 }
+
+type KineticTextAnimation = "typewriter" | "bold_bounce" | "hype_pop" | "glitch" | "fade_slide" | "none";
+
+const KINETIC_ACCENT_CYAN = "#22D3EE";
+const KINETIC_ACCENT_GOLD = "#FACC15";
+
+const KineticOnScreenText: React.FC<{
+  text?: string;
+  animation?: string;
+  position?: "top" | "center" | string;
+  shotStartFrame: number;
+  shotDurationFrames: number;
+  fontFamily?: string;
+}> = ({ text, animation, position, shotStartFrame, shotDurationFrames, fontFamily }) => {
+  const frame = useCurrentFrame();
+  const { fps, height } = useVideoConfig();
+  const rawText = (text || "").trim();
+  if (!rawText) return null;
+
+  const fpsSafe = fps || 30;
+  const localFrame = Math.max(0, frame - shotStartFrame);
+  const anim: KineticTextAnimation = (
+    ["typewriter", "bold_bounce", "hype_pop", "glitch", "fade_slide", "none"] as const
+  ).includes((animation || "") as KineticTextAnimation)
+    ? (animation as KineticTextAnimation)
+    : "bold_bounce";
+  const isCenter = position === "center";
+  const scaleByHeight = Math.max(0.5, Math.min(1.15, (height || 1920) / 1920));
+  const fontSize = Math.round(
+    (rawText.length <= 18 ? 84 : rawText.length <= 28 ? 72 : rawText.length <= 40 ? 62 : 52) * scaleByHeight
+  );
+
+  const exitOpacity =
+    shotDurationFrames > 12
+      ? interpolate(
+          localFrame,
+          [shotDurationFrames - 7, shotDurationFrames - 1],
+          [1, 0],
+          { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+        )
+      : 1;
+
+  const bounceSpring = spring({
+    frame: localFrame,
+    fps: fpsSafe,
+    config: { damping: 11, stiffness: 190, mass: 0.85 },
+  });
+  const bounceScale = interpolate(bounceSpring, [0, 0.55, 0.8, 1], [0.65, 1.08, 0.97, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const underlineScale = spring({
+    frame: Math.max(0, localFrame - 4),
+    fps: fpsSafe,
+    config: { damping: 16, stiffness: 160, mass: 0.7 },
+  });
+
+  const fadeProgress = spring({
+    frame: localFrame,
+    fps: fpsSafe,
+    config: { damping: 20, stiffness: 120, mass: 0.8 },
+  });
+  const fadeOpacity = interpolate(fadeProgress, [0, 1], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const fadeTranslateY = interpolate(fadeProgress, [0, 1], [36, 0], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+
+  const typewriterCount = Math.min(rawText.length, Math.floor(localFrame * 0.85) + 1);
+  const typewriterText = rawText.slice(0, typewriterCount);
+  const cursorVisible = Math.floor(localFrame / 8) % 2 === 0;
+  const cursorColor = Math.floor(localFrame / 8) % 2 === 0 ? KINETIC_ACCENT_CYAN : KINETIC_ACCENT_GOLD;
+
+  const glitchBurst =
+    localFrame < 30
+      ? Math.max(0, 1 - localFrame / 30)
+      : localFrame % 54 < 5
+        ? 0.35
+        : localFrame % 54 < 9
+          ? 0.18
+          : 0;
+  const glitchJitterX =
+    glitchBurst > 0
+      ? Math.sin(localFrame * 2.7) * 9 * glitchBurst + (localFrame % 3 === 0 ? 4 * glitchBurst : -3 * glitchBurst)
+      : 0;
+  const glitchOffset = Math.round(7 * glitchBurst);
+
+  const baseTextStyle: React.CSSProperties = {
+    fontFamily: `"${fontFamily || "Poppins ExtraBold"}", "Poppins ExtraBold", "Noto Sans Devanagari", Inter, system-ui, sans-serif`,
+    fontWeight: 900,
+    fontSize,
+    lineHeight: 1.12,
+    letterSpacing: 0.5,
+    textTransform: "uppercase",
+    color: "#FFFFFF",
+    WebkitTextStroke: "2px rgba(0,0,0,0.9)",
+    textShadow: "0 6px 0 rgba(0,0,0,0.85), 0 14px 34px rgba(0,0,0,0.9)",
+    wordBreak: "break-word",
+  };
+
+  let content: React.ReactNode = rawText;
+  let overlayOpacity = exitOpacity;
+  let overlayTransform: string | undefined;
+
+  if (anim === "typewriter") {
+    content = (
+      <>
+        {typewriterText}
+        <span style={{ color: cursorColor, opacity: cursorVisible ? 1 : 0 }}>▌</span>
+      </>
+    );
+  } else if (anim === "bold_bounce") {
+    overlayTransform = `scale(${bounceScale})`;
+    content = (
+      <>
+        {rawText}
+        <div
+          style={{
+            height: 8,
+            marginTop: 14,
+            borderRadius: 999,
+            background: `linear-gradient(90deg, ${KINETIC_ACCENT_CYAN}, ${KINETIC_ACCENT_GOLD})`,
+            boxShadow: `0 0 18px ${KINETIC_ACCENT_GOLD}AA, 0 0 34px ${KINETIC_ACCENT_CYAN}66`,
+            transform: `scaleX(${Math.max(0, Math.min(1, underlineScale))})`,
+            transformOrigin: "center",
+          }}
+        />
+      </>
+    );
+  } else if (anim === "hype_pop") {
+    content = rawText.split(/\s+/).filter(Boolean).map((word, idx) => {
+      const wordSpring = spring({
+        frame: Math.max(0, localFrame - idx * 4),
+        fps: fpsSafe,
+        config: { damping: 13, stiffness: 210, mass: 0.7 },
+      });
+      const wordScale = interpolate(wordSpring, [0, 1], [1.35, 1], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
+      const wordRotate = interpolate(wordSpring, [0, 1], [idx % 2 === 0 ? 3 : -3, 0], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
+      const wordOpacity = interpolate(wordSpring, [0, 0.4, 1], [0, 1, 1], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
+      return (
+        <span
+          key={`${idx}-${word}`}
+          style={{
+            display: "inline-block",
+            marginRight: idx === 0 ? 0 : "0.28em",
+            transform: `scale(${wordScale}) rotate(${wordRotate}deg)`,
+            opacity: wordOpacity,
+          }}
+        >
+          {word}
+        </span>
+      );
+    });
+  } else if (anim === "glitch") {
+    overlayTransform = `translateX(${glitchJitterX}px) skewX(${glitchBurst * 2.2}deg)`;
+    content = (
+      <span style={{ position: "relative", display: "inline-block" }}>
+        <span
+          aria-hidden
+          style={{
+            position: "absolute",
+            inset: 0,
+            color: KINETIC_ACCENT_CYAN,
+            opacity: glitchBurst * 0.9,
+            transform: `translateX(${-glitchOffset}px)`,
+            pointerEvents: "none",
+          }}
+        >
+          {rawText}
+        </span>
+        <span
+          aria-hidden
+          style={{
+            position: "absolute",
+            inset: 0,
+            color: "#DC2626",
+            opacity: glitchBurst * 0.85,
+            transform: `translateX(${glitchOffset}px)`,
+            pointerEvents: "none",
+          }}
+        >
+          {rawText}
+        </span>
+        <span style={{ position: "relative" }}>{rawText}</span>
+      </span>
+    );
+  } else if (anim === "fade_slide") {
+    overlayOpacity = exitOpacity * fadeOpacity;
+    overlayTransform = `translateY(${fadeTranslateY}px)`;
+  }
+
+  return (
+    <AbsoluteFill
+      style={{
+        pointerEvents: "none",
+        display: "flex",
+        justifyContent: "center",
+        alignItems: isCenter ? "center" : "flex-start",
+        paddingTop: isCenter ? 0 : Math.round(120 * scaleByHeight),
+        paddingBottom: isCenter ? Math.round(260 * scaleByHeight) : 0,
+        paddingLeft: 64,
+        paddingRight: 64,
+        boxSizing: "border-box",
+      }}
+    >
+      <div
+        style={{
+          maxWidth: 880,
+          textAlign: "center",
+          background: "rgba(7, 10, 18, 0.78)",
+          border: `3px solid ${KINETIC_ACCENT_GOLD}`,
+          borderRadius: 24,
+          padding: "26px 34px",
+          boxShadow: "0 18px 48px rgba(0,0,0,0.75), inset 0 0 0 2px rgba(255,255,255,0.08)",
+          opacity: overlayOpacity,
+          transform: overlayTransform,
+          ...baseTextStyle,
+        }}
+      >
+        {content}
+      </div>
+    </AbsoluteFill>
+  );
+};
 
 export const Deadlock2DShort: React.FC<EpisodeProps> = ({ blueprint, words, captionConfig, fxConfig }) => {
   const frame = useCurrentFrame();
@@ -185,6 +422,16 @@ export const Deadlock2DShort: React.FC<EpisodeProps> = ({ blueprint, words, capt
         <AbsoluteFill style={{ pointerEvents: "none", background: "#FFFFFF", opacity: flashOpacity }} />
       )}
 
+      <KineticOnScreenText
+        text={activeShot.on_screen_text}
+        animation={activeShot.text_animation}
+        position={activeShot.text_position}
+        shotStartFrame={activeShot.a}
+        shotDurationFrames={Math.max(1, activeShot.b - activeShot.a)}
+        fontFamily={cap.fontFamily}
+      />
+
+      {/* CaptionBar springs the active spoken word (scale 1.0 -> 1.12) via remotion spring. */}
       {cap.enabled && <CaptionBar words={words || []} nowSec={nowSec} config={cap} height={height} />}
     </AbsoluteFill>
   );

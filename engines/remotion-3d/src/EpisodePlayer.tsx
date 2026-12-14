@@ -4,6 +4,7 @@ import {
   continueRender,
   delayRender,
   getStaticFiles,
+  interpolate,
   spring,
   staticFile,
   useCurrentFrame,
@@ -398,6 +399,8 @@ export const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config:
     outlineWidth,
     wordsPerLine,
   } = config;
+  const captionFrame = useCurrentFrame();
+  const { fps: captionFps } = useVideoConfig();
   if (!words || words.length === 0) return null;
 
   let activeIdx = -1;
@@ -456,8 +459,21 @@ export const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config:
   const family = `"${fontFamily || "Poppins ExtraBold"}", "Poppins ExtraBold", Inter, "Arial Black", system-ui, sans-serif`;
   const transform = uppercase === false ? "none" : "uppercase";
   const strokePx = Math.max(0, Math.min(10, Math.round((outlineWidth ?? 4) * heightScale)));
-  // Hype pop: the active word briefly overshoots so cuts land with a punch (bold = Bounce/Hype).
-  const pop = isBold ? 1 + 0.14 * Math.max(0, 1 - Math.abs(nowSec - words[activeIdx].s) * 6) : 0;
+  // Active-word spring pop: the spoken word springs 1.0 -> 1.12 (overshoot) then settles,
+  // so bottom captions (incl. Deadlock2DShort) feel punchy instead of flat.
+  const framesSinceActive = Math.max(
+    0,
+    captionFrame - Math.round(words[activeIdx].s * (captionFps || 30))
+  );
+  const activeSpring = spring({
+    frame: Math.max(0, framesSinceActive),
+    fps: captionFps || 30,
+    config: { damping: 14, stiffness: 200, mass: 0.6 },
+  });
+  const activeWordScale = interpolate(activeSpring, [0, 0.5, 1], [1, 1.12, 1.05], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
 
   return (
     <div
@@ -498,6 +514,8 @@ export const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config:
               <span
                 key={`${chunkStart + idx}-${w.w}`}
                 style={{
+                  display: "inline-block",
+                  transform: isCurrent ? `scale(${activeWordScale})` : undefined,
                   fontFamily: family,
                   fontWeight: 800,
                   fontSize: baseFont,
@@ -526,13 +544,13 @@ export const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config:
                 display: "inline-block",
                 fontFamily: family,
                 fontWeight: isMinimal ? 700 : 900,
-                fontSize: isCurrent ? baseFont + 4 : baseFont,
+                fontSize: baseFont,
                 lineHeight: 1.15,
                 textTransform: isMinimal && uppercase === false ? "none" : transform,
                 letterSpacing: isBold ? "1px" : 0,
                 color: isCurrent ? highlightColor : isMinimal ? "rgba(255,255,255,0.94)" : "#FFFFFF",
                 padding: isCurrent && style === "pill" ? "0 4px" : 0,
-                transform: isCurrent && pop > 0 ? `scale(${1 + pop})` : undefined,
+                transform: isCurrent ? `scale(${activeWordScale})` : undefined,
                 WebkitTextStroke: strokePx === 0 || isMinimal ? "0" : `${strokePx}px #0B0D14`,
                 textShadow: isBold
                   ? "0 10px 26px rgba(0,0,0,0.95)"

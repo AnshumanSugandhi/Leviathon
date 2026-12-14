@@ -237,3 +237,79 @@ def test_action_filtering_invalid_actions() -> None:
     assert "invalid_action_xyz" not in actor["actions"]
     assert actor["actions"] == ["talk", "pointing"]
     assert actor["action"] == "talk"
+
+
+def test_on_screen_text_survives_validation_and_props(tmp_path, monkeypatch) -> None:
+    """Per-shot kinetic text survives validate_blueprint and serializes into remotion_props.json."""
+    import json
+
+    from backend.app.engines.remotion_3d import renderer
+
+    words = _build_words()
+    cast = [{"id": "bunty", "name": "Bunty", "role": "protagonist", "outfit_style": "tshirt", "outfit_color": "#3B82F6", "accent_color": "#60A5FA", "hair_style": "short", "hair_color": "#1F2937", "hat": "none", "accessories": [], "voice_id": "default", "scale": 1.0}]
+    base_shot = {
+        "set_id": "office_interior",
+        "light": "day",
+        "camera_preset": "medium_two_shot",
+        "actors": [{"cast_id": "bunty", "anchor": "conference_table", "expression": "neutral", "action": "talk", "facing": "camera"}],
+        "sfx": [],
+        "beat_note": "",
+    }
+    bp_input = {
+        "title": "Kinetic Text Test",
+        "set_id": "office_interior",
+        "cast": cast,
+        "shots": [
+            {
+                **base_shot,
+                "id": "shot_01",
+                "on_screen_text": "SECOND 1 -> INTERNET: READ",
+                "text_animation": "glitch",
+                "text_position": "center",
+            },
+            {
+                **base_shot,
+                "id": "shot_02",
+                "text_animation": "bogus_animation",
+                "text_position": "bottom",
+            },
+        ],
+    }
+
+    bp = validate_blueprint(bp_input, total_duration=6.0, words=words, scene_windows=[])
+    shots = bp["shots"]
+    assert len(shots) == 2
+    assert shots[0]["on_screen_text"] == "SECOND 1 -> INTERNET: READ"
+    assert shots[0]["text_animation"] == "glitch"
+    assert shots[0]["text_position"] == "center"
+    # Invalid animation/position fall back to defaults; missing text stays empty.
+    assert shots[1]["on_screen_text"] == ""
+    assert shots[1]["text_animation"] == "bold_bounce"
+    assert shots[1]["text_position"] == "top"
+
+    # Scene-window (1-to-1) path also carries the fields from the matched raw shot.
+    windows = build_scene_windows({"scenes": SCENES}, total_duration=TOTAL_DURATION)
+    bp_scene_input = {
+        "title": "Kinetic Text Scene Test",
+        "set_id": "office_interior",
+        "cast": cast,
+        "shots": [{**base_shot, "id": "shot_01", "on_screen_text": "SIGNAL LOST", "text_animation": "typewriter", "text_position": "top"}],
+    }
+    bp_scene = validate_blueprint(bp_scene_input, total_duration=TOTAL_DURATION, words=words, scene_windows=windows)
+    assert bp_scene["shots"][0]["on_screen_text"] == "SIGNAL LOST"
+    assert bp_scene["shots"][0]["text_animation"] == "typewriter"
+    assert bp_scene["shots"][0]["text_position"] == "top"
+    # A raw shot reused for later windows must not duplicate its headline.
+    assert bp_scene["shots"][1]["on_screen_text"] == ""
+
+    # Serialize into remotion_props.json (silent shot: no words, text must still ship).
+    monkeypatch.setattr(renderer, "_mix_audio", lambda *args, **kwargs: None)
+    props_file = renderer._write_props(bp, [], tmp_path)
+    props = json.loads(props_file.read_text(encoding="utf-8"))
+    prop_shots = props["blueprint"]["shots"]
+    assert prop_shots[0]["on_screen_text"] == "SECOND 1 -> INTERNET: READ"
+    assert prop_shots[0]["text_animation"] == "glitch"
+    assert prop_shots[0]["text_position"] == "center"
+    assert prop_shots[1]["on_screen_text"] == ""
+    assert prop_shots[1]["text_animation"] == "bold_bounce"
+    assert prop_shots[1]["text_position"] == "top"

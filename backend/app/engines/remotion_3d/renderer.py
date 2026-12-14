@@ -32,7 +32,9 @@ from .schema import (
     DEFAULT_ASPECT_RATIO,
     merge_cast_roster,
     normalize_aspect_ratio,
+    normalize_blueprint_shot_text,
     normalize_episode_aspect_ratio,
+    normalize_shot_text_fields,
 )
 
 QUALITY_SCALES = {"draft": settings.draft_scale, "hd": settings.hd_scale}
@@ -416,6 +418,9 @@ def _write_props(
 ) -> Path:
     """Write remotion_props.json + mix.wav from a validated blueprint and word timeline."""
     blueprint = _with_persisted_cast(blueprint)
+    # Guarantee per-shot kinetic text fields are present/clean in props even for
+    # hand-edited blueprints that bypassed validate_blueprint.
+    blueprint = normalize_blueprint_shot_text(blueprint)
     # aspectRatio is authoritative for Root.calculateMetadata; keep blueprint.aspect in sync.
     resolved_aspect = normalize_aspect_ratio(
         aspect_ratio or blueprint.get("aspectRatio") or blueprint.get("aspect"),
@@ -645,6 +650,7 @@ def save_episode_blueprint(
 ) -> Path:
     """Persist a re-synced blueprint to episode.json + remotion_props.json (keeps caption/FX styles)."""
     job_dir = Path(job_dir)
+    blueprint = normalize_blueprint_shot_text(blueprint)
     if aspect_ratio:
         blueprint = {**blueprint, "aspect": normalize_aspect_ratio(aspect_ratio or blueprint.get("aspect"))}
     (job_dir / "episode.json").write_text(
@@ -686,6 +692,7 @@ def render_blueprint(
             blueprint, list(voiceovers or []), probed_dur, aligner=aligner,
         )
     blueprint = _with_persisted_cast(blueprint)
+    blueprint = normalize_blueprint_shot_text(blueprint)
     if aspect_ratio:
         blueprint = {**blueprint, "aspect": normalize_aspect_ratio(aspect_ratio or blueprint.get("aspect"))}
     fps = max(1, int(blueprint.get("fps") or 30))
@@ -760,8 +767,9 @@ def render_from_props(
     if resolved_vrm == "2d_frames":
         stamp_frame_sources(props, job_dir)
         blueprint = props.get("blueprint") or blueprint
-    merged_blueprint = _with_persisted_cast(blueprint)
-    if merged_blueprint is not blueprint or quality_changed or aspect_changed or vrm_changed or resolved_vrm == "2d_frames":
+    merged_blueprint = normalize_blueprint_shot_text(_with_persisted_cast(blueprint))
+    kinetic_changed = merged_blueprint.get("shots") != blueprint.get("shots")
+    if merged_blueprint is not blueprint or kinetic_changed or quality_changed or aspect_changed or vrm_changed or resolved_vrm == "2d_frames":
         blueprint = merged_blueprint
         if blueprint.get("aspect") != resolved_aspect:
             blueprint = {**blueprint, "aspect": resolved_aspect}
@@ -977,7 +985,7 @@ def render_still_frame(
     concurrency: int = 1,
 ) -> Path:
     """Render a single frame PNG of any episode/shot blueprint via `npx remotion still`."""
-    blueprint = _with_persisted_cast(blueprint)
+    blueprint = normalize_blueprint_shot_text(_with_persisted_cast(blueprint))
     proj_dir = settings.remotion_dir.resolve()
     if not (proj_dir / "node_modules").is_dir():
         raise RuntimeError(
@@ -1092,6 +1100,7 @@ def prop_preview_blueprint(key: str) -> dict[str, Any]:
         "sfx": [],
         "beat_note": f"prop preview: {prop_key}",
         "hud_badge": None,
+        **normalize_shot_text_fields(),
     }
     return {
         "title": f"Prop: {prop_key}",

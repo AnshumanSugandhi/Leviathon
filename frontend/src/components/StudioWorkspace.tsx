@@ -109,6 +109,20 @@ const CAPTION_COLORS: Array<{ hex: string; label: string }> = [
 
 const CAPTION_SAMPLE = ["BUNTY", "NE", "KAHA"];
 
+export const TEXT_ANIMATION_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: "bold_bounce", label: "Bold Bounce" },
+  { id: "typewriter", label: "Typewriter" },
+  { id: "hype_pop", label: "Hype Pop" },
+  { id: "glitch", label: "Glitch" },
+  { id: "fade_slide", label: "Fade Slide" },
+  { id: "none", label: "None" },
+];
+
+export const TEXT_POSITION_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: "top", label: "Top" },
+  { id: "center", label: "Center" },
+];
+
 /** Vertical placement shared by the mini preview and (identically) the burned-in CaptionBar. */
 function captionPlacement(cfg: CaptionConfig): React.CSSProperties {
   if (cfg.position === "top") return { top: `${cfg.bottomPct}%` };
@@ -1898,6 +1912,27 @@ export const StudioWorkspace: React.FC<Props> = ({
       return { ...prev, shots };
     });
     setBlueprintDirty(true);
+  };
+
+  /** Persist a discrete shot patch (kinetic text animation/position, text on blur) via saveBlueprint. */
+  const persistShotPatch = async (shotIdx: number, patch: Partial<BlueprintShot>) => {
+    if (!blueprint) return;
+    const nextBp: EpisodeBlueprint = {
+      ...blueprint,
+      shots: blueprint.shots.map((s, i) => (i === shotIdx ? { ...s, ...patch } : s)),
+    };
+    setBlueprint(nextBp);
+    setBlueprintDirty(true);
+    const jid = activeJob?.id || studioJobId;
+    if (!jid) return;
+    try {
+      const res = await api.saveBlueprint(jid, nextBp);
+      setBlueprint(res.blueprint || nextBp);
+      setBlueprintDirty(false);
+      onRefreshJobs?.();
+    } catch (e) {
+      notify(`Shot text kept locally; server save failed: ${String(e)}`, "err");
+    }
   };
 
   const commitShotTiming = async (shotIdx: number, startRaw: string, endRaw: string) => {
@@ -4270,6 +4305,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                           </div>
                           <div className="row" style={{ gap: 6, flexShrink: 0 }}>
                             {shot.hud_badge && <Pill tone="warn">HUD</Pill>}
+                            {shot.on_screen_text && <Pill tone="accent">TXT</Pill>}
                             {shot.impact_kick && <Pill tone="accent">Impact</Pill>}
                             {shot.flash_at_start && <Pill>Flash</Pill>}
                           </div>
@@ -4418,6 +4454,77 @@ export const StudioWorkspace: React.FC<Props> = ({
                             </span>
                           </div>
                         )}
+
+                        {/* Per-shot kinetic on-screen text: headline card overlay, works even on silent shots. */}
+                        <div
+                          style={{
+                            marginBottom: 10,
+                            padding: "10px 12px",
+                            borderRadius: 8,
+                            border: "1px solid var(--line)",
+                            background: "var(--muted)",
+                          }}
+                        >
+                          <label className="tiny">On-Screen Text</label>
+                          <input
+                            type="text"
+                            style={{ width: "100%", marginTop: 4 }}
+                            value={shot.on_screen_text || ""}
+                            placeholder="SECOND 1 -> INTERNET: READ"
+                            maxLength={120}
+                            aria-label="On-Screen Text"
+                            onChange={(e) => updateShot(sIdx, { on_screen_text: e.target.value })}
+                            onBlur={(e) => void persistShotPatch(sIdx, { on_screen_text: e.currentTarget.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") e.currentTarget.blur();
+                            }}
+                          />
+                          <div className="row" style={{ gap: 10, flexWrap: "wrap", marginTop: 8, alignItems: "flex-end" }}>
+                            <div style={{ flex: "1 1 180px" }}>
+                              <label className="tiny">Text Animation</label>
+                              <select
+                                value={shot.text_animation || "bold_bounce"}
+                                aria-label="Text Animation"
+                                onChange={(e) => void persistShotPatch(sIdx, { text_animation: e.target.value })}
+                              >
+                                {TEXT_ANIMATION_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="tiny">Position</label>
+                              <div className="row" style={{ gap: 6, marginTop: 4 }} role="group" aria-label="Text Position">
+                                {TEXT_POSITION_OPTIONS.map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    className={`chip${(shot.text_position || "top") === opt.id ? " active" : ""}`}
+                                    style={{ fontSize: 11, padding: "4px 9px" }}
+                                    aria-pressed={(shot.text_position || "top") === opt.id}
+                                    onClick={() => void persistShotPatch(sIdx, { text_position: opt.id })}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            {shot.on_screen_text && (
+                              <Pill tone="warn">
+                                {TEXT_ANIMATION_OPTIONS.find((o) => o.id === (shot.text_animation || "bold_bounce"))?.label ||
+                                  shot.text_animation ||
+                                  "Bold Bounce"}
+                                {" · "}
+                                {(shot.text_position || "top") === "center" ? "Center" : "Top"}
+                              </Pill>
+                            )}
+                          </div>
+                          <div className="tiny" style={{ marginTop: 6 }}>
+                            Bold status/headline card burned into this shot at render (2D Frames / Deadlock2DShort). Empty = hidden.
+                          </div>
+                        </div>
 
                         {is2dMode && (() => {
                           const frameInfo = jobFrames.find((f) => f.shot_index === sIdx) || jobFrames[sIdx];

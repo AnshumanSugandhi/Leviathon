@@ -37,6 +37,11 @@ LIGHTING_MODES = ("normal", "dim_amber", "blackout_flashlight", "red_alert")
 POV_ACTIONS = ("none", "hold_flashlight", "hold_phone", "hold_radio", "grab_handle", "reach_out")
 SPEAKER_ROLES = ("partner", "protagonist", "radio", "narrator")
 HUD_TONES = ("red", "amber", "cyan")
+TEXT_ANIMATIONS = ("typewriter", "bold_bounce", "hype_pop", "glitch", "fade_slide", "none")
+TEXT_POSITIONS = ("top", "center")
+DEFAULT_TEXT_ANIMATION = "bold_bounce"
+DEFAULT_TEXT_POSITION = "top"
+MAX_ON_SCREEN_TEXT_LEN = 120
 
 
 def get_available_props() -> list[str]:
@@ -74,6 +79,38 @@ def normalize_shot_props(raw_props: Any, max_props: int = 3) -> list[str]:
             if len(out) >= max_props:
                 break
     return out
+
+
+def normalize_shot_text_fields(shot: Any = None) -> dict[str, str]:
+    """Normalize per-shot on-screen kinetic text fields (silent shots may carry text with 0 words)."""
+    raw = shot if isinstance(shot, dict) else {}
+    text = str(raw.get("on_screen_text") or "").strip()[:MAX_ON_SCREEN_TEXT_LEN]
+    animation = str(raw.get("text_animation") or "").strip().lower()
+    if animation not in TEXT_ANIMATIONS:
+        animation = DEFAULT_TEXT_ANIMATION
+    position = str(raw.get("text_position") or "").strip().lower()
+    if position not in TEXT_POSITIONS:
+        position = DEFAULT_TEXT_POSITION
+    return {
+        "on_screen_text": text,
+        "text_animation": animation,
+        "text_position": position,
+    }
+
+
+def normalize_blueprint_shot_text(blueprint: Any) -> dict[str, Any]:
+    """Return a blueprint copy with every shot's kinetic text fields normalized."""
+    if not isinstance(blueprint, dict):
+        return blueprint
+    shots = blueprint.get("shots")
+    if not isinstance(shots, list):
+        return blueprint
+    normalized = [
+        {**shot, **normalize_shot_text_fields(shot)} if isinstance(shot, dict) else shot
+        for shot in shots
+    ]
+    return {**blueprint, "shots": normalized}
+
 
 ASSET_CATALOG = {
     "sets": {
@@ -129,6 +166,8 @@ ASSET_CATALOG = {
     "pov_actions": list(POV_ACTIONS),
     "speaker_roles": list(SPEAKER_ROLES),
     "hud_tones": list(HUD_TONES),
+    "text_animations": list(TEXT_ANIMATIONS),
+    "text_positions": list(TEXT_POSITIONS),
     "expressions": [
         "neutral", "smug", "proud", "curious", "worried", "nervous", "scared",
         "shocked", "panicked", "deadpan", "happy", "angry", "stern",
@@ -249,6 +288,9 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
                     },
                     "sfx": {"type": "ARRAY", "items": {"type": "STRING"}},
                     "beat_note": {"type": "STRING"},
+                    "on_screen_text": {"type": "STRING"},
+                    "text_animation": {"type": "STRING", "enum": ["typewriter", "bold_bounce", "hype_pop", "glitch", "fade_slide", "none"]},
+                    "text_position": {"type": "STRING", "enum": ["top", "center"]},
                     "hud_badge": {
                         "type": "OBJECT",
                         "nullable": True,
@@ -789,6 +831,7 @@ def build_scene_shots(
             "dialogue": _scene_window_text(win),
             "start_sec": round(float(win.get("start_sec") or 0.0), 3),
             "end_sec": round(float(win.get("end_sec") or 0.0), 3),
+            **normalize_shot_text_fields(win),
         })
     return shots
 
@@ -1184,7 +1227,16 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             scene_direction = sd if sd else None
         else:
             scene_direction = None
-        
+
+        kinetic_text = (
+            normalize_shot_text_fields()
+            if reused_src
+            else normalize_shot_text_fields({
+                **(part or {}),
+                **{k: s[k] for k in ("on_screen_text", "text_animation", "text_position") if k in s},
+            })
+        )
+
         cleaned_shots.append({
             "id": str((part or s).get("id") or f"shot_{i+1:02d}")[:24],
             "a": start_f,
@@ -1208,6 +1260,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "hud_badge": raw_badge,
             "visual_insert": visual_insert,
             "scene_direction": scene_direction,
+            **kinetic_text,
             "_win_voiceover": (str(part.get("dialogue") or "") if part is not None else (str(win.get("voiceover") or "").strip() if win is not None else None)),
         })
         if part is not None:
@@ -1227,7 +1280,9 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "crowd_mode": "none",
             "actors": [{"cast_id": cast[0]["id"], "anchor": ASSET_CATALOG["sets"][default_set]["anchors"][0],
                         "expression": "neutral", "action": "talk", "actions": ["talk"], "facing": "camera"}],
-            "sfx": [], "beat_note": "Fallback shot", "hud_badge": None, "visual_insert": None, "scene_direction": None, "_win_voiceover": None,
+            "sfx": [], "beat_note": "Fallback shot", "hud_badge": None, "visual_insert": None, "scene_direction": None,
+            **normalize_shot_text_fields(),
+            "_win_voiceover": None,
         }]
     cleaned_shots.sort(key=lambda x: x["a"])
     cleaned_shots[0]["a"] = 0

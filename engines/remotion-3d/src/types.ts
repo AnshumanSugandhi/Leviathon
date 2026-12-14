@@ -92,6 +92,9 @@ export interface HudBadge {
 
 export type VisualInsertType = "whatsapp_chat" | "notification" | "checklist_card" | "law_card";
 
+export type TextAnimation = "typewriter" | "bold_bounce" | "hype_pop" | "glitch" | "fade_slide" | "none";
+export type TextPosition = "top" | "center";
+
 export interface VisualInsert {
   type: VisualInsertType;
   title: string;
@@ -121,6 +124,10 @@ export interface ShotSpec {
   sfx: string[];
   beat_note: string;
   hud_badge?: HudBadge | null;
+  /** Per-shot kinetic on-screen headline card (renders even on silent shots with 0 words). */
+  on_screen_text?: string;
+  text_animation?: TextAnimation | string;
+  text_position?: TextPosition | "top" | "center";
   /** 2D Frames mode: still image for this shot, relative to Remotion's public/ (set by backend). */
   frame_src?: string | null;
   lighting_mode?: LightingMode;
@@ -131,6 +138,8 @@ export interface ShotSpec {
   visual_insert?: VisualInsert;
   scene_direction?: SceneDirection;
 }
+
+export type Shot = ShotSpec;
 
 export interface SceneDirection {
   set?: string;
