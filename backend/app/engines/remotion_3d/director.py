@@ -13,6 +13,7 @@ from .schema import (
     OPEN_WALK_ANCHORS,
     build_scene_windows,
     get_available_props,
+    lint_and_repair_storyboard,
     normalize_director_score,
     normalize_shot_props,
     validate_blueprint,
@@ -366,6 +367,12 @@ MOTION HUD BADGES (hud_badge):
 14. Optionally include a `props` array (0 to 3 items max per shot from catalog `props`) to enrich the frame without clutter:
     - `indian_street_view` beats: e.g. `["scooter", "auto_rickshaw", "chai_cup"]`
     - `office_interior` beats: e.g. `["laptop", "coffee_mug", "stack_of_files"]` or `["briefcase"]`
+
+SPEAKER-IN-FRAME, STACKING & CAMERA-VARIETY GUARDS (v2):
+15. SPEAKER-IN-FRAME GUARD: The speaking character (that scene's exact `speaker`) MUST be present in that shot's `actors` AND framed by the camera. Never leave the speaker off-camera or behind a `closeup_eyes` aimed at another actor. If an actor list would miss the speaker, put the speaker in the active (lead) slot instead and use a `medium_two_shot` (two actors) or a medium framing (solo) that visibly includes them.
+16. NO STACKED ACTORS / NAMETAGS: Never repeat the same character twice in one shot's `actors`, and never stack two actors on the same screen slot. Keep at least a clear horizontal gap between actor slots (use distinct anchors / left-right slots) so nametags never sit on the same head.
+17. CAMERA VARIETY: Never use the exact same `camera_preset` on 3+ consecutive shots. Vary the middle shot (e.g. `establishing_wide` -> `medium_two_shot` -> `closeup_eyes` -> `tracking_side` -> `low_hero`).
+18. 2D MODE (`deadlock_2d` / `Deadlock2DShort`): Keep exactly one shot per user beat (never merge, drop, or invent beats) and give every blank shot a concise `on_screen_text` headline of at most 6 words (a punchy hook or stat from that beat).
 """
     raw, model, provider, tokens = call_json_llm(
         layer="director",
@@ -391,6 +398,7 @@ MOTION HUD BADGES (hud_badge):
         if director_score:
             raw["director_score"] = normalize_director_score(director_score)
         _apply_director_variety(raw, scenes, scene_windows, chosen_set, chosen_light)
+        lint_and_repair_storyboard(raw, scene_windows=scene_windows, script=script)
     blueprint = validate_blueprint(
         raw,
         total_duration=total_duration,

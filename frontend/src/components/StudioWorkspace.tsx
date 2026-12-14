@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { EnginePreviewCard, type EngineMeta } from "./EnginePreviewCard";
 import {
@@ -16,11 +16,15 @@ import {
   type ChannelPresetsMap,
   type DirectorScore,
   type EpisodeBlueprint,
+  type FarmSnapshot,
   type HookOption,
+  type HumanizeResult,
+  type ScoredHook,
   type InstagramQueueItem,
   type JobClipInfo,
   type JobFrameInfo,
   type PublishPack,
+  type RenderQueueItem,
   type SkillItem,
   type StoryboardScene,
   type StudioJob,
@@ -32,6 +36,7 @@ import { PublishModal } from "./PublishModal";
 import { AssetPreviewPicker, type ShotComposition } from "./AssetPreviewPicker";
 import { DEFAULT_SCORE, DirectorScoreCard } from "./DirectorScoreCard";
 import { ShotPreviewStage } from "./ShotPreviewStage";
+import { RenderFarmDrawer, farmSummary } from "./RenderFarmDrawer";
 import { useStudio } from "../context/StudioContext";
 import { requestDesktopNotificationPermission } from "../utils/soundAlerts";
 import {
@@ -497,6 +502,10 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [showMoreAgents, setShowMoreAgents] = useState(false);
   const [localSkills, setLocalSkills] = useState<string[]>([...DEFAULT_ON_AGENT_IDS]);
   const [hooks, setHooks] = useState<HookOption[]>([]);
+  const [scoredHooks, setScoredHooks] = useState<ScoredHook[]>([]);
+  const [showScoredHooks, setShowScoredHooks] = useState(false);
+  const [humanizeResult, setHumanizeResult] = useState<HumanizeResult | null>(null);
+  const [showHumanize, setShowHumanize] = useState(false);
   const [chosenHook, setChosenHook] = useState("");
   const [scriptTitle, setScriptTitle] = useState("");
   const [scenes, setScenes] = useState<StoryboardScene[]>([]);
@@ -643,6 +652,72 @@ export const StudioWorkspace: React.FC<Props> = ({
 
   // Busy flags & UI toggles
   const [busyAction, setBusyAction] = useState<string>("");
+
+  // Multi-VM render farm (Kanban per-VM queues; polling only while queued/running)
+  const [farmSnapshot, setFarmSnapshot] = useState<FarmSnapshot>({ workers: [], items: [] });
+  const [farmOpen, setFarmOpen] = useState(false);
+  const refreshFarm = useCallback(async () => {
+    try {
+      setFarmSnapshot(await api.getFarm());
+    } catch {
+      /* farm endpoint down — keep last snapshot, next active poll retries */
+    }
+  }, []);
+  useEffect(() => {
+    void refreshFarm();
+  }, [refreshFarm]);
+  const farmHasActive = farmSnapshot.items.some((i) => i.status === "queued" || i.status === "running");
+  useEffect(() => {
+    if (!farmHasActive) return;
+    const timer = window.setInterval(() => void refreshFarm(), 3000);
+    return () => window.clearInterval(timer);
+  }, [farmHasActive, refreshFarm]);
+
+  // Two-lane background render queue (colab/local); pill stays visible in the header.
+  // Polls every 3s only while something is queued/running, then stops when idle.
+  const [renderQueueItems, setRenderQueueItems] = useState<RenderQueueItem[]>([]);
+  const [renderQueueOpen, setRenderQueueOpen] = useState(false);
+  const [renderQueueBusyId, setRenderQueueBusyId] = useState("");
+  const [queueRenderBusy, setQueueRenderBusy] = useState(false);
+  const refreshRenderQueue = useCallback(async () => {
+    try {
+      const res = await api.listRenderQueue();
+      setRenderQueueItems(res.items || []);
+      return res;
+    } catch {
+      return null;
+    }
+  }, []);
+  useEffect(() => {
+    void refreshRenderQueue();
+  }, [refreshRenderQueue]);
+  const renderQueueActive = renderQueueItems.some((i) => i.status === "queued" || i.status === "running");
+  const renderQueueRunningCount = renderQueueItems.filter((i) => i.status === "running").length;
+  const renderQueueQueuedCount = renderQueueItems.filter((i) => i.status === "queued").length;
+  useEffect(() => {
+    if (!renderQueueActive) return;
+    const timer = window.setInterval(() => void refreshRenderQueue(), 3000);
+    return () => window.clearInterval(timer);
+  }, [renderQueueActive, refreshRenderQueue]);
+  const handleRenderQueueItemAction = async (item: RenderQueueItem) => {
+    setRenderQueueBusyId(item.queue_id);
+    try {
+      await api.cancelRenderQueueItem(item.queue_id);
+      await refreshRenderQueue();
+      onRefreshJobs?.();
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setRenderQueueBusyId("");
+    }
+  };
+  const openRenderQueueJob = (item: RenderQueueItem) => {
+    setRenderQueueOpen(false);
+    if (!item.job_id || item.job_id === studioJobId) return;
+    const found = jobs.find((j) => j.id === item.job_id);
+    if (found) loadJobIntoStudio(found);
+    else setStudioJobId(item.job_id);
+  };
   const [directorScoreOpen, setDirectorScoreOpen] = useState(false);
   const [showAssetPicker, setShowAssetPicker] = useState(false);
 
@@ -1292,6 +1367,100 @@ export const StudioWorkspace: React.FC<Props> = ({
     } finally {
       setBusyAction("");
     }
+  };
+
+  const layer01SourceText = () =>
+    storyMode === "paste"
+      ? rawScript.trim() || verbalHook.trim() || topic.trim()
+      : scenes.length > 0
+        ? scenes.map((s) => s.voiceover || "").join("\n").trim()
+        : topic.trim() || rawScript.trim();
+
+  const handleScoredHooks = async () => {
+    const source = layer01SourceText();
+    if (!source) {
+      notify("Enter a topic or paste a draft script first.", "err");
+      return;
+    }
+    setBusyAction("scored_hooks");
+    try {
+      const res = await api.scoredHooks({
+        channel_id: channelId,
+        topic: source,
+        draft: source,
+        lang,
+        aspect: aspectRatio, aspect_ratio: aspectRatio,
+        skill_ids: activeSkills,
+        notes,
+      });
+      setScoredHooks(res.hooks || []);
+      setShowScoredHooks(true);
+      notify(`Generated ${(res.hooks || []).length} scored hooks. Click one to lock it as Beat #1.`, "ok");
+    } catch (e) {
+      notify(`5 Hooks failed: ${String(e)}`, "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleHumanizeScore = async () => {
+    const source = layer01SourceText();
+    if (!source) {
+      notify("Enter a topic, paste a script, or write storyboard scenes first.", "err");
+      return;
+    }
+    setBusyAction("humanize");
+    try {
+      const res = await api.humanizeScript({
+        channel_id: channelId,
+        script: source,
+        draft: source,
+        lang,
+      });
+      setHumanizeResult(res);
+      setShowHumanize(true);
+      notify(`Humanize score: ${res.score}/100`, res.score >= 80 ? "ok" : "err");
+    } catch (e) {
+      notify(`Humanize Score failed: ${String(e)}`, "err");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const applyHumanizedScript = () => {
+    const humanized = (humanizeResult?.humanized_script || "").trim();
+    if (!humanized) return;
+    const lines = humanized.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (storyMode === "paste" || scenes.length === 0) {
+      setRawScript(humanized);
+      notify("Humanized script applied to the script box.", "ok");
+      return;
+    }
+    const cleanLine = (l: string) => l.replace(/^\[[^\]]+\]\s*/, "").replace(/^[A-Za-z][\w ]{0,24}:\s*/, "").trim();
+    if (lines.length === scenes.length) {
+      setScenes((prev) => prev.map((s, i) => ({ ...s, voiceover: cleanLine(lines[i] || s.voiceover) })));
+    } else {
+      const per = Math.max(1, Math.ceil(lines.length / Math.max(1, scenes.length)));
+      setScenes((prev) =>
+        prev.map((s, i) => {
+          const chunk = lines.slice(i * per, i === prev.length - 1 ? undefined : (i + 1) * per).map(cleanLine).filter(Boolean);
+          return chunk.length ? { ...s, voiceover: chunk.join(" ") } : s;
+        }),
+      );
+    }
+    setScenesDirty(true);
+    notify("Applied humanized script to storyboard scenes.", "ok");
+  };
+
+  const lockScoredHook = (hook: ScoredHook) => {
+    const text = hook.hook || hook.text || "";
+    if (!text) return;
+    setChosenHook(text);
+    setVerbalHook(text);
+    if (scenes.length > 0) {
+      updateScene(0, { voiceover: text });
+    }
+    notify("Hook locked as Beat #1.", "ok");
   };
 
   const handleWriteStoryboard = async () => {
@@ -2182,6 +2351,81 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
   };
 
+  // Non-blocking farm render: enqueue and return immediately — never locks the
+  // sidebar/editor, so the user can keep switching/creating jobs while VMs render.
+  const handleQueueRenderOnFarm = async (workerId = "auto") => {
+    if (scenes.length === 0) {
+      notify("Write a storyboard in Layer 01 first.", "err");
+      return;
+    }
+    try {
+      const jid = await ensureDraftJob();
+      await persistScriptIfNeeded(jid);
+      const res = await api.enqueueFarm({
+        worker_id: workerId,
+        job_id: jid,
+        scale: quality === "draft" ? 0.5 : 1.0,
+        quality,
+        episode_title: scriptTitle || topic || "Untitled Short",
+        episode: blueprint || undefined,
+        aspect: aspectRatio,
+        aspect_ratio: aspectRatio,
+        visual_render_mode: visualRenderMode,
+        caption_config: caption,
+      });
+      void refreshFarm();
+      notify(`Queued on ${res.item.worker_id} — keep working, watch it in the Render Farm.`, "ok");
+    } catch (e) {
+      notify(String(e), "err");
+    }
+  };
+
+  // Non-blocking two-lane render: enqueue on the colab/local lane and return immediately,
+  // so the user can switch jobs and queue more renders while this one runs in the background.
+  const handleQueueRender = async () => {
+    if (scenes.length === 0) {
+      notify("Write a storyboard in Layer 01 first.", "err");
+      return;
+    }
+    requestDesktopNotificationPermission();
+    setQueueRenderBusy(true);
+    try {
+      const jid = await ensureDraftJob();
+      await persistScriptIfNeeded(jid);
+      const effectiveMode = showRemoteGpu ? renderMode : "auto";
+      const useRemote = effectiveMode === "colab" || effectiveMode === "kaggle" ? true : effectiveMode === "local" ? false : undefined;
+      const res = await api.enqueueRenderQueue({
+        job_id: jid,
+        episode: blueprint || undefined,
+        quality,
+        aspect: aspectRatio,
+        aspect_ratio: aspectRatio,
+        render_mode: effectiveMode,
+        visual_render_mode: visualRenderMode,
+        strict_gpu: showRemoteGpu ? strictGpu : undefined,
+        caption_config: caption,
+        use_remote: useRemote,
+        lane: useRemote === true ? "colab" : useRemote === false ? "local" : undefined,
+        episode_title: scriptTitle || topic || undefined,
+      });
+      const item = res.item;
+      if (item) {
+        setRenderQueueItems((prev) => [...prev.filter((i) => i.queue_id !== item.queue_id), item]);
+      }
+      setBlueprintDirty(false);
+      onRefreshJobs?.();
+      notify(
+        `Queued ${is2dMode ? "2D" : "3D"} render (${item?.lane === "colab" ? "T4" : "LOCAL"}) — switch jobs freely, it renders in the background.`,
+        "ok",
+      );
+      void refreshRenderQueue();
+    } catch (e) {
+      showJobPopup({ title: "Render Queue Failed", msg: String(e), kind: "err", layerTag: "Layer 03 · Render" });
+    } finally {
+      setQueueRenderBusy(false);
+    }
+  };
+
   // --- Layer 03: External Clips Stitcher + Direct Custom Video Upload
   const handleUploadExternalClips = async (files: FileList | File[]) => {
     const list = Array.from(files).filter((f) => /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(f.name));
@@ -2671,6 +2915,32 @@ export const StudioWorkspace: React.FC<Props> = ({
               {activeJob.status.toUpperCase()} · {activeJob.stage}
             </Pill>
           )}
+          <button
+            type="button"
+            className="pill accent"
+            onClick={() => {
+              setFarmOpen(true);
+              void refreshFarm();
+            }}
+            title="Open the multi-VM render farm board"
+            style={{ cursor: "pointer" }}
+          >
+            {farmSummary(farmSnapshot).label}
+          </button>
+          <button
+            type="button"
+            className="pill accent"
+            onClick={() => {
+              setRenderQueueOpen((o) => !o);
+              void refreshRenderQueue();
+            }}
+            title="Background render queue (colab/local lanes) — visible from every job"
+            style={{ cursor: "pointer" }}
+          >
+            {renderQueueRunningCount > 0 || renderQueueQueuedCount > 0
+              ? `Queue: ${renderQueueRunningCount} running · ${renderQueueQueuedCount} queued`
+              : "Render Queue"}
+          </button>
         </div>
 
         <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
@@ -3151,6 +3421,16 @@ export const StudioWorkspace: React.FC<Props> = ({
             </div>
             {storyMode === "topic" ? (
               <>
+                <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                  <Btn variant="ghost" sm onClick={handleScoredHooks} disabled={busyAction !== "" || isRunning}>
+                    {busyAction === "scored_hooks" ? <Spinner /> : "5 Hooks"}
+                  </Btn>
+                  <Btn variant="ghost" sm onClick={handleHumanizeScore} disabled={busyAction !== "" || isRunning}>
+                    {busyAction === "humanize" ? <Spinner /> : "Humanize Score"}
+                  </Btn>
+                  {humanizeResult && <Pill tone={humanizeResult.score >= 80 ? "ok" : "warn"}>{humanizeResult.score}/100</Pill>}
+                  {scoredHooks.length > 0 && <Pill tone="accent">{scoredHooks.length} scored hooks</Pill>}
+                </div>
                 <Field label="Episode topic / story idea">
                   <textarea
                     rows={3}
@@ -3221,6 +3501,17 @@ export const StudioWorkspace: React.FC<Props> = ({
                       <option value="hi">Hindi (Devanagari)</option>
                     </select>
                   </Field>
+                </div>
+
+                <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                  <Btn variant="ghost" sm onClick={handleScoredHooks} disabled={busyAction !== "" || isRunning}>
+                    {busyAction === "scored_hooks" ? <Spinner /> : "5 Hooks"}
+                  </Btn>
+                  <Btn variant="ghost" sm onClick={handleHumanizeScore} disabled={busyAction !== "" || isRunning}>
+                    {busyAction === "humanize" ? <Spinner /> : "Humanize Score"}
+                  </Btn>
+                  {humanizeResult && <Pill tone={humanizeResult.score >= 80 ? "ok" : "warn"}>{humanizeResult.score}/100</Pill>}
+                  {scoredHooks.length > 0 && <Pill tone="accent">{scoredHooks.length} scored hooks</Pill>}
                 </div>
 
                 <Field
@@ -3399,6 +3690,74 @@ export const StudioWorkspace: React.FC<Props> = ({
                   );
                 })}
               </div>
+            </Card>
+          )}
+
+          {showScoredHooks && scoredHooks.length > 0 && (
+            <Card title="5 Scored Hooks · Click one to lock as Beat #1">
+              <div className="hook-grid">
+                {scoredHooks.map((h, i) => {
+                  const text = h.hook || h.text || "";
+                  const selected = chosenHook === text;
+                  const ss = h.scores?.scroll_stop ?? h.scroll_stop ?? 0;
+                  const clarity = h.scores?.three_second_clarity ?? h.three_second_clarity ?? 0;
+                  const punch = h.scores?.spoken_punch ?? h.spoken_punch ?? 0;
+                  return (
+                    <button
+                      key={`${h.formula_id || h.formula || i}`}
+                      type="button"
+                      className={`hook-card ${selected ? "selected" : ""}`}
+                      onClick={() => lockScoredHook(h)}
+                    >
+                      <div className="row-between">
+                        <Pill tone={selected ? "accent" : undefined}>{h.formula || h.angle || `Hook ${i + 1}`}</Pill>
+                        <Pill tone={h.score >= 8 ? "ok" : h.score >= 6 ? "warn" : undefined}>{h.score}/10</Pill>
+                      </div>
+                      <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--text)" }}>{text}</div>
+                      <div className="tiny">
+                        Scroll-Stop {ss}/4 · 3-Second Clarity {clarity}/3 · Spoken Punch {punch}/3
+                      </div>
+                      {h.why_it_works && <div className="tiny">{h.why_it_works}</div>}
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
+
+          {showHumanize && humanizeResult && (
+            <Card
+              title="Humanize Score"
+              right={<Pill tone={humanizeResult.score >= 80 ? "ok" : "warn"}>{humanizeResult.score}/100</Pill>}
+            >
+              <div className="grid-2" style={{ marginBottom: 12 }}>
+                {(humanizeResult.checks || []).map((c) => (
+                  <div key={c.id || c.key || c.label || c.name} className="row-between" style={{ gap: 8 }}>
+                    <span className="tiny">{c.label || c.name || c.id || c.key}</span>
+                    <Pill tone={c.score >= 16 ? "ok" : c.score >= 10 ? "warn" : "err"}>
+                      {c.score}/{c.max_score || 20}
+                    </Pill>
+                    {(c.findings || []).length > 0 && <span className="tiny">{(c.findings || []).join(" ")}</span>}
+                  </div>
+                ))}
+              </div>
+              {(humanizeResult.flagged_details?.length ? humanizeResult.flagged_details.map((f) => f.text) : humanizeResult.flagged_lines || []).length > 0 && (
+                <div style={{ marginBottom: 12 }}>
+                  <div className="tiny" style={{ fontWeight: 700, marginBottom: 6 }}>Flagged lines</div>
+                  {(humanizeResult.flagged_details?.length ? humanizeResult.flagged_details.map((f) => f.text) : humanizeResult.flagged_lines || []).map((line, i) => (
+                    <div key={i} className="tiny" style={{ marginBottom: 4 }}>⚠ {line}</div>
+                  ))}
+                </div>
+              )}
+              {humanizeResult.humanized_script && (
+                <div>
+                  <div className="tiny" style={{ fontWeight: 700, marginBottom: 6 }}>Humanized script</div>
+                  <textarea rows={6} readOnly value={humanizeResult.humanized_script} style={{ width: "100%", marginBottom: 10 }} />
+                  <Btn variant="ok" sm onClick={applyHumanizedScript}>
+                    Apply Humanized Script
+                  </Btn>
+                </div>
+              )}
             </Card>
           )}
 
@@ -4939,10 +5298,20 @@ export const StudioWorkspace: React.FC<Props> = ({
               <Btn
                 variant="primary"
                 style={{ width: "100%" }}
-                onClick={handleRenderVideo}
-                disabled={isRunning || scenes.length === 0}
+                onClick={() => void handleQueueRender()}
+                disabled={queueRenderBusy || scenes.length === 0}
+                title="Queue this render in the background — the Studio stays unlocked, switch jobs freely"
               >
-                {isRunning ? <Spinner /> : `Render ${is2dMode ? "2D" : "3D"} Video · ${quality.toUpperCase()}`}
+                {queueRenderBusy ? <Spinner /> : `Queue Render ${is2dMode ? "2D" : "3D"} Video · ${quality.toUpperCase()}`}
+              </Btn>
+              <Btn
+                variant="ghost"
+                style={{ width: "100%", marginTop: 8 }}
+                onClick={() => void handleQueueRenderOnFarm("auto")}
+                disabled={scenes.length === 0}
+                title="Queue this render on the shortest VM queue — returns instantly, never blocks the Studio"
+              >
+                Queue Render · Farm {farmSummary(farmSnapshot).label.replace("Farm: ", "")}
               </Btn>
             </Card>
           </div>
@@ -5530,6 +5899,114 @@ export const StudioWorkspace: React.FC<Props> = ({
           notify={notify}
         />
       ) : null}
+
+      {renderQueueOpen && (
+        <div
+          style={{
+            position: "fixed",
+            top: 76,
+            right: 16,
+            zIndex: 80,
+            width: 380,
+            maxWidth: "calc(100vw - 32px)",
+            maxHeight: "70vh",
+            overflowY: "auto",
+            padding: 14,
+            borderRadius: 12,
+            border: "1px solid var(--line)",
+            background: "var(--panel)",
+            boxShadow: "0 16px 40px rgba(0,0,0,0.45)",
+          }}
+        >
+          <div className="row-between" style={{ marginBottom: 10 }}>
+            <strong>Render Queue</strong>
+            <Btn variant="ghost" sm onClick={() => setRenderQueueOpen(false)}>
+              Close
+            </Btn>
+          </div>
+          {renderQueueItems.length === 0 ? (
+            <Empty>No renders queued yet. Queue a render from Layer 03 and keep working — jobs render in the background.</Empty>
+          ) : (
+            <div style={{ display: "grid", gap: 10 }}>
+              {renderQueueItems.map((item) => {
+                const frac =
+                  item.progress ??
+                  (item.frames_total > 0 ? item.frames_rendered / item.frames_total : item.status === "done" ? 1 : 0);
+                const etaText =
+                  item.status === "running" && item.eta_sec != null ? ` · ETA ${fmtTime(item.eta_sec)}` : "";
+                return (
+                  <div
+                    key={item.queue_id}
+                    style={{ border: "1px solid var(--line)", borderRadius: 10, padding: 10, background: "var(--muted)" }}
+                  >
+                    <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      <strong style={{ fontSize: 13, flex: 1, minWidth: 120 }}>{item.episode_title || item.job_id}</strong>
+                      <Pill tone={item.lane === "colab" ? "accent" : undefined}>{item.lane === "colab" ? "T4" : "LOCAL"}</Pill>
+                      <Pill tone={statusClass(item.status)}>{item.status.toUpperCase()}</Pill>
+                    </div>
+                    <div className="tiny" style={{ marginTop: 4 }}>
+                      {item.stage}
+                      {etaText}
+                      {item.frames_total > 0 ? ` · ${item.frames_rendered}/${item.frames_total} frames` : ""}
+                      {item.composition_id ? ` · ${item.composition_id}` : ""}
+                    </div>
+                    {(item.status === "running" || item.status === "queued") && (
+                      <div style={{ marginTop: 6 }}>
+                        <Bar value={frac} label={`${Math.round(frac * 100)}%`} />
+                      </div>
+                    )}
+                    {item.error && (
+                      <div style={{ marginTop: 6, fontSize: 11.5, color: "var(--bad)" }}>{item.error}</div>
+                    )}
+                    <div className="row" style={{ gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                      {item.status === "queued" && (
+                        <Btn
+                          variant="ghost"
+                          sm
+                          disabled={renderQueueBusyId === item.queue_id}
+                          onClick={() => void handleRenderQueueItemAction(item)}
+                        >
+                          Cancel
+                        </Btn>
+                      )}
+                      {item.status === "done" && item.output_url && (
+                        <a className="btn btn-primary btn-sm" href={item.output_url} download="final.mp4" target="_blank" rel="noreferrer">
+                          Open / Download MP4
+                        </a>
+                      )}
+                      {(item.status === "done" || item.status === "error" || item.status === "cancelled") && (
+                        <Btn
+                          variant="ghost"
+                          sm
+                          disabled={renderQueueBusyId === item.queue_id}
+                          onClick={() => void handleRenderQueueItemAction(item)}
+                        >
+                          Remove
+                        </Btn>
+                      )}
+                      <Btn variant="ghost" sm onClick={() => openRenderQueueJob(item)}>
+                        Open Job
+                      </Btn>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      <RenderFarmDrawer
+        open={farmOpen}
+        onClose={() => setFarmOpen(false)}
+        snapshot={farmSnapshot}
+        onRefresh={refreshFarm}
+        currentJobId={studioJobId || activeJob?.id || ""}
+        currentJobTitle={scriptTitle || topic || activeJob?.title || ""}
+        canQueueCurrent={scenes.length > 0}
+        onQueueCurrent={(workerId) => handleQueueRenderOnFarm(workerId)}
+        notify={notify}
+      />
     </div>
   );
 };

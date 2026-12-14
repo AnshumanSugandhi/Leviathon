@@ -4,8 +4,19 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..core.config import ACTIVE_CHANNEL_CTX
 from ..core.llm import call_json_llm
 from ..skills.registry import compose_layer_instructions
+from .script_quality import (
+    HOOK_FORMULAS,
+    format_channel_ban_prompt,
+    generate_scored_hooks,
+    humanize_script,
+    humanize_text,
+    load_channel_memory,
+    score_hook,
+    score_script_humanity,
+)
 
 
 def _lang_label(lang: str) -> str:
@@ -107,12 +118,19 @@ def generate_hooks(
     skill_ids: list[str] | None = None,
     count: int = 8,
     notes: str = "",
+    channel_id: str | None = None,
+    recent_jobs: list[dict[str, Any]] | None = None,
+    ban_memory: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    cid = channel_id or ACTIVE_CHANNEL_CTX.get()
+    memory = ban_memory or load_channel_memory(cid, jobs=recent_jobs)
     skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short", "hook_writer", "ig_reel"], layer="story")
     prompt = f"""You are a short-form retention scriptwriter.
 Generate {count} scroll-stopping opening hooks for a {aspect} vertical short in {_lang_label(lang)}.
 Topic: {topic}
 Creator notes: {notes}
+
+{format_channel_ban_prompt(memory)}
 
 ACTIVE SKILLS:
 {skill_block}
@@ -126,7 +144,7 @@ Rules:
     for h in hooks:
         if isinstance(h, dict) and h.get("hook"):
             h["hook"] = strip_ai_slop(str(h["hook"]))
-    return {"hooks": hooks, "model": model, "provider": provider, "tokens": tokens}
+    return {"hooks": hooks, "model": model, "provider": provider, "tokens": tokens, "ban_list": memory.get("ban_list") or [], "channel_memory": memory}
 
 
 def generate_storyboard(
@@ -139,7 +157,13 @@ def generate_storyboard(
     skill_ids: list[str] | None = None,
     cast: list[dict[str, Any]] | None = None,
     notes: str = "",
+    channel_id: str | None = None,
+    recent_jobs: list[dict[str, Any]] | None = None,
+    ban_memory: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str, str, int]:
+    cid = channel_id or ACTIVE_CHANNEL_CTX.get()
+    memory = ban_memory or load_channel_memory(cid, jobs=recent_jobs)
+    ban_block = format_channel_ban_prompt(memory)
     skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short", "hook_writer", "ig_reel"], layer="story")
     cast_lines = ""
     if cast:
@@ -154,6 +178,7 @@ Write prompt & image_prompt in crisp English.
 Topic: {topic}
 Opening Hook (use in scene 1): {chosen_hook or "(create the strongest hook)"}
 Creator Notes: {notes}
+{ban_block}
 {cast_lines}
 
 ACTIVE SKILLS:
@@ -265,6 +290,11 @@ Return ONE JSON object:
             if detected and not str(sc.get("speaker") or "").strip():
                 sc["speaker"] = detected
             sc["voiceover"] = _clean_voiceover(cleaned)
+            sc["duration"] = estimate_shot_duration(str(sc["voiceover"]))
+    _attach_director_warnings(out)
+    if isinstance(out, dict):
+        out["ban_list"] = memory.get("ban_list") or []
+        out["channel_memory"] = memory
     return out, model, provider, tokens
 
 
@@ -323,40 +353,124 @@ def _clean_turn_text(text: str) -> str:
     return out
 
 
+WORDS_PER_SECOND = 2.6
+MIN_SHOT_DURATION_SEC = 1.8
+MAX_SHOT_DURATION_SEC = 10.0
+MAX_BEAT_WORDS = 28
+MIN_FRAGMENT_WORDS = 4
+_SENTENCE_TERMINATORS = "।.!?"
+
+
+def estimate_duration_sec(word_count: int) -> float:
+    """Word-based shot duration: ``words / 2.6`` clamped to ``[1.8s, 10.0s]``.
+
+    Whitespace-delimited word count is used instead of raw character count
+    because Devanagari combining marks (matras) inflate ``len(text)`` and
+    would otherwise over-estimate durations and slice sentences mid-way.
+    """
+    return round(min(MAX_SHOT_DURATION_SEC, max(MIN_SHOT_DURATION_SEC, int(word_count) / WORDS_PER_SECOND)), 2)
+
+
+def estimate_shot_duration(text: Any = "", word_count: int | None = None) -> float:
+    """Estimate a beat's duration from its spoken text (or an explicit word count)."""
+    if word_count is None:
+        word_count = len(str(text or "").split())
+    return estimate_duration_sec(word_count)
+
+
+# Private alias kept for internal callers.
+_estimate_duration = estimate_duration_sec
+
+
+def _split_sentences(text: str) -> list[str]:
+    """Split text only at full sentence boundaries (``।``, ``?``, ``!``, ``.``).
+
+    Commas, em/en-dashes and other intra-sentence punctuation never split.
+    A terminator only counts when it ends the text or is followed by
+    whitespace, so decimals such as ``5.0`` stay intact.
+    """
+    clean = (text or "").strip()
+    if not clean:
+        return []
+    parts: list[str] = []
+    start = 0
+    for idx, ch in enumerate(clean):
+        if ch in _SENTENCE_TERMINATORS and (idx + 1 == len(clean) or clean[idx + 1].isspace()):
+            sentence = clean[start : idx + 1].strip()
+            if sentence:
+                parts.append(sentence)
+            start = idx + 1
+    tail = clean[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
 def _split_text_into_beats(text: str, min_words: int = 10, max_words: int = 17) -> list[str]:
-    """Split a speaker paragraph into 1-2 sentence beats (~10-17 words each, <=6.5s) without dropping words."""
+    """Split a speaker paragraph into beats without ever cutting mid-sentence.
+
+    1-to-1 preservation: a paragraph is kept as a single beat unless it
+    exceeds 10.0s (word-based) or 28 words. Oversized paragraphs are packed
+    only at full sentence boundaries (``।``, ``?``, ``!``, ``.``), and no
+    dangling fragment under 4 words is ever left behind. A single over-long
+    sentence is returned whole rather than sliced mid-sentence.
+
+    ``min_words``/``max_words`` are accepted for backwards compatibility and
+    ignored: splitting is governed by the duration/word-count limits above.
+    """
     clean = _clean_turn_text(text)
     if not clean:
         return []
-    words_all = clean.split()
-    if len(words_all) <= max_words:
+    word_count = len(clean.split())
+    if word_count <= MAX_BEAT_WORDS and word_count / WORDS_PER_SECOND <= MAX_SHOT_DURATION_SEC:
         return [clean]
 
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", clean) if s.strip()]
-    units: list[str] = []
-    for sent in sentences:
-        sw = sent.split()
-        if len(sw) <= max_words:
-            units.append(sent)
-        else:
-            # Long single sentence -> split cleanly at ~15 words (<= 6.5s).
-            chunk_sz = max(min_words, 15)
-            for idx in range(0, len(sw), chunk_sz):
-                units.append(" ".join(sw[idx : idx + chunk_sz]))
+    sentences = _split_sentences(clean)
+    if len(sentences) <= 1:
+        return [clean]
+
+    pack_limit = min(MAX_BEAT_WORDS, int(MAX_SHOT_DURATION_SEC * WORDS_PER_SECOND))  # 26 words ~= 10.0s
+
+    def _wc(s: str) -> int:
+        return len(s.split())
 
     beats: list[str] = []
     cur = ""
-    for unit in units:
+    for sent in sentences:
         if not cur:
-            cur = unit
-        elif len(cur.split()) < min_words and len(cur.split()) + len(unit.split()) <= max_words:
-            cur = f"{cur} {unit}"
+            cur = sent
+        elif _wc(sent) < MIN_FRAGMENT_WORDS or _wc(cur) < MIN_FRAGMENT_WORDS or _wc(cur) + _wc(sent) <= pack_limit:
+            cur = f"{cur} {sent}"
         else:
             beats.append(cur)
-            cur = unit
+            cur = sent
     if cur:
         beats.append(cur)
-    return beats
+
+    merged: list[str] = []
+    for beat in beats:
+        if merged and _wc(beat) < MIN_FRAGMENT_WORDS:
+            merged[-1] = f"{merged[-1]} {beat}"
+        elif merged and _wc(merged[-1]) < MIN_FRAGMENT_WORDS:
+            merged[-1] = f"{merged[-1]} {beat}"
+        else:
+            merged.append(beat)
+    return merged or [clean]
+
+
+split_text_into_beats = _split_text_into_beats
+split_sentences = _split_sentences
+
+
+def _attach_director_warnings(payload: dict[str, Any]) -> dict[str, Any]:
+    """Run the deterministic director lint on a storyboard payload (in place)."""
+    try:
+        from ..engines.remotion_3d.schema import lint_and_repair_storyboard
+
+        return lint_and_repair_storyboard(payload)
+    except Exception:
+        payload.setdefault("director_warnings", [])
+        return payload
 
 
 def _split_raw_script_deterministic(
@@ -438,7 +552,10 @@ def _split_raw_script_deterministic(
     locked_beats: list[dict[str, Any]] = []
     for sp, lines in turns:
         para = " ".join(lines)
-        for beat_text in _split_text_into_beats(para, min_words=10, max_words=17):
+        # 1-to-1 beat preservation: each [SPEAKER] paragraph stays a single
+        # scene unless it exceeds 10.0s / 28 words, in which case it is only
+        # split at full sentence boundaries (never mid-sentence).
+        for beat_text in _split_text_into_beats(para):
             wc = len(beat_text.split())
             if wc == 0:
                 continue
@@ -446,7 +563,7 @@ def _split_raw_script_deterministic(
                 "index": len(locked_beats),
                 "speaker": sp,
                 "voiceover": beat_text,
-                "duration": round(min(7.0, max(2.5, wc / 2.6)), 1),
+                "duration": estimate_duration_sec(wc),
             })
 
     if hook_clean:
@@ -460,7 +577,7 @@ def _split_raw_script_deterministic(
                 "index": 0,
                 "speaker": "narrator",
                 "voiceover": hook_clean,
-                "duration": round(min(7.0, max(2.5, len(hook_clean.split()) / 2.6)), 1),
+                "duration": estimate_duration_sec(len(hook_clean.split())),
             })
             for idx, b in enumerate(locked_beats):
                 b["index"] = idx
@@ -749,4 +866,5 @@ Return ONE JSON object:
     if header_meta.get("channel"):
         result["channel_hint"] = header_meta["channel"].strip()
 
+    _attach_director_warnings(result)
     return result, model, provider, tokens

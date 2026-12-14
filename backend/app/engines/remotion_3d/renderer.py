@@ -30,10 +30,12 @@ from .. import worker_client
 from . import director
 from .schema import (
     DEFAULT_ASPECT_RATIO,
+    lint_and_repair_storyboard,
     merge_cast_roster,
     normalize_aspect_ratio,
     normalize_blueprint_shot_text,
     normalize_episode_aspect_ratio,
+    normalize_shot_props,
     normalize_shot_text_fields,
 )
 
@@ -403,6 +405,159 @@ def _local_render(props_file: Path, job_dir: Path, raw_mp4: Path, scale: float, 
         shutil.rmtree(remotion_tmp, ignore_errors=True)
 
 
+def _safe_float(value: Any, fallback: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _shot_window_sec(shot: dict[str, Any], fps: int) -> tuple[float, float]:
+    if shot.get("start_sec") is not None:
+        start = _safe_float(shot.get("start_sec"), 0.0)
+    else:
+        start = _safe_float(shot.get("a"), 0.0) / max(1, fps)
+    if shot.get("end_sec") is not None:
+        end = _safe_float(shot.get("end_sec"), start)
+    else:
+        end = _safe_float(shot.get("b"), 0.0) / max(1, fps)
+    return start, end
+
+
+def _char_weighted_words(
+    texts: list[str],
+    start: float,
+    end: float,
+    shot: dict[str, Any] | None = None,
+    bases: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    inner_start, inner_end = start + 0.05, end - 0.05
+    if inner_end <= inner_start:
+        inner_start, inner_end = start, end
+    span = max(0.05, inner_end - inner_start)
+    weights = [max(1, len(str(t or ""))) for t in texts]
+    total = max(1, sum(weights))
+    out: list[dict[str, Any]] = []
+    cursor = 0
+    for j, text in enumerate(texts):
+        word = dict(bases[j]) if bases and j < len(bases) else {}
+        seg_s = inner_start + span * (cursor / total)
+        cursor += weights[j]
+        seg_e = inner_start + span * (cursor / total)
+        word["w"] = str(text)
+        word["s"] = round(seg_s, 3)
+        word["e"] = round(max(seg_s + 0.02, seg_e), 3)
+        if shot is not None:
+            if not word.get("speaker"):
+                word["speaker"] = str(shot.get("speaker") or "narrator")
+            if word.get("scene_index") is None and shot.get("scene_index") is not None:
+                word["scene_index"] = shot.get("scene_index")
+        out.append(word)
+    return out
+
+
+def _clamp_words_to_window(words: list[dict[str, Any]], start: float, end: float) -> list[dict[str, Any]]:
+    for word in words:
+        s = min(max(_safe_float(word.get("s"), start), start), end)
+        e = min(max(_safe_float(word.get("e"), s), start), end)
+        if e <= s:
+            e = min(end, s + 0.02)
+        if e <= s:
+            s = max(start, e - 0.02)
+        word["s"] = round(s, 3)
+        word["e"] = round(e, 3)
+        if word["e"] <= word["s"]:
+            word["e"] = round(min(end, word["s"] + 0.02), 3)
+        if word["e"] <= word["s"]:
+            word["s"] = round(max(start, word["e"] - 0.02), 3)
+    return words
+
+
+def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Fit caption words strictly inside their blueprint shot windows.
+
+    Per shot with dialogue: Whisper words are accepted only when every word
+    lies inside [start_sec - 0.15, end_sec + 0.15] and their count matches the
+    dialogue token count within 35%. Otherwise those timestamps are discarded
+    and character-weighted timings are synthesized from the dialogue inside
+    [start_sec + 0.05, end_sec - 0.05]. A final pass clamps every word to
+    [start_sec, end_sec], so a word can never bleed into a neighbouring shot.
+    """
+    shots = [
+        s for s in ((blueprint or {}).get("shots") or [])
+        if isinstance(s, dict)
+    ]
+    pool = [dict(w) for w in (words or []) if isinstance(w, dict)]
+    if not shots:
+        return pool
+    fps = max(1, int(_safe_float((blueprint or {}).get("fps"), 30) or 30))
+    pool.sort(key=lambda w: _safe_float(w.get("s"), 0.0))
+    any_dialogue = any(str(s.get("dialogue") or s.get("voiceover") or "").strip() for s in shots)
+    out: list[dict[str, Any]] = []
+    for idx, shot in enumerate(shots):
+        start, end = _shot_window_sec(shot, fps)
+        if end <= start:
+            continue
+        effective_scene = shot.get("scene_index") if shot.get("scene_index") is not None else idx + 1
+        shot_id = shot.get("id")
+
+        def _is_owned(w: dict[str, Any]) -> bool:
+            if w.get("scene_index") is not None and w.get("scene_index") == effective_scene:
+                return True
+            wid = w.get("shot_id")
+            if wid is not None and shot_id is not None and str(wid) == str(shot_id):
+                return True
+            if isinstance(wid, int) and wid == effective_scene:
+                return True
+            return False
+
+        def _has_other_owner(w: dict[str, Any]) -> bool:
+            return (w.get("scene_index") is not None or w.get("shot_id") is not None) and not _is_owned(w)
+
+        candidates = [w for w in pool if _is_owned(w)]
+        if not candidates:
+            is_last = idx == len(shots) - 1
+            candidates = [
+                w for w in pool
+                if not _has_other_owner(w)
+                and (
+                    start <= _safe_float(w.get("s"), -1.0) < end
+                    or (is_last and start <= _safe_float(w.get("s"), -1.0) <= end)
+                )
+            ]
+        candidate_ids = {id(w) for w in candidates}
+        pool = [w for w in pool if id(w) not in candidate_ids]
+        inside_expanded = bool(candidates) and all(
+            start - 0.15 <= _safe_float(w.get("s"), start) and _safe_float(w.get("e"), start) <= end + 0.15
+            for w in candidates
+        )
+        tokens = str(shot.get("dialogue") or shot.get("voiceover") or "").split()
+        if tokens:
+            count_ok = abs(len(candidates) - len(tokens)) <= 0.35 * len(tokens)
+            if inside_expanded and count_ok:
+                shot_words = [dict(w) for w in candidates]
+                for w in shot_words:
+                    if w.get("scene_index") is None and shot.get("scene_index") is not None:
+                        w["scene_index"] = shot.get("scene_index")
+            else:
+                shot_words = _char_weighted_words(tokens, start, end, shot=shot)
+        elif candidates:
+            if inside_expanded:
+                shot_words = [dict(w) for w in candidates]
+            else:
+                shot_words = _char_weighted_words(
+                    [str(w.get("w") or "") for w in candidates],
+                    start, end, shot=shot, bases=candidates,
+                )
+        else:
+            shot_words = []
+        out.extend(_clamp_words_to_window(shot_words, start, end))
+    if pool and not any_dialogue:
+        out.extend(pool)
+    out.sort(key=lambda w: (_safe_float(w.get("s"), 0.0), _safe_float(w.get("e"), 0.0)))
+    return out
+
+
 def _write_props(
     blueprint: dict[str, Any],
     words: list[dict[str, Any]],
@@ -418,6 +573,9 @@ def _write_props(
 ) -> Path:
     """Write remotion_props.json + mix.wav from a validated blueprint and word timeline."""
     blueprint = _with_persisted_cast(blueprint)
+    import copy as _copy
+
+    blueprint = lint_and_repair_storyboard(_copy.deepcopy(blueprint))
     # Guarantee per-shot kinetic text fields are present/clean in props even for
     # hand-edited blueprints that bypassed validate_blueprint.
     blueprint = normalize_blueprint_shot_text(blueprint)
@@ -449,81 +607,7 @@ def _write_props(
     )
     if isinstance(caption_config, dict) and caption_config:
         caption = {**caption, **{k: v for k, v in caption_config.items() if v is not None}}
-    # Sync caption words to shot timings
-    try:
-        fps = max(1, int(blueprint.get("fps") or 30))
-        shots = blueprint.get("shots") or []
-        # group words by scene_index if present
-        by_scene: dict[int, list[dict]] = {}
-        for w in words or []:
-            si = w.get("scene_index")
-            if si is None:
-                si = w.get("shot_id")
-            if isinstance(si, int):
-                by_scene.setdefault(si, []).append(w)
-        new_words = [dict(w) for w in (words or [])]
-        # build index map
-        idx_by_id = {id(w): i for i, w in enumerate(new_words)}
-        for sh in shots:
-            si = sh.get("scene_index")
-            if si is None:
-                # try dialogue scene
-                pass
-            start = float(sh.get("start_sec") if sh.get("start_sec") is not None else (sh.get("a", 0) / fps))
-            end = float(sh.get("end_sec") if sh.get("end_sec") is not None else (sh.get("b", 0) / fps))
-            # if a/b frames present convert
-            if "start_sec" not in sh and "a" in sh:
-                start = sh.get("a", 0) / fps
-                end = sh.get("b", 0) / fps
-            owned = []
-            if si is not None and si in by_scene:
-                owned = by_scene[si]
-            # fallback: words whose scene_index matches shot index+1?
-            if not owned:
-                # try matching by shot id
-                pass
-            if owned:
-                wstart = min(float(w.get("s", start)) for w in owned)
-                wend = max(float(w.get("e", end)) for w in owned)
-                if abs(wstart - start) > 0.25 or abs(wend - end) > 0.25:
-                    span = max(0.1, end - start)
-                    inset = 0.05
-                    inner_start = start + inset
-                    inner_end = end - inset
-                    if inner_end <= inner_start:
-                        inner_start, inner_end = start, end
-                    inner_span = max(0.05, inner_end - inner_start)
-                    wchars = [max(1, len(str(w.get("w") or ""))) for w in owned]
-                    wtotal = max(1, sum(wchars))
-                    cursor = 0
-                    for j, w in enumerate(owned):
-                        seg_s = inner_start + inner_span * (sum(wchars[:j]) / wtotal)
-                        seg_e = inner_start + inner_span * (sum(wchars[: j + 1]) / wtotal)
-                        for nw in new_words:
-                            if nw is w or (nw.get("w") == w.get("w") and float(nw.get("s", -999)) == float(w.get("s", -998))):
-                                nw["s"] = round(seg_s, 3)
-                                nw["e"] = round(max(seg_s + 0.02, seg_e), 3)
-                                break
-            else:
-                # synthesize from dialogue
-                dlg = str(sh.get("dialogue") or sh.get("voiceover") or "").strip()
-                if dlg:
-                    toks = dlg.split()
-                    if toks:
-                        inner_start = start + 0.05
-                        inner_end = end - 0.05
-                        if inner_end <= inner_start:
-                            inner_start, inner_end = start, end
-                        span = max(0.1, inner_end - inner_start)
-                        wchars = [max(1, len(t)) for t in toks]
-                        wtotal = max(1, sum(wchars))
-                        for j, t in enumerate(toks):
-                            seg_s = inner_start + span * (sum(wchars[:j]) / wtotal)
-                            seg_e = inner_start + span * (sum(wchars[: j + 1]) / wtotal)
-                            new_words.append({"w": t, "s": round(seg_s, 3), "e": round(max(seg_s + 0.02, seg_e), 3), "speaker": sh.get("speaker", "narrator")})
-        words = new_words
-    except Exception:
-        pass
+    words = _sync_words_to_shots(blueprint, words)
     props_payload: dict[str, Any] = {
         "blueprint": blueprint,
         "aspectRatio": resolved_aspect,
@@ -650,6 +734,7 @@ def save_episode_blueprint(
 ) -> Path:
     """Persist a re-synced blueprint to episode.json + remotion_props.json (keeps caption/FX styles)."""
     job_dir = Path(job_dir)
+    blueprint = lint_and_repair_storyboard(blueprint)
     blueprint = normalize_blueprint_shot_text(blueprint)
     if aspect_ratio:
         blueprint = {**blueprint, "aspect": normalize_aspect_ratio(aspect_ratio or blueprint.get("aspect"))}
@@ -692,6 +777,7 @@ def render_blueprint(
             blueprint, list(voiceovers or []), probed_dur, aligner=aligner,
         )
     blueprint = _with_persisted_cast(blueprint)
+    blueprint = lint_and_repair_storyboard(blueprint, visual_render_mode=visual_render_mode)
     blueprint = normalize_blueprint_shot_text(blueprint)
     if aspect_ratio:
         blueprint = {**blueprint, "aspect": normalize_aspect_ratio(aspect_ratio or blueprint.get("aspect"))}
@@ -933,6 +1019,7 @@ def render_episode(
     blueprint = sync_episode_to_voiceovers(
         blueprint, list(voiceovers or []), total_dur, aligner=aligner,
     )
+    blueprint = lint_and_repair_storyboard(blueprint, visual_render_mode=visual_render_mode)
     blueprint = _with_persisted_cast(blueprint)
     bgm_wav = _ensure_bgm_wav(job_dir, total_dur, bgm_path)
     if snap_to_beat and bgm_wav and bgm_wav.is_file():

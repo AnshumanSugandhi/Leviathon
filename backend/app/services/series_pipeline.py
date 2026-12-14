@@ -15,6 +15,7 @@ from ..core.config import CHANNEL_PRESETS, settings
 from ..core.jobs import job_store, normalize_channel_id
 from ..core.llm import call_json_llm
 from ..layers import story
+from ..layers.script_quality import format_channel_ban_prompt, load_channel_memory
 from ..pipeline import run_pipeline
 
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
@@ -196,11 +197,8 @@ def generate_next_scripts(
     with _series_lock:
         data = _load_raw_series(cid)
         existing_eps = data.setdefault("episodes", [])
-        used_topics = [
-            f"- #{ep.get('number')}: {ep.get('title')} ({ep.get('premise', '')[:80]})"
-            for ep in existing_eps[-25:]
-            if isinstance(ep, dict)
-        ]
+        channel_memory = load_channel_memory(cid, series_episodes=list(existing_eps))
+        used_topics = list(channel_memory.get("ban_list") or [])
         todo_eps = [ep for ep in existing_eps if isinstance(ep, dict) and ep.get("status") == "todo"]
         while len(todo_eps) < n:
             num = _next_episode_number(existing_eps)
@@ -241,7 +239,7 @@ def generate_next_scripts(
     except Exception:
         pass
 
-    history_block = "\n".join(used_topics) if used_topics else "(none yet)"
+    history_block = format_channel_ban_prompt(channel_memory) if used_topics else "\n".join(used_topics) if used_topics else "(none yet)"
     prompt = f"""You are writing {len(target_eps)} consecutive, non-repeating YouTube Shorts / Instagram Reels scripts for series "{series_name}" (channel: {cid}).
 Theme & Craft Rules:
 {theme}

@@ -383,6 +383,7 @@ class EpisodeBlueprint:
     shots: list[dict] = field(default_factory=list)
     director_score: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_DIRECTOR_SCORE))
     visual_render_mode: str = "3d_cartoon"
+    director_warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -398,6 +399,7 @@ class EpisodeBlueprint:
             "cast": self.cast,
             "shots": self.shots,
             "director_score": self.director_score,
+            "director_warnings": list(self.director_warnings),
         }
 
 
@@ -735,8 +737,13 @@ def build_scene_windows(
         else:
             if vo and float(vo.get("duration") or 0.0) > 0:
                 dur = float(vo["duration"])
-            else:
+            elif sc.get("duration"):
                 dur = max(1.0, float(sc.get("duration") or 5.0))
+            else:
+                # Word-based estimate (whitespace tokens, never raw char count:
+                # Devanagari matras inflate len(text)) clamped to [1.8s, 10.0s].
+                wc = len(str(sc.get("voiceover") or sc.get("dialogue") or sc.get("narration") or "").split())
+                dur = round(min(10.0, max(1.8, wc / 2.6)), 2) if wc else 5.0
             start_s = round(cursor, 3)
             end_s = round(cursor + dur, 3)
             cursor += dur
@@ -834,6 +841,479 @@ def build_scene_shots(
             **normalize_shot_text_fields(win),
         })
     return shots
+
+
+# --------------------------------------------------------------------------------------
+# Director lint & deterministic auto-repair (v2)
+#
+# Runs right after LLM generation (on the raw director output) and again inside
+# ``validate_blueprint`` / before saving or rendering, so hand-edited episodes are
+# repaired too. Repairs are deterministic; every fix is reported as a human
+# readable string in ``director_warnings`` on the payload.
+# --------------------------------------------------------------------------------------
+
+_SPEAKER_ALIASES = {
+    "manager": "boss",
+    "colleague": "coworker",
+    "rahul": "narrator",
+    "viraj": "narrator",
+    "kabir": "narrator",
+}
+_NARRATOR_ALIASES = frozenset({"narrator", "rahul", "viraj", "kabir"})
+_CAMERA_PRESET_CYCLE = ("establishing_wide", "medium_two_shot", "closeup_eyes", "tracking_side", "low_hero", "over_shoulder")
+_GENERIC_CAMERA_CYCLE = ("wide", "medium", "closeup", "two_shot", "tracking", "low")
+_GENERIC_TO_PRESET = {
+    "wide": "establishing_wide",
+    "medium": "medium_two_shot",
+    "medium_two_shot": "medium_two_shot",
+    "two_shot": "medium_two_shot",
+    "two-shot": "medium_two_shot",
+    "closeup": "closeup_eyes",
+    "closeup_eyes": "closeup_eyes",
+    "close_up": "closeup_eyes",
+    "tracking": "tracking_side",
+    "tracking_side": "tracking_side",
+    "low": "low_hero",
+    "low_hero": "low_hero",
+    "hero": "low_hero",
+    "aerial": "aerial_drop",
+    "over_shoulder": "over_shoulder",
+}
+_PRESET_TO_GENERIC = {
+    "establishing_wide": "wide",
+    "medium_two_shot": "medium",
+    "closeup_eyes": "closeup",
+    "tracking_side": "tracking",
+    "low_hero": "low",
+    "aerial_drop": "aerial",
+    "over_shoulder": "two_shot",
+    "dramatic_push": "medium",
+}
+_CAMERA_KEYS = ("camera_preset", "camera", "camera_angle", "angle")
+_MIN_ACTOR_SLOT_SPACING = 0.18
+
+
+def _lint_actor_id(actor: Any) -> str:
+    if not isinstance(actor, dict):
+        return ""
+    return str(actor.get("cast_id") or actor.get("id") or actor.get("character_id") or actor.get("actor_id") or "").strip().lower()
+
+
+def _lint_actor_id_key(actor: dict[str, Any]) -> str:
+    for key in ("cast_id", "id", "character_id", "actor_id"):
+        if actor.get(key):
+            return key
+    return "cast_id"
+
+
+def _canonical_speaker(raw_speaker: Any, cast_ids: set[str]) -> str:
+    raw = str(raw_speaker or "").strip().lower()
+    if not raw:
+        return ""
+    if raw in cast_ids:
+        return raw
+    alias = _SPEAKER_ALIASES.get(raw, "")
+    if alias and alias in cast_ids:
+        return alias
+    return raw
+
+
+def _is_two_d_payload(payload: dict[str, Any], override: Any = None) -> bool:
+    mode = override or payload.get("visual_render_mode") or payload.get("visualRenderMode")
+    if mode:
+        return str(mode).strip().lower() in ("2d_frames", "2d", "deadlock_2d", "deadlock2dshort")
+    style = str(payload.get("visual_style") or payload.get("style") or "").strip().lower()
+    if style == "deadlock_2d":
+        return True
+    composition = str(payload.get("composition") or payload.get("composition_id") or "").strip()
+    return composition == "Deadlock2DShort"
+
+
+def _shot_camera_value(shot: dict[str, Any]) -> tuple[str, str]:
+    for key in _CAMERA_KEYS:
+        val = str(shot.get(key) or "").strip()
+        if val:
+            return key, val
+    return "", ""
+
+
+def _set_shot_camera(shot: dict[str, Any], *, preset: str | None = None, generic: str | None = None) -> None:
+    """Set whichever camera keys the shot already carries, in that key's vocabulary."""
+    touched = False
+    if "camera_preset" in shot and preset:
+        shot["camera_preset"] = preset
+        touched = True
+    for key in ("camera", "camera_angle", "angle"):
+        if key in shot and generic:
+            shot[key] = generic
+            touched = True
+    if not touched:
+        if preset:
+            shot["camera_preset"] = preset
+        elif generic:
+            shot["camera_preset"] = _GENERIC_TO_PRESET.get(generic, "medium_two_shot")
+
+
+def _next_camera(cycle: tuple[str, ...], current: str, forbidden: set[str]) -> str:
+    start = cycle.index(current) if current in cycle else -1
+    for step in range(1, len(cycle) + 1):
+        cand = cycle[(start + step) % len(cycle)]
+        if cand != current and cand not in forbidden:
+            return cand
+    return cycle[(start + 1) % len(cycle)]
+
+
+def _vary_shot_camera(shot: dict[str, Any], forbidden_raw: set[str]) -> str:
+    """Replace a shot's camera with the next value in its own vocabulary (preset/generic)."""
+    _, primary = _shot_camera_value(shot)
+    preset_forbidden = {v for v in forbidden_raw if v in _GENERIC_TO_PRESET}
+    preset_forbidden |= {_GENERIC_TO_PRESET[v] for v in forbidden_raw if v in _GENERIC_TO_PRESET}
+    generic_forbidden = {v for v in forbidden_raw if v not in _CAMERA_PRESET_CYCLE}
+    generic_forbidden |= {_PRESET_TO_GENERIC[v] for v in forbidden_raw if v in _PRESET_TO_GENERIC}
+    cur_preset = _GENERIC_TO_PRESET.get(primary, primary)
+    cur_generic = _PRESET_TO_GENERIC.get(primary, primary)
+    new_preset = _next_camera(_CAMERA_PRESET_CYCLE, cur_preset, preset_forbidden)
+    new_generic = _next_camera(_GENERIC_CAMERA_CYCLE, cur_generic, generic_forbidden)
+    _set_shot_camera(shot, preset=new_preset, generic=new_generic)
+    return new_preset
+
+
+def _derive_on_screen_text(shot: dict[str, Any]) -> str:
+    """Derive a concise (<= 6 words) on-screen hook/stat from a shot's badge or dialogue."""
+    badge = shot.get("hud_badge") if isinstance(shot.get("hud_badge"), dict) else {}
+    if badge:
+        label = str(badge.get("label") or "").strip()
+        value_text = str(badge.get("value_text") or "").strip()
+        to_val = badge.get("to")
+        if isinstance(to_val, (int, float)) and label:
+            num_s = str(int(to_val)) if float(to_val).is_integer() else str(to_val)
+            text = f"{label} {badge.get('prefix') or ''}{num_s}{badge.get('suffix') or ''}".strip()
+        elif label and value_text:
+            text = f"{label} {value_text}".strip()
+        else:
+            text = label or value_text
+        words = text.split()[:6]
+        if words:
+            return " ".join(words).upper()
+    source = ""
+    for key in ("dialogue", "voiceover", "text", "beat_note", "chapter"):
+        source = str(shot.get(key) or "").strip()
+        if source:
+            break
+    if not source:
+        return ""
+    sentences = [s.strip() for s in re.split(r"(?<=[।.!?])\s+", source) if s.strip()]
+    first = sentences[0] if sentences else source
+    words = [w.strip(" ,—–-") for w in first.split() if w.strip(" ,—–-")][:6]
+    if not words:
+        return ""
+    return " ".join(words).strip(" ।.!?,—–-").upper()
+
+
+def _repair_actor_spacing(
+    shot: dict[str, Any],
+    actors: list[dict[str, Any]],
+    warnings: list[str],
+    label: str,
+) -> None:
+    """Enforce minimum horizontal spacing between actor slots (no stacked nametags)."""
+    if len(actors) < 2:
+        return
+    for field in ("x_pct", "x", "slot_x", "position_x"):
+        vals = [a.get(field) for a in actors]
+        if not all(isinstance(v, (int, float)) for v in vals):
+            continue
+        scale_max = 100.0 if any(float(v) > 1.0 for v in vals) else 1.0
+        min_gap = _MIN_ACTOR_SLOT_SPACING * scale_max
+        order = sorted(range(len(actors)), key=lambda i: float(actors[i][field]))
+        changed = False
+        for prev_i, cur_i in zip(order, order[1:]):
+            lo = float(actors[prev_i][field])
+            if float(actors[cur_i][field]) - lo < min_gap:
+                new_val = lo + min_gap
+                if new_val > scale_max:
+                    new_val = scale_max
+                    actors[prev_i][field] = round(new_val - min_gap, 4)
+                actors[cur_i][field] = round(new_val, 4)
+                changed = True
+        if changed:
+            warnings.append(f"{label}: spaced stacked actor slots on '{field}' (min gap {_MIN_ACTOR_SLOT_SPACING:.2f})")
+        return
+    if all(isinstance(a.get("slot"), int) for a in actors):
+        seen_slots: set[int] = set()
+        changed = False
+        for a in actors:
+            slot = int(a["slot"])
+            while slot in seen_slots:
+                slot += 1
+                changed = True
+            if slot != a["slot"]:
+                changed = True
+            a["slot"] = slot
+            seen_slots.add(slot)
+        if changed:
+            warnings.append(f"{label}: de-stacked duplicate actor slots")
+        return
+    anchors_seen: dict[str, int] = {}
+    for a in actors:
+        anchors_seen[str(a.get("anchor") or "")] = anchors_seen.get(str(a.get("anchor") or ""), 0) + 1
+    dup_anchors = {anc for anc, n in anchors_seen.items() if anc and n > 1}
+    if not dup_anchors:
+        return
+    _, cam = _shot_camera_value(shot)
+    is_two_shot = "two" in cam.lower() or cam in ("medium_two_shot", "over_shoulder", "two_shot", "medium")
+    if is_two_shot:
+        return
+    set_id = str(shot.get("set_id") or "").strip()
+    pool = ASSET_CATALOG["sets"].get(set_id, {}).get("anchors") if set_id else None
+    if not pool:
+        return
+    used = {str(a.get("anchor") or "") for a in actors}
+    seen: set[str] = set()
+    for a in actors:
+        anc = str(a.get("anchor") or "")
+        if anc in seen and anc in dup_anchors:
+            nxt = next((p for p in pool if p not in used), "")
+            if nxt:
+                a["anchor"] = nxt
+                used.add(nxt)
+                warnings.append(f"{label}: moved stacked actor off shared anchor '{anc}' to '{nxt}'")
+        seen.add(str(a.get("anchor") or ""))
+
+
+def lint_and_repair_storyboard(
+    blueprint: Any,
+    scene_windows: Any = None,
+    script: Any = None,
+    visual_render_mode: Any = None,
+    expected_scene_count: int | None = None,
+) -> dict[str, Any]:
+    """Lint + deterministically repair a storyboard/blueprint payload in place.
+
+    Handles both episode blueprints (``shots``) and Layer-1 storyboard payloads
+    (``scenes``). Repairs:
+
+    - Speaker-in-frame (3D): the speaking character must be in ``shot.actors``
+      and framed by the camera; otherwise the speaker is auto-assigned to the
+      active actor slot and the shot is reframed to a medium/two-shot.
+    - No stacked actors/nametags (3D): actors are deduplicated by character ID
+      and slot spacing / shared anchors are separated.
+    - Camera variety: runs of 3+ identical cameras have their middle shot varied.
+    - 2D (``Deadlock2DShort``): the 1-to-1 shot count is preserved and blank
+      ``on_screen_text`` is auto-populated with a concise <=6-word hook/stat.
+
+    Returns the repaired payload with ``director_warnings: list[str]`` attached.
+    """
+    if not isinstance(blueprint, dict):
+        return {"director_warnings": ["lint_and_repair_storyboard: payload is not an object; nothing to repair"]}
+    payload = blueprint
+    if isinstance(scene_windows, dict) and script is None and ("scenes" in scene_windows or "shots" in scene_windows):
+        script = scene_windows
+        scene_windows = None
+    if isinstance(scene_windows, list):
+        windows: list[dict[str, Any]] = [w for w in scene_windows if isinstance(w, dict)]
+    elif isinstance(script, dict) and isinstance(script.get("scenes"), list):
+        windows = [
+            {"speaker": str(s.get("speaker") or ""), "voiceover": str(s.get("voiceover") or "")}
+            for s in script["scenes"]
+            if isinstance(s, dict)
+        ]
+    else:
+        windows = []
+
+    warnings: list[str] = [
+        str(w) for w in (payload.get("director_warnings") or []) if str(w).strip()
+    ] if isinstance(payload.get("director_warnings"), list) else []
+
+    def _warn(msg: str) -> None:
+        if msg not in warnings:
+            warnings.append(msg)
+
+    is_scenes_payload = not isinstance(payload.get("shots"), list) and isinstance(payload.get("scenes"), list)
+    items: list[dict[str, Any]] = []
+    if isinstance(payload.get("shots"), list):
+        items = [s for s in payload["shots"] if isinstance(s, dict)]
+    elif isinstance(payload.get("scenes"), list):
+        items = [s for s in payload["scenes"] if isinstance(s, dict)]
+
+    is_2d = _is_two_d_payload(payload, visual_render_mode)
+    cast_list = payload.get("cast") if isinstance(payload.get("cast"), list) else []
+    cast_ids = {
+        str(c.get("id") or "").strip().lower()
+        for c in cast_list
+        if isinstance(c, dict) and str(c.get("id") or "").strip()
+    }
+
+    expected = expected_scene_count
+    if expected is None and windows:
+        expected = len(windows)
+    if expected is not None and len(items) != int(expected):
+        _warn(
+            f"storyboard: expected exactly {int(expected)} shot(s) locked 1-to-1 to the user's beats, found {len(items)}"
+        )
+
+    for idx, shot in enumerate(items):
+        label = str(shot.get("id") or f"shot_{idx + 1:02d}")
+        win = windows[idx] if idx < len(windows) else {}
+        text_for_scene = str(
+            shot.get("dialogue") or shot.get("voiceover") or win.get("voiceover") or ""
+        ).strip()
+
+        if is_scenes_payload and text_for_scene:
+            wc = len(text_for_scene.split())
+            if wc > 28 or wc / 2.6 > 10.0:
+                if len(_split_sentence_texts(text_for_scene)) <= 1:
+                    _warn(
+                        f"{label}: beat exceeds 10.0s/{28} words ({wc} words) but is a single sentence; "
+                        "kept whole instead of cutting mid-sentence"
+                    )
+
+        raw_speaker = str(shot.get("speaker") or win.get("speaker") or "").strip().lower()
+        speaker = _canonical_speaker(raw_speaker, cast_ids) if raw_speaker else ""
+
+        actors_present = "actors" in shot
+        actors_raw = shot.get("actors") if isinstance(shot.get("actors"), list) else []
+        actors: list[dict[str, Any]] = [a for a in actors_raw if isinstance(a, dict)]
+
+        if not is_2d and actors_present:
+            seen_ids: set[str] = set()
+            deduped: list[dict[str, Any]] = []
+            dropped: list[str] = []
+            for a in actors:
+                cid = _lint_actor_id(a)
+                if cid and cid in seen_ids:
+                    dropped.append(cid)
+                    continue
+                if cid:
+                    seen_ids.add(cid)
+                deduped.append(a)
+            if dropped:
+                _warn(f"{label}: removed duplicate/stacked actor(s) {', '.join(sorted(set(dropped)))}")
+            actors = deduped
+
+            is_narrator_speaker = raw_speaker in _NARRATOR_ALIASES or speaker in _NARRATOR_ALIASES
+            if speaker and not is_narrator_speaker:
+                actor_ids = [_lint_actor_id(a) for a in actors]
+                spk_idx = next(
+                    (i for i, cid in enumerate(actor_ids) if cid == speaker or _SPEAKER_ALIASES.get(cid) == speaker or cid == raw_speaker),
+                    None,
+                )
+                _, cam = _shot_camera_value(shot)
+                focus = str(
+                    shot.get("camera_target") or shot.get("camera_focus") or shot.get("focus_cast_id") or ""
+                ).strip().lower()
+                off_camera = False
+                reason = ""
+                if spk_idx is None:
+                    off_camera = True
+                    reason = f"speaker '{speaker}' is missing from actors"
+                else:
+                    facing = str(actors[spk_idx].get("facing") or "").strip().lower()
+                    if facing in ("away", "back", "off_camera", "offcamera", "off-screen"):
+                        off_camera = True
+                        reason = f"speaker '{speaker}' faces away/off-camera"
+                    elif focus and _canonical_speaker(focus, cast_ids) != speaker:
+                        off_camera = True
+                        reason = f"camera targets '{focus}' instead of speaker '{speaker}'"
+                    elif shot.get("speaker_in_frame") is False:
+                        off_camera = True
+                        reason = f"speaker '{speaker}' is flagged off-camera"
+                    elif cam == "closeup_eyes" and spk_idx > 0:
+                        off_camera = True
+                        reason = f"closeup frames actor slot 1, not speaker '{speaker}'"
+                if off_camera:
+                    if spk_idx is None:
+                        if cast_ids and speaker not in cast_ids and isinstance(payload.get("cast"), list):
+                            payload["cast"].append(
+                                {
+                                    "id": speaker,
+                                    "name": speaker.replace("_", " ").title(),
+                                    "role": "supporting",
+                                    "outfit_color": "#3B82F6",
+                                }
+                            )
+                            cast_ids.add(speaker)
+                        if not actors:
+                            set_id = str(shot.get("set_id") or payload.get("set_id") or "").strip()
+                            pool = ASSET_CATALOG["sets"].get(set_id, {}).get("anchors") or []
+                            actors = [{
+                                "cast_id": speaker,
+                                "anchor": pool[0] if pool else "",
+                                "expression": str(win.get("expr") or shot.get("expr") or "neutral").strip().lower() or "neutral",
+                                "action": "talk",
+                                "facing": "camera",
+                            }]
+                        elif len(actors) == 1:
+                            key = _lint_actor_id_key(actors[0])
+                            actors[0][key] = speaker
+                            if actors[0].get("action") in (None, "", "idle"):
+                                actors[0]["action"] = "talk"
+                            if isinstance(actors[0].get("actions"), list):
+                                actors[0]["actions"] = ["talk"]
+                        else:
+                            key = _lint_actor_id_key(actors[-1])
+                            actors[-1][key] = speaker
+                            if actors[-1].get("action") in (None, "", "idle"):
+                                actors[-1]["action"] = "talk"
+                            if isinstance(actors[-1].get("actions"), list):
+                                actors[-1]["actions"] = ["talk"]
+                        spk_idx = next((i for i, a in enumerate(actors) if _lint_actor_id(a) == speaker), 0)
+                    else:
+                        if str(actors[spk_idx].get("facing") or "").strip().lower() in ("away", "back", "off_camera", "offcamera", "off-screen"):
+                            actors[spk_idx]["facing"] = "camera"
+                    if focus:
+                        for fkey in ("camera_target", "camera_focus", "focus_cast_id"):
+                            if fkey in shot:
+                                shot[fkey] = speaker
+                    if len(actors) == 1:
+                        actors[spk_idx]["facing"] = "camera"
+                    _set_shot_camera(
+                        shot,
+                        preset="medium_two_shot",
+                        generic="two_shot" if len(actors) >= 2 else "medium",
+                    )
+                    _warn(
+                        f"{label}: {reason} — auto-assigned '{speaker}' to the active slot "
+                        f"and reframed to {'two_shot' if len(actors) >= 2 else 'medium'}"
+                    )
+            _repair_actor_spacing(shot, actors, warnings, label)
+            shot["actors"] = actors
+
+        if is_2d:
+            ost = str(shot.get("on_screen_text") or "").strip()
+            if not ost:
+                derived = _derive_on_screen_text(shot)
+                if derived:
+                    shot["on_screen_text"] = derived
+                    _warn(f"{label}: auto-populated on_screen_text '{derived}' for 2D shot")
+            elif len(ost.split()) > 6:
+                trimmed = " ".join(ost.split()[:6])
+                shot["on_screen_text"] = trimmed
+                _warn(f"{label}: trimmed on_screen_text to 6 words for 2D shot")
+
+    cams: list[tuple[str, str]] = []
+    for shot in items:
+        key, val = _shot_camera_value(shot)
+        cams.append((key, val))
+    i = 0
+    while i + 2 < len(items):
+        trio = [cams[i][1], cams[i + 1][1], cams[i + 2][1]]
+        if trio[0] and trio[0] == trio[1] == trio[2]:
+            before = trio[1]
+            after = _vary_shot_camera(items[i + 1], {before})
+            _warn(
+                f"{items[i + 1].get('id') or f'shot_{i + 2:02d}'}: camera varied from '{before}' to '{after}' "
+                "to break a run of 3+ identical camera angles"
+            )
+            cams[i + 1] = _shot_camera_value(items[i + 1])
+        i += 1
+
+    payload["director_warnings"] = warnings[:100]
+    return payload
+
+
+def _split_sentence_texts(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[।.!?])\s+", str(text or "")) if s.strip()]
 
 
 def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | None = None,
@@ -1377,5 +1857,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         cast=cast,
         shots=cleaned_shots,
         director_score=director_score,
+        director_warnings=[str(w) for w in (raw.get("director_warnings") or []) if str(w).strip()]
+        if isinstance(raw.get("director_warnings"), list) else [],
     )
-    return bp.to_dict()
+    return lint_and_repair_storyboard(bp.to_dict())

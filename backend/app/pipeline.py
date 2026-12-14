@@ -12,42 +12,48 @@ from .core.jobs import job_store, job_visual_render_mode
 from .core.media import probe
 from .engines.remotion_3d import director, qa
 from .engines.remotion_3d import renderer as remotion_renderer
-from .engines.remotion_3d.schema import normalize_episode_aspect_ratio, validate_blueprint
+from .engines.remotion_3d.schema import lint_and_repair_storyboard, normalize_episode_aspect_ratio, validate_blueprint
 from .layers import publish, story, thumbnail as thumbnail_layer, voice
 
 
-def _enforce_max_scene_duration(script: dict[str, Any], max_sec: float = 7.0) -> dict[str, Any]:
-    """Split scenes exceeding `max_sec` and remove em-dashes before TTS/Remotion."""
+def _enforce_max_scene_duration(script: dict[str, Any], max_sec: float = 10.0) -> dict[str, Any]:
+    """Sentence-safe scene splitter (v2): word-based durations, never mid-sentence.
+
+    A scene is only split when it exceeds 10.0s (``words / 2.6``) or 28 words,
+    and then only at full sentence boundaries (``।``, ``?``, ``!``, ``.``) —
+    never on commas/dashes or mid-sentence, and never leaving a fragment
+    under 4 words. Single over-long sentences are kept whole. Whitespace word
+    count (not raw character count) drives the estimate so Devanagari
+    combining marks do not inflate durations.
+    """
+    threshold = max(10.0, float(max_sec or 10.0))
     scenes = list(script.get("scenes") or [])
     if not scenes:
         return script
     cleaned: list[dict[str, Any]] = []
     for raw in scenes:
         sc = dict(raw)
+        text_key = "dialogue" if sc.get("dialogue") is not None else ("narration" if sc.get("narration") is not None else ("voiceover" if sc.get("voiceover") is not None else "dialogue"))
         for txt_k in ("dialogue", "narration"):
             if sc.get(txt_k):
                 sc[txt_k] = str(sc[txt_k]).replace(" — ", ", ").replace("—", ", ")
-        dur = float(sc.get("duration") or 5.0)
-        words_list = str(sc.get("dialogue") or sc.get("narration") or "").split()
-        est_dur = max(dur, len(words_list) / 2.6 if words_list else dur)
-        if est_dur <= max_sec:
+        text = str(sc.get(text_key) or "").strip()
+        words_list = text.split()
+        est_dur = len(words_list) / 2.6 if words_list else float(sc.get("duration") or 0.0)
+        if est_dur <= threshold and len(words_list) <= 28:
+            if words_list and not sc.get("duration"):
+                sc["duration"] = story.estimate_duration_sec(len(words_list))
             cleaned.append(sc)
             continue
-        parts = max(2, int((est_dur + max_sec - 0.01) // max_sec))
-        chunk = max(1, (len(words_list) + parts - 1) // parts) if words_list else 0
-        part_dur = round(min(max_sec, dur / parts), 2) if dur > 0 else round(max_sec * 0.7, 2)
-        for idx in range(parts):
+        parts = story.split_text_into_beats(text) if text else [text]
+        for part_text in parts:
+            if not str(part_text).strip():
+                continue
             sub = dict(sc)
-            if words_list:
-                seg_words = words_list[idx * chunk : (idx + 1) * chunk]
-                if not seg_words:
-                    continue
-                seg_txt = " ".join(seg_words)
-                if sc.get("dialogue") is not None:
-                    sub["dialogue"] = seg_txt
-                if sc.get("narration") is not None:
-                    sub["narration"] = seg_txt
-            sub["duration"] = max(2.0, part_dur)
+            for key in ("dialogue", "narration", "voiceover"):
+                if sub.get(key) is not None:
+                    sub[key] = part_text
+            sub["duration"] = story.estimate_duration_sec(len(str(part_text).split()))
             cleaned.append(sub)
     for idx, sc in enumerate(cleaned, start=1):
         sc["scene_number"] = idx
@@ -115,7 +121,8 @@ def run_pipeline(job: dict[str, Any]) -> None:
             )
             job["layers"]["story"].update(status="done", model=f"{prov}/{model}")
         if o.get("enforce_7s", True):
-            script = _enforce_max_scene_duration(script, max_sec=7.0)
+            script = _enforce_max_scene_duration(script, max_sec=10.0)
+            script = lint_and_repair_storyboard(script)
         job["script"] = script
         (jdir / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
         _update(script=script, title=script.get("title") or job["title"], progress=0.22)

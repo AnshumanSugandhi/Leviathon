@@ -274,17 +274,16 @@ def render_on_colab(
     frame_files: list[tuple[int, Any]] = []
     try:
         with props_file.open("rb") as pf, audio_wav.open("rb") as af:
-            files: dict[str, Any] = {
-                "props": ("remotion_props.json", pf, "application/json"),
-                "audio": ("mix.wav", af, "audio/wav"),
-            }
+            files: list[tuple[str, Any]] = [
+                ("props", ("remotion_props.json", pf, "application/json")),
+                ("audio", ("mix.wav", af, "audio/wav")),
+            ]
             frame_uploads: list[tuple[str, Any]] = []
             for fh in [Path(f) for f in (frames or []) if Path(f).is_file()]:
                 handle = fh.open("rb")
                 frame_files.append((len(frame_files), handle))
-                frame_uploads.append((fh.name, handle, "application/octet-stream"))
-            if frame_uploads:
-                files["frames"] = frame_uploads
+                frame_uploads.append(("frames", (fh.name, handle, "application/octet-stream")))
+            files.extend(frame_uploads)
             data = {"scale": str(scale), "concurrency": str(int(concurrency or 0))}
             if composition_id:
                 data["composition_id"] = str(composition_id)

@@ -205,7 +205,9 @@ def test_render_on_colab_uses_colab_worker_routes(tmp_path, monkeypatch):
 
     # Start request is multipart with props + audio and form fields scale/concurrency.
     start_call = [c for c in fake.calls if c[0] == "POST"][0]
-    assert set(start_call[2]["files"].keys()) == {"props", "audio"}
+    files_arg = start_call[2]["files"]
+    keys = {item[0] for item in files_arg}
+    assert keys == {"props", "audio"}
     assert start_call[2]["data"] == {"scale": "1.0", "concurrency": "0"}
 
     assert out_mp4.is_file()

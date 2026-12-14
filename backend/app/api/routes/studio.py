@@ -34,9 +34,10 @@ from ...engines.remotion_3d.schema import (
     normalize_shot_props,
     validate_blueprint,
 )
-from ...layers import publish, story, thumbnail as thumbnail_layer, voice, clip_stitcher
+from ...layers import publish, script_quality, story, thumbnail as thumbnail_layer, voice, clip_stitcher
 from ...pipeline import LAYER3_START, LAYER3_SPAN, _job_dir, _stage_writer, create_and_queue_job, run_pipeline
 from ...services import instagram_scheduler
+from ...services.render_queue import RenderQueueManager, WorkerBusyError, farm_manager, render_queue
 
 router = APIRouter(prefix="/api", tags=["studio"])
 
@@ -77,6 +78,30 @@ class HooksRequest(BaseModel):
     skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
     count: int = 8
     notes: str = ""
+
+
+class ScoredHooksRequest(BaseModel):
+    channel_id: ChannelId = "chupchaap"
+    topic: str | None = None
+    draft: str | None = None
+    script: str | None = None
+    raw_script: str | None = None
+    text: str | None = None
+    lang: str = "hinglish"
+    aspect: str = "9:16"
+    aspect_ratio: str | None = None
+    skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
+    notes: str = ""
+
+
+class HumanizeScriptRequest(BaseModel):
+    channel_id: ChannelId = "chupchaap"
+    script: str | None = None
+    draft: str | None = None
+    raw_script: str | None = None
+    text: str | None = None
+    topic: str | None = None
+    lang: str = "hinglish"
 
 
 class StoryboardRequest(BaseModel):
@@ -692,7 +717,37 @@ def api_hooks(req: HooksRequest):
         return story.generate_hooks(
             topic=req.topic, lang=req.lang, aspect=_aspect_from(req),
             skill_ids=req.skill_ids, count=req.count, notes=req.notes,
+            channel_id=req.channel_id,
         )
+    finally:
+        ACTIVE_CHANNEL_CTX.reset(tok)
+
+
+@router.post("/studio/scripts/hooks")
+@router.post("/scripts/hooks")
+def api_scored_hooks(req: ScoredHooksRequest):
+    source = str(req.topic or req.draft or req.script or req.raw_script or req.text or "").strip()
+    if not source:
+        raise HTTPException(400, "Provide a topic or draft script.")
+    tok = ACTIVE_CHANNEL_CTX.set(req.channel_id)
+    try:
+        return script_quality.generate_scored_hooks(
+            topic=source, draft=source, channel_id=req.channel_id,
+            lang=req.lang, skill_ids=req.skill_ids, notes=req.notes,
+        )
+    finally:
+        ACTIVE_CHANNEL_CTX.reset(tok)
+
+
+@router.post("/studio/scripts/humanize")
+@router.post("/scripts/humanize")
+def api_humanize_script(req: HumanizeScriptRequest):
+    source = str(req.script or req.draft or req.raw_script or req.text or req.topic or "").strip()
+    if not source:
+        raise HTTPException(400, "Provide a draft script to humanize.")
+    tok = ACTIVE_CHANNEL_CTX.set(req.channel_id)
+    try:
+        return script_quality.humanize_script(source, channel_id=req.channel_id, lang=req.lang)
     finally:
         ACTIVE_CHANNEL_CTX.reset(tok)
 
@@ -707,6 +762,7 @@ def api_script(req: StoryboardRequest):
             topic=req.topic, duration=req.duration, scenes=req.scenes,
             lang=req.lang, aspect=_aspect_from(req), chosen_hook=req.chosen_hook,
             skill_ids=req.skill_ids, cast=req.cast, notes=req.notes,
+            channel_id=req.channel_id,
         )
     finally:
         ACTIVE_CHANNEL_CTX.reset(tok)
@@ -1565,6 +1621,309 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
         "blueprint": vis["blueprint"],
         "video_url": f"/api/jobs/{job_id}/video",
     }
+
+
+class FarmWorkerRequest(BaseModel):
+    name: str | None = None  # e.g. "vm1"
+    url: str = ""  # e.g. "https://...trycloudflare.com"
+    worker_id: str | None = None  # explicit id; defaults to slug(name)
+    gpu: str | None = None
+
+
+class FarmEnqueueRequest(BaseModel):
+    worker_id: str = "auto"  # specific VM id/name, or "auto" for shortest queue
+    job_id: str
+    scale: float | None = None
+    concurrency: int | None = None
+    quality: str | None = None  # draft | hd (when scale omitted)
+    episode_title: str | None = None
+    composition_id: str | None = None
+    episode: dict[str, Any] | None = None  # hand-edited blueprint; persisted before enqueue
+    aspect: str | None = None
+    aspect_ratio: str | None = None
+    visual_render_mode: str | None = None
+    caption_config: dict[str, Any] | None = None
+
+
+# --------------------------------------------------------------------------------------------
+# Multi-VM parallel render farm (per-VM FIFO queues; see services/render_queue.py)
+# --------------------------------------------------------------------------------------------
+
+
+@router.get("/studio/farm")
+def api_farm_snapshot():
+    """Return every VM worker plus all queue items (each worker embeds its own queue)."""
+    return farm_manager.snapshot()
+
+
+@router.post("/studio/farm/workers")
+def api_farm_add_worker(req: FarmWorkerRequest):
+    """Add/update a VM (`name` like `vm1`, `url` like a trycloudflare tunnel) and ping `/health`."""
+    worker = farm_manager.upsert_worker(name=req.name, url=req.url, worker_id=req.worker_id, gpu=req.gpu)
+    snap = farm_manager.snapshot()
+    return {"ok": True, "worker": worker, "workers": snap["workers"], "items": snap["items"]}
+
+
+@router.delete("/studio/farm/workers/{worker_id}")
+def api_farm_remove_worker(worker_id: str):
+    """Remove a VM. Rejected (409) while that VM is currently running a render."""
+    try:
+        farm_manager.remove_worker(worker_id)
+    except WorkerBusyError as e:
+        raise HTTPException(409, str(e)) from e
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    snap = farm_manager.snapshot()
+    return {"ok": True, "worker_id": worker_id, "workers": snap["workers"], "items": snap["items"]}
+
+
+@router.post("/studio/farm/enqueue")
+def api_farm_enqueue(req: FarmEnqueueRequest):
+    """Enqueue a job render immediately (<100ms, no render/ping inline).
+
+    `worker_id="auto"` picks the VM with the shortest queue. A hand-edited
+    `episode` blueprint (Layer 03) is persisted to the job first so the VM
+    renders exactly what is on screen — this is still just a fast file write.
+    """
+    if not str(req.job_id or "").strip():
+        raise HTTPException(400, "job_id is required.")
+    job = job_store.get(req.job_id)
+    if job is not None and (req.episode is not None or req.caption_config is not None or req.aspect_ratio or req.aspect):
+        try:
+            jdir = Path(job["dir"])
+            if req.caption_config is not None:
+                job.setdefault("options", {})["caption_config"] = req.caption_config
+            aspect = _aspect_from(req, fallback=_job_aspect(job))
+            _store_aspect(job["options"], aspect)
+            if req.episode is not None:
+                script = _read_script(job)
+                words: list[dict[str, Any]] = []
+                words_file = jdir / "words.json"
+                if words_file.is_file():
+                    try:
+                        words = json.loads(words_file.read_text(encoding="utf-8"))
+                    except Exception:
+                        words = []
+                voiceovers = job.get("voiceovers") or []
+                master_wav = jdir / "assets" / "voice_master.wav"
+                total_dur = remotion_renderer.resolve_episode_duration(
+                    jdir, script, voiceovers=voiceovers,
+                    master_wav=str(master_wav) if master_wav.is_file() else "",
+                )
+                prepared = _prepare_edited_episode(req.episode, total_dur)
+                blueprint = validate_blueprint(
+                    prepared, total_duration=total_dur, words=words, aspect=aspect,
+                    fps=int(prepared.get("fps") or 30),
+                )
+                blueprint["_meta"] = {"model": "hand-edited", "provider": "user", "tokens": 0, "mode": "farm_enqueue"}
+                if req.visual_render_mode:
+                    blueprint["visual_render_mode"] = normalize_visual_render_mode(
+                        req.visual_render_mode, channel_id=job.get("channel_id")
+                    )
+                (jdir / "episode.json").write_text(json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8")
+                job["blueprint"] = blueprint
+            job_store.save(job)
+        except HTTPException:
+            raise
+        except Exception:
+            traceback.print_exc()
+    try:
+        item = farm_manager.enqueue(
+            worker_id=req.worker_id or "auto",
+            job_id=req.job_id,
+            scale=req.scale,
+            concurrency=req.concurrency,
+            episode_title=req.episode_title,
+            composition_id=req.composition_id,
+            quality=req.quality,
+        )
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    return {"ok": True, "item": item}
+
+
+@router.delete("/studio/farm/queue/{queue_id}")
+def api_farm_delete_queue_item(queue_id: str):
+    """Cancel a `queued` item, or delete a `done`/`error`/`cancelled` card. Running -> 409."""
+    try:
+        result = farm_manager.cancel_or_delete(queue_id)
+    except WorkerBusyError as e:
+        raise HTTPException(409, str(e)) from e
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    return {"ok": True, "queue_id": queue_id, "status": result["status"], "item": result.get("item")}
+
+
+# --------------------------------------------------------------------------------------------
+# Two-lane background render queue (colab lane + local lane; see services/render_queue.py)
+# --------------------------------------------------------------------------------------------
+
+class RenderQueueEnqueueRequest(BaseModel):
+    job_id: str = ""
+    episode: dict[str, Any] | None = None  # same hand-edited blueprint payload as layer3-render
+    aspect: str | None = None
+    aspect_ratio: str | None = None
+    visual_render_mode: str | None = None
+    quality: str = "hd"
+    render_mode: str = "auto"  # auto | local | colab | kaggle
+    caption_config: dict[str, Any] | None = None
+    force: bool = False
+    strict_gpu: bool | None = None
+    scale: float | None = None
+    concurrency: int | None = None
+    use_remote: bool | None = None
+    remote_url: str | None = None
+    worker_url: str | None = None
+    lane: str | None = None  # colab | local (wins over render_mode/use_remote when set)
+    composition_id: str | None = None
+    episode_title: str | None = None
+
+
+def _revert_job_after_queue_cancel(job_id: str) -> None:
+    """Undo the enqueue-time ``queued`` job status after a queued item is cancelled."""
+    job = job_store.get(job_id)
+    if not job or job.get("status") != "queued":
+        return
+    still_active = any(
+        i.get("job_id") == job_id and i.get("status") in ("queued", "running")
+        for i in render_queue.list_items(limit=0)
+    )
+    if still_active:
+        return
+    try:
+        has_video = (Path(job["dir"]) / "clips" / "final.mp4").is_file()
+    except Exception:
+        has_video = False
+    job["status"] = "done" if has_video else "draft"
+    job["stage"] = "Ready" if has_video else "Draft"
+    if has_video:
+        job["progress"] = 1.0
+    job_store.save(job)
+
+
+@router.post("/studio/render-queue")
+def api_enqueue_render_queue(req: RenderQueueEnqueueRequest):
+    """Enqueue a Layer 3 render onto the colab or local lane and return immediately (<100ms).
+
+    Accepts the same payload as ``POST /api/jobs/{job_id}/layer3-render`` (with ``job_id`` in
+    the body) plus ``scale``/``concurrency``/``use_remote``/``remote_url``/``lane``. A
+    hand-edited ``episode`` blueprint is persisted first (fast file write, like the farm
+    enqueue) so the background worker renders exactly what is on screen; the slow render
+    itself runs in a lane worker thread and streams progress into the queue item.
+    """
+    job_id = str(req.job_id or "").strip()
+    if not job_id:
+        raise HTTPException(400, "job_id is required.")
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    if req.render_mode not in ("auto", "local", "colab", "kaggle"):
+        raise HTTPException(400, "render_mode must be auto, local, colab or kaggle.")
+    if req.lane is not None and str(req.lane).strip().lower() not in ("colab", "local"):
+        raise HTTPException(400, "lane must be 'colab' or 'local'.")
+    quality = str(req.quality or "hd").lower()
+    if quality not in ("draft", "hd"):
+        quality = "hd"
+    if req.scale is not None:
+        try:
+            quality = "draft" if float(req.scale) < 1.0 else "hd"
+        except (TypeError, ValueError):
+            pass
+
+    payload: dict[str, Any] = req.model_dump()
+    payload["quality"] = quality
+    lane = RenderQueueManager.resolve_lane(payload)
+    payload["lane"] = lane
+    lane_label = "T4" if lane == "colab" else "LOCAL"
+
+    # Fast prep only (no rendering inline): persist caption/aspect/visual choices and any
+    # hand-edited blueprint so the lane worker renders the on-screen state.
+    try:
+        jdir = Path(job["dir"])
+        options = job.setdefault("options", {})
+        if req.caption_config is not None:
+            options["caption_config"] = req.caption_config
+        if req.strict_gpu is not None:
+            options["strict_gpu"] = req.strict_gpu
+        aspect = _aspect_from(req, fallback=_job_aspect(job))
+        _store_aspect(options, aspect)
+        vrm = normalize_visual_render_mode(
+            req.visual_render_mode or job_visual_render_mode(job), channel_id=job.get("channel_id")
+        )
+        job["render_mode"] = vrm
+        options["visual_render_mode"] = vrm
+        options["quality"] = quality
+        options["render_mode"] = req.render_mode
+        if req.episode is not None:
+            script = _read_script(job)
+            words: list[dict[str, Any]] = []
+            words_file = jdir / "words.json"
+            if words_file.is_file():
+                try:
+                    loaded = json.loads(words_file.read_text(encoding="utf-8"))
+                    words = loaded if isinstance(loaded, list) else []
+                except Exception:
+                    words = []
+            voiceovers = job.get("voiceovers") or []
+            master_wav = jdir / "assets" / "voice_master.wav"
+            total_dur = remotion_renderer.resolve_episode_duration(
+                jdir, script, voiceovers=voiceovers,
+                master_wav=str(master_wav) if master_wav.is_file() else "",
+            )
+            prepared = _prepare_edited_episode(req.episode, total_dur)
+            blueprint = validate_blueprint(
+                prepared, total_duration=total_dur, words=words, aspect=aspect,
+                fps=int(prepared.get("fps") or 30),
+            )
+            blueprint["_meta"] = {"model": "hand-edited", "provider": "user", "tokens": 0, "mode": "render_queue"}
+            blueprint["visual_render_mode"] = vrm
+            (jdir / "episode.json").write_text(json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8")
+            job["blueprint"] = blueprint
+        job["status"] = "queued"
+        job["stage"] = f"Layer 3 · Queued ({lane_label})"
+        job["progress"] = 0.0
+        job["error"] = None
+        job_store.save(job)
+    except HTTPException:
+        raise
+    except Exception:
+        traceback.print_exc()
+
+    item = render_queue.enqueue(
+        job_id=job_id,
+        payload=payload,
+        episode_title=req.episode_title or str(job.get("title") or ""),
+        composition_id=req.composition_id,
+        lane=lane,
+        quality=quality,
+    )
+    return {"ok": True, "item": item}
+
+
+@router.get("/studio/render-queue")
+def api_list_render_queue():
+    """Return the most recent 30 render-queue items plus live lane counts."""
+    snap = render_queue.snapshot(limit=30)
+    return {"items": snap["items"], "active_count": snap["active_count"], "queued_count": snap["queued_count"]}
+
+
+@router.delete("/studio/render-queue/{queue_id}")
+def api_delete_render_queue_item(queue_id: str):
+    """Cancel a `queued` item (skipped by its lane worker), or remove a finished/errored
+    item from the list. Cancelling a running item -> 409."""
+    try:
+        result = render_queue.cancel_or_delete(queue_id)
+    except WorkerBusyError as e:
+        raise HTTPException(409, str(e)) from e
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    if result.get("status") == "cancelled":
+        cancelled_job_id = str((result.get("item") or {}).get("job_id") or "")
+        if cancelled_job_id:
+            _revert_job_after_queue_cancel(cancelled_job_id)
+    return {"ok": True, "queue_id": queue_id, "status": result["status"], "item": result.get("item")}
 
 
 _FRAME_MAX_BYTES = 25 * 1024 * 1024

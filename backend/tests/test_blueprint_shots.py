@@ -313,3 +313,51 @@ def test_on_screen_text_survives_validation_and_props(tmp_path, monkeypatch) -> 
     assert prop_shots[1]["on_screen_text"] == ""
     assert prop_shots[1]["text_animation"] == "bold_bounce"
     assert prop_shots[1]["text_position"] == "top"
+
+
+def test_beat1_stretched_words_clamped_to_shot_window(tmp_path, monkeypatch) -> None:
+    """Beat #1 Whisper words stretched to 8.0s must not bleed past their 0-4.3s shot."""
+    import json
+
+    from backend.app.engines.remotion_3d import renderer
+
+    blueprint = {
+        "fps": 30,
+        "shots": [
+            {"id": "shot_01", "scene_index": 1, "speaker": "narrator", "dialogue": "ने DATA CRUNCH", "start_sec": 0.0, "end_sec": 4.3},
+            {"id": "shot_02", "scene_index": 2, "speaker": "rohan", "dialogue": "मेरा है! ROHAN", "start_sec": 4.3, "end_sec": 8.6},
+        ],
+    }
+    words = [
+        {"w": "ने", "s": 0.0, "e": 2.7, "scene_index": 1, "speaker": "narrator"},
+        {"w": "DATA", "s": 2.7, "e": 5.4, "scene_index": 1, "speaker": "narrator"},
+        {"w": "CRUNCH", "s": 5.4, "e": 8.0, "scene_index": 1, "speaker": "narrator"},
+        {"w": "मेरा", "s": 9.0, "e": 10.0, "scene_index": 2, "speaker": "rohan"},
+        {"w": "है!", "s": 10.0, "e": 11.0, "scene_index": 2, "speaker": "rohan"},
+        {"w": "ROHAN", "s": 11.0, "e": 12.0, "scene_index": 2, "speaker": "rohan"},
+    ]
+
+    synced = renderer._sync_words_to_shots(blueprint, words)
+    assert words[2]["e"] == 8.0, "sync must not mutate the input Whisper words"
+
+    beat1_tokens = ["ने", "DATA", "CRUNCH"]
+    beat2_tokens = ["मेरा", "है!", "ROHAN"]
+    beat1 = [w for w in synced if w["w"] in beat1_tokens]
+    beat2 = [w for w in synced if w["w"] in beat2_tokens]
+    assert [w["w"] for w in beat1] == beat1_tokens
+    assert [w["w"] for w in beat2] == beat2_tokens
+    assert len(synced) == 6, f"expected exactly the 6 dialogue words, got {len(synced)}"
+    for w in beat1:
+        assert 0.0 <= float(w["s"]) < float(w["e"]) <= 4.3, f"Beat #1 word leaked outside [0.0, 4.3]: {w}"
+    for w in beat2:
+        assert 4.3 <= float(w["s"]) < float(w["e"]) <= 8.6, f"Beat #2 word leaked outside [4.3, 8.6]: {w}"
+    assert max(float(w["e"]) for w in beat1) <= min(float(w["s"]) for w in beat2)
+
+    monkeypatch.setattr(renderer, "_mix_audio", lambda *args, **kwargs: None)
+    props_file = renderer._write_props(blueprint, words, tmp_path)
+    props_words = json.loads(props_file.read_text(encoding="utf-8"))["words"]
+    props_beat1 = [w for w in props_words if w["w"] in beat1_tokens]
+    assert [w["w"] for w in props_beat1] == beat1_tokens
+    assert len(props_words) == 6
+    for w in props_beat1:
+        assert 0.0 <= float(w["s"]) < float(w["e"]) <= 4.3, f"props Beat #1 word leaked outside [0.0, 4.3]: {w}"

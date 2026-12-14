@@ -54,6 +54,54 @@ export interface HookOption {
   why_it_works: string;
 }
 
+export interface ScoredHook {
+  hook: string;
+  text?: string;
+  formula: string;
+  formula_id?: string;
+  angle?: string;
+  visual_hook?: string;
+  why_it_works?: string;
+  score: number;
+  score_out_of_10?: number;
+  scroll_stop?: number;
+  three_second_clarity?: number;
+  spoken_punch?: number;
+  scores?: {
+    scroll_stop: number;
+    three_second_clarity: number;
+    clarity_3s?: number;
+    spoken_punch: number;
+  };
+}
+
+export interface HumanizeCheck {
+  id?: string;
+  key?: string;
+  name?: string;
+  label?: string;
+  score: number;
+  max_score?: number;
+  findings?: string[];
+}
+
+export interface HumanizeFlaggedDetail {
+  line_index?: number;
+  index?: number;
+  line?: number;
+  text: string;
+  issues?: string[];
+  checks?: string[];
+}
+
+export interface HumanizeResult {
+  score: number;
+  checks: HumanizeCheck[];
+  flagged_lines: string[];
+  flagged_details?: HumanizeFlaggedDetail[];
+  humanized_script: string;
+}
+
 export interface StoryboardScene {
   chapter: string;
   speaker: string;
@@ -862,6 +910,45 @@ export interface WorkerStatus {
   platform?: string;
 }
 
+export type FarmItemStatus = "queued" | "running" | "done" | "error" | "cancelled";
+
+export interface FarmQueueItem {
+  queue_id: string;
+  worker_id: string;
+  job_id: string;
+  episode_title: string;
+  composition_id?: string | null;
+  scale?: number;
+  concurrency?: number;
+  quality?: string;
+  status: FarmItemStatus;
+  stage: string;
+  frames_rendered: number;
+  frames_total: number;
+  output_url: string;
+  error?: string | null;
+  created_at: number;
+}
+
+export interface FarmWorker {
+  worker_id: string;
+  name: string;
+  url: string;
+  status: string;
+  gpu?: string;
+  active_job_id?: string | null;
+  is_local?: boolean;
+  queued_count?: number;
+  running_count?: number;
+  queue?: FarmQueueItem[];
+  items?: FarmQueueItem[];
+}
+
+export interface FarmSnapshot {
+  workers: FarmWorker[];
+  items: FarmQueueItem[];
+}
+
 export interface FrameItem {
   idx: number;
   t: number;
@@ -1048,6 +1135,56 @@ export interface ClipperSession {
   updated_at?: number;
 }
 
+export type RenderQueueLane = "colab" | "local";
+export type RenderQueueStatus = "queued" | "running" | "done" | "error" | "cancelled";
+
+export interface RenderQueueItem {
+  queue_id: string;
+  job_id: string;
+  episode_title: string;
+  composition_id?: string | null;
+  lane: RenderQueueLane;
+  status: RenderQueueStatus;
+  stage: string;
+  frames_rendered: number;
+  frames_total: number;
+  eta_sec?: number | null;
+  output_url: string;
+  error: string;
+  created_at: number;
+  started_at?: number | null;
+  finished_at?: number | null;
+  progress?: number;
+  scale?: number | null;
+  concurrency?: number;
+  quality?: string;
+}
+
+export interface RenderQueueSnapshot {
+  items: RenderQueueItem[];
+  active_count: number;
+  queued_count: number;
+}
+
+export interface RenderQueueEnqueuePayload {
+  job_id: string;
+  episode?: EpisodeBlueprint;
+  quality?: string;
+  aspect?: string;
+  aspect_ratio?: string;
+  render_mode?: string;
+  visual_render_mode?: VisualRenderMode;
+  strict_gpu?: boolean;
+  scale?: number;
+  concurrency?: number;
+  use_remote?: boolean;
+  remote_url?: string;
+  lane?: RenderQueueLane;
+  composition_id?: string;
+  episode_title?: string;
+  caption_config?: Partial<CaptionConfig>;
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   if (!res.ok) {
@@ -1161,6 +1298,13 @@ export const api = {
     req<{ ok: boolean; job: StudioJob }>(`/api/jobs/${jobId}/run`, jsonInit(payload)),
   hooks: (payload: Record<string, unknown>) =>
     req<{ hooks: HookOption[]; model: string; provider: string; tokens: number }>("/api/hooks", jsonInit(payload)),
+  scoredHooks: (payload: Record<string, unknown>) =>
+    req<{ hooks: ScoredHook[]; channel_id?: string; ban_list?: string[]; model: string; provider: string; tokens: number }>(
+      "/api/studio/scripts/hooks",
+      jsonInit(payload),
+    ),
+  humanizeScript: (payload: Record<string, unknown>) =>
+    req<HumanizeResult>("/api/studio/scripts/humanize", jsonInit(payload)),
   script: (payload: Record<string, unknown>) =>
     req<{
       script: ScriptData;
@@ -1286,6 +1430,14 @@ export const api = {
       blueprint?: EpisodeBlueprint;
       video_url: string;
     }>(`/api/jobs/${jobId}/layer3-render`, jsonInit(payload)),
+  enqueueRenderQueue: (payload: RenderQueueEnqueuePayload) =>
+    req<{ ok: boolean; item: RenderQueueItem }>("/api/studio/render-queue", jsonInit(payload)),
+  listRenderQueue: () => req<RenderQueueSnapshot>("/api/studio/render-queue"),
+  cancelRenderQueueItem: (queueId: string) =>
+    req<{ ok: boolean; queue_id: string; status: string; item: RenderQueueItem | null }>(
+      `/api/studio/render-queue/${encodeURIComponent(queueId)}`,
+      { method: "DELETE" },
+    ),
   uploadJobFrames: (
     jobId: string,
     files: File[],
@@ -1430,6 +1582,38 @@ export const api = {
   diagnoseWorker: () =>
     req<{ slots: WorkerSlot; kind: string; url: string; health: WorkerStatus; hint: string }>(
       "/api/worker/diagnose",
+    ),
+
+  // --- multi-VM render farm (Kanban per-VM queues)
+  getFarm: () => req<FarmSnapshot>("/api/studio/farm"),
+  addFarmWorker: (payload: { name?: string; url: string; worker_id?: string; gpu?: string }) =>
+    req<{ ok: boolean; worker: FarmWorker; workers: FarmWorker[]; items: FarmQueueItem[] }>(
+      "/api/studio/farm/workers",
+      jsonInit(payload),
+    ),
+  deleteFarmWorker: (workerId: string) =>
+    req<{ ok: boolean; worker_id: string; workers: FarmWorker[]; items: FarmQueueItem[] }>(
+      `/api/studio/farm/workers/${encodeURIComponent(workerId)}`,
+      { method: "DELETE" },
+    ),
+  enqueueFarm: (payload: {
+    worker_id?: string;
+    job_id: string;
+    scale?: number;
+    concurrency?: number;
+    quality?: string;
+    episode_title?: string;
+    composition_id?: string;
+    episode?: EpisodeBlueprint;
+    aspect?: string;
+    aspect_ratio?: string;
+    visual_render_mode?: VisualRenderMode;
+    caption_config?: Partial<CaptionConfig>;
+  }) => req<{ ok: boolean; item: FarmQueueItem }>("/api/studio/farm/enqueue", jsonInit(payload)),
+  deleteFarmQueueItem: (queueId: string) =>
+    req<{ ok: boolean; queue_id: string; status: string; item?: FarmQueueItem | null }>(
+      `/api/studio/farm/queue/${encodeURIComponent(queueId)}`,
+      { method: "DELETE" },
     ),
 
   // --- settings
