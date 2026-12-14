@@ -33,7 +33,7 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
         "default_set": "office_interior",
         "default_font": "Poppins ExtraBold",
         "default_script_style": "witty",
-        "default_cta_template": "लॉ {next_num} के लिए फॉलो करो... चुपचाप!",
+        "default_cta_template": "Law {next_num} ke liye follow karo... chupchaap!",
         # ChupChaap default TTS provider: Google AI Studio (Gemini TTS).
         "default_provider": "google_ai_studio",
         "default_voices": {
@@ -50,7 +50,7 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
         "default_set": "deserted_classroom",
         "default_font": "Anton",
         "default_script_style": "dark_thriller",
-        "default_cta_template": "Part {next_num} के लिए फॉलो करो!",
+        "default_cta_template": "Part {next_num} ke liye follow karo!",
     },
     "chitraverse": {
         "label": "Chitraverse",
@@ -58,7 +58,7 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
         "default_set": "deserted_classroom",
         "default_font": "Anton",
         "default_script_style": "dark_thriller",
-        "default_cta_template": "Part {next_num} के लिए फॉलो करो!",
+        "default_cta_template": "Part {next_num} ke liye follow karo!",
     },
     "clipper": {
         "label": "Viral Clips #3",
@@ -66,7 +66,7 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
         "default_layout": "facecam_top",
         "default_font": "Poppins Black",
         "default_script_style": "witty",
-        "default_cta_template": "Part {next_num} के लिए फॉलो करो!",
+        "default_cta_template": "Part {next_num} ke liye follow karo!",
     },
 }
 

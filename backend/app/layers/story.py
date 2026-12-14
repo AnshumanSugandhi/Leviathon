@@ -26,22 +26,18 @@ from .script_quality import (
 
 def _lang_label(lang: str) -> str:
     l = (lang or "en").strip().lower()
-    if l in ("hi-en", "hinglish", "hi"):
-        return (
-            "Hinglish in DEVANAGARI script ONLY: spoken Hindi strictly in Devanagari "
-            "(नहीं, क्या, हिसाब, में, तो, है, और), keeping natural English words "
-            "(promotion, credit, salary, manager, deadline, Excel) in Latin script. "
-            "NEVER write Romanized Hindi (nahi, kya, hisaab, mein, toh, hai, aur) — Roman Hindi fails TTS quality control."
-        )
+    if l in ("hi-en", "hinglish"):
+        return "Hinglish (natural spoken Romanized Hinglish in Latin script, e.g. 'Bunty ne boss ki galti sudhaar di')"
+    if l == "hi":
+        return "Hindi (Devanagari)"
     return "English"
 
 
 CHUPCHAAP_SPEECH_FORMAT_RULE = (
-    "ChupChaap scripts: write spoken dialogue in clean Devanagari Hindi, "
+    "ChupChaap scripts: write spoken dialogue in natural spoken Romanized Hinglish (Latin script), "
     "keeping natural corporate/modern English words (like promotion, credit, salary, manager, deadline) "
     "in English Latin script so TTS reads them naturally without clutter. "
-    "NEVER use Romanized Hindi words such as nahi, kya, hisaab, mein, toh, hai, aur — "
-    "every spoken Hindi word must be in Devanagari script."
+    "Layer 01 output stays Romanized Hinglish; Devanagari conversion happens only in the Layer 02 TTS export."
 )
 
 SCRIPT_STYLE_PROMPT_RULES: dict[str, str] = {
@@ -124,7 +120,7 @@ def enforce_series_cta(
         vo = str(final.get("voiceover") or "").strip()
         suffix_parts: list[str] = []
         if vo and not _anchor_present(vo, episode_number):
-            suffix_parts.append(f"{anchor_label} का यही सच है।")
+            suffix_parts.append(f"{anchor_label} ka yahi sach hai.")
         if resolved_cta.lower() not in vo.lower():
             suffix_parts.append(resolved_cta)
         if suffix_parts:
@@ -239,7 +235,7 @@ Creator notes: {notes}
 {format_channel_ban_prompt(memory)}
 
 {style_block}
-DEVANAGARI RULE (default ON): spoken Hindi strictly in Devanagari script (नहीं, क्या, हिसाब, में, तो); natural English words stay in Latin script. NEVER Romanized Hindi (nahi, kya, hisaab, mein, toh, hai, aur).
+ROMANIZED HINGLISH RULE: Layer 01 writes natural spoken Romanized Hinglish (Latin script, e.g. "nahi", "kya", "hisaab", "mein", "toh") — Devanagari conversion happens only in Layer 02 TTS export.
 SERIES CTA TEMPLATE: {cta_info['cta_template']} (resolved: {cta_info['resolved_cta']})
 
 ACTIVE SKILLS:
@@ -317,7 +313,7 @@ ACTIVE SKILLS:
 {skill_block}
 
 STRICT CRAFT RULES:
-1. REAL CHARACTER BANTER (NOT PURE SUMMARY): At least 50% of scenes MUST be direct spoken dialogue between `bunty`, `boss`, and `coworker` (first/second person banter like "सर, वह एक्सेल शीट मैंने..." or "बंटी, यह क्या बकवास है?!"), NOT third-person narration summarizing what happened.
+1. REAL CHARACTER BANTER (NOT PURE SUMMARY): At least 50% of scenes MUST be direct spoken dialogue between `bunty`, `boss`, and `coworker` (first/second person banter like "Sir, woh Excel sheet maine..." or "Bunty, ye kya bakwaas hai?!"), NOT third-person narration summarizing what happened.
 2. CONCRETE SPECIFICS: NEVER use vague placeholders like "secret cards", "magic trick", "data", or "things". Ground every beat in relatable Indian office/street details (Excel sheet, appraisal mail, 11 PM Slack ping, credit-stealing colleague, chai tapri, client call, PPT deck, CC'd HR email).
 3. STRICT 8-BEAT DRAMATIC ARC (for ~40-55s Shorts; scale seamlessly if {scenes} differs):
    - Scene 1 (0-4s): MID-ACTION HOOK — drop straight into an absurd, risky, or tense office/street move.
@@ -327,17 +323,17 @@ STRICT CRAFT RULES:
    - Scene 6: THE RECEIPT / PROOF — Concrete proof (a timestamped mail, Excel formula, or client CC) flips the room.
    - Scene 7: WHY IT WORKED — 1 crisp psychological line from `narrator` explaining the power dynamic.
    - Scene 8: SAVAGE LAW PAYOFF — 1-sentence twist reframing Scene 1 with fresh wording. NEVER copy-paste or repeat Scene 1's voiceover verbatim.
-4. TIGHT PACING: Every scene's `voiceover` MUST be 8-14 words max (~3.5-5.5s), natural Mumbai/Delhi corporate Hinglish in DEVANAGARI script (no stiff textbook Hindi, never Romanized Hindi like "nahi", "kya", "hisaab", "mein", "toh", never translated-English phrasing like "कोई चीट नहीं", no AI clichés, no em-dashes).
+4. TIGHT PACING: Every scene's `voiceover` MUST be 8-14 words max (~3.5-5.5s), natural Mumbai/Delhi corporate Hinglish in Romanized Latin script (no stiff textbook Hindi, never translated-English phrasing like "koi cheat nahi", no AI clichés, no em-dashes).
 5. CAST & ACTING ALIGNMENT: Every scene MUST pick the exact `speaker` (`narrator` | `bunty` | `boss` | `coworker`), matching `expr` (`smug`, `angry`, `worried`, `deadpan`, `shocked`, `proud`), and `action` (`talk`, `point`, `idle`, `wave`), plus a concrete English `prompt` stating who is talking to whom and where. NEVER start `voiceover` with `Boss:` or `Bunty:` — the `speaker` field already tracks who speaks.
 6. IRONIC REVERSAL / TRAP: The story MUST have a genuine ironic reversal or trap (never a mundane "I already sent the email" resolution).
 
 7. CHUPCHAAP SPEECH FORMATTING: {CHUPCHAAP_SPEECH_FORMAT_RULE}
 
-GOLD-STANDARD CHUPCHAAP HINGLISH TONE REFERENCE (Devanagari spoken Hindi + natural English words in Latin script, NEVER Romanized Hindi):
-- Hook (speaker="narrator", expr="deadpan"): "सोमवार सुबह बंटी ने गलत एक्सेल शीट स्क्रीन-शेयर कर दी।"
-- Escalation (speaker="boss", expr="angry"): "बंटी! पूरे क्लाइंट कॉल पर मेरी बेइज्जती करवा रहा है क्या?!"
-- Bait (speaker="bunty", expr="smug"): "सॉरी सर, लगता है राहुल वाली फाइल खुल गई।"
-- Reversal (speaker="narrator", expr="proud"): "बॉस को लगा बंटी फँस गया... पर ट्रैप राहुल के लिए था।"
+GOLD-STANDARD CHUPCHAAP HINGLISH TONE REFERENCE:
+- Hook (speaker="narrator", expr="deadpan"): "Monday subah Bunty ne galat Excel sheet screen-share kar di."
+- Escalation (speaker="boss", expr="angry"): "Bunty! Pure client call pe meri beizzati karwa raha hai kya?!"
+- Bait (speaker="bunty", expr="smug"): "Sorry sir, lagta hai Rahul wali file khul gayi."
+- Reversal (speaker="narrator", expr="proud"): "Boss ko laga Bunty phans gaya... par trap Rahul ke liye tha."
 
 Return ONE JSON object:
 {{
@@ -887,7 +883,7 @@ def parse_raw_script_to_storyboard(
         meta_hint = "SCRIPT HEADERS: " + ", ".join(f"{k}={v}" for k, v in header_meta.items() if v) + "\n"
 
     prompt = f"""You are a storyboard visual director for a {aspect} vertical animated short in {_lang_label(lang)}.
-DEVANAGARI RULE: spoken Hindi stays in Devanagari (never Romanized Hindi); locked beats below are verbatim — do NOT rewrite them.
+LAYER 01 RULE: locked beats below are verbatim Romanized Hinglish — do NOT rewrite them or convert script.
 {script_style_prompt_block(script_style, channel_id=channel_id)}
 I have ALREADY split the user's pasted script into {len(locked_beats)} numbered verbatim beats below.
 Do NOT rewrite, merge, skip, or modify any spoken words — ONLY supply visual metadata for EVERY index 0..{len(locked_beats) - 1}.

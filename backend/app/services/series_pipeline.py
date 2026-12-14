@@ -266,7 +266,7 @@ def generate_next_scripts(
 Theme & Craft Rules:
 {theme}
 Language: {preset.get('lang', 'hinglish')}
-DEVANAGARI RULE (default ON): spoken Hindi strictly in Devanagari script (नहीं, क्या, हिसाब, में, तो); natural English words stay in Latin script. NEVER Romanized Hindi (nahi, kya, hisaab, mein, toh, hai, aur).
+LAYER 01 RULE: write natural spoken Romanized Hinglish (Latin script) — Devanagari conversion happens only in Layer 02 TTS export; never output Devanagari Hindi in scripts.
 {story.script_style_prompt_block(eff_style, channel_id=cid)}
 SERIES CTA: template "{eff_cta}". For each episode number in {episode_numbers}, the final beat MUST explicitly name that episode (Ep/Law/Day N) in its payoff and MUST end with the CTA with {{next_num}} resolved to N + 1.
 {top_hooks_hint}

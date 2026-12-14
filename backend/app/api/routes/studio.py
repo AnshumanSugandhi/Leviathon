@@ -1070,8 +1070,8 @@ def api_layer1_script(job_id: str, req: StoryboardRequest):
 
 @router.get("/studio/jobs/{job_id}/tts-script")
 @router.get("/jobs/{job_id}/tts-script")
-def api_job_tts_script(job_id: str):
-    """Layer 02 Devanagari TTS export built directly from the job's saved storyboard."""
+def api_job_tts_script(job_id: str, refresh: bool = False):
+    """Layer 02 on-demand Hinglish -> Devanagari+English TTS export (cached in the job folder)."""
     job = job_store.get(job_id)
     if not job:
         raise HTTPException(404, "Job not found.")
@@ -1092,6 +1092,8 @@ def api_job_tts_script(job_id: str):
         channel_id=channel_id,
         cta_template=options.get("cta_template") or script.get("cta_template"),
         job_id=job_id,
+        job_dir=Path(job["dir"]),
+        refresh=refresh,
     )
 
 

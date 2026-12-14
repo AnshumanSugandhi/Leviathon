@@ -119,7 +119,7 @@ export interface TtsScriptResult {
   single_speaker_text: string;
   multi_speaker_text: string;
   style_prompt: string;
-  romanized_warnings: string[];
+  cached?: boolean;
   lines?: Array<{
     index: number;
     scene_index?: number;
@@ -1365,8 +1365,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
-  getTtsScript: (jobId: string) =>
-    req<TtsScriptResult>(`/api/studio/jobs/${jobId}/tts-script`),
+  getTtsScript: (jobId: string, opts?: { refresh?: boolean }) =>
+    req<TtsScriptResult>(`/api/studio/jobs/${jobId}/tts-script${opts?.refresh ? "?refresh=true" : ""}`),
   saveBlueprint: (jobId: string, blueprint: EpisodeBlueprint) =>
     req<{ ok: boolean; job: StudioJob; blueprint: EpisodeBlueprint }>(`/api/jobs/${jobId}/blueprint`, {
       method: "PUT",

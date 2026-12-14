@@ -182,6 +182,21 @@ def test_humanize_clean_spoken_scores_high_and_preserves():
     assert result["humanized_script"] == clean
 
 
+def test_humanize_clean_romanized_hinglish_not_penalized():
+    """Layer 01 is Romanized Hinglish ONLY: clean spoken Roman lines score high, unflagged, preserved."""
+    clean = (
+        "HR ne bola hike ka budget nahi hai toh salary ruk gayi.\n"
+        "Bunty bola sir offer letter mein 40% hike likha hai.\n"
+        "Boss bola yeh hisaab galat hai, dobara check karo.\n"
+        "Matlab trap Rahul ke liye tha, samajh gaya kya?"
+    )
+    result = script_quality.humanize_script(clean)
+    assert result["score"] >= 85, result["checks"]
+    assert result["flagged_lines"] == [], result["flagged_details"]
+    assert result["humanized_script"] == clean
+    assert "romanized_hindi_words" not in result
+
+
 def test_humanize_preserves_devanagari_and_splits_runon():
     bookish_dev = (
         "इसके अतिरिक्त उपरोक्त घटना के संबंध में फलस्वरूप यह अत्यंत महत्वपूर्ण है कि "

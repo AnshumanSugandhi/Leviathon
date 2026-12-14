@@ -1,18 +1,23 @@
-"""Layer 02 Devanagari TTS export helper.
+"""Layer 02 on-demand Devanagari TTS export.
 
-Builds a clean Google AI Studio / ElevenLabs-ready export directly from a
-job's saved storyboard: standalone numbers and percentages are spoken as
-Hindi words, brackets/markdown/stage notes are stripped, and any lines that
-still contain Romanized Hindi are flagged.
+Layer 01 storyboards are Romanized Hinglish. This helper converts those saved
+lines into Devanagari Hindi + natural English words strictly for copy-pasting
+into Google AI Studio / ElevenLabs — it never mutates the saved storyboard or
+the on-screen Romanized Hinglish subtitles. Conversion uses the project LLM
+provider with a deterministic word-map fallback, and the result can be cached
+in the job folder keyed by a hash of the storyboard lines.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 from ..core.jobs import normalize_channel_id
+from ..core.llm import call_json_llm
 from .script_quality import (
-    find_romanized_hindi_words,
     normalize_script_style,
     resolve_series_cta,
 )
@@ -25,10 +30,11 @@ __all__ = [
     "build_devanagari_tts_export",
     "build_style_prompt",
     "clean_tts_line",
+    "convert_hinglish_to_devanagari",
+    "deterministic_convert_line",
     "normalize_numbers_to_hindi_words",
     "normalize_number_words",
     "number_to_hindi_words",
-    "find_romanized_hindi_words",
 ]
 
 _HINDI_ONES: tuple[str, ...] = (
@@ -148,8 +154,8 @@ _SPEAKER_PREFIX_RE = re.compile(
 )
 
 
-def clean_tts_line(text: Any) -> str:
-    """Strip brackets/markdown/stage notes and speaker tags; normalize numbers to Hindi words."""
+def _strip_tts_line(text: Any) -> str:
+    """Strip brackets/markdown/stage notes and speaker tags (no conversion yet)."""
     out = str(text or "")
     out = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", out)
     out = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", out)
@@ -170,13 +176,152 @@ def clean_tts_line(text: Any) -> str:
     out = out.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
     out = re.sub(r"[\U0001F000-\U0001FFFF\u2600-\u27BF\uFE0F]", "", out)
     out = re.sub(r"\.\.\.+", ", ", out)
-    out = normalize_numbers_to_hindi_words(out)
+    out = re.sub(r"\s+", " ", out).strip()
+    if len(out) >= 2 and out[0] == out[-1] and out[0] in ('"', "'"):
+        out = out[1:-1].strip()
+    return out.strip(" ,")
+
+
+def _tidy_line(out: str) -> str:
     out = re.sub(r"\s+([,.!?।])", r"\1", out)
     out = re.sub(r",\s*,+", ", ", out)
     out = re.sub(r"\s+", " ", out).strip(" ,\"'")
     if len(out) >= 2 and out[0] == out[-1] and out[0] in ('"', "'"):
         out = out[1:-1].strip()
     return out.strip(" ,")
+
+
+def clean_tts_line(text: Any) -> str:
+    """Strip brackets/markdown/stage notes and speaker tags; normalize numbers to Hindi words."""
+    return _tidy_line(normalize_numbers_to_hindi_words(_strip_tts_line(text)))
+
+
+# --- Hinglish (Romanized) -> Devanagari conversion (Layer 02 only; never mutates Layer 01) ---
+
+_KEEP_LATIN_WORDS: frozenset[str] = frozenset({
+    "ai", "hr", "salary", "offer", "control", "message", "excel", "email", "internet",
+    "online", "app", "apps", "laptop", "computer", "software", "website", "deadline",
+    "promotion", "credit", "budget", "target", "project", "designation", "increment",
+    "startup", "brand", "product", "marketing", "sales", "team", "staff",
+})
+
+_ROMAN_TO_DEVANAGARI: dict[str, str] = {
+    "main": "मैं", "mujhe": "मुझे", "mera": "मेरा", "meri": "मेरी", "mere": "मेरे",
+    "tum": "तुम", "tumhe": "तुम्हें", "tumhara": "तुम्हारा", "tumhari": "तुम्हारी",
+    "aap": "आप", "aapko": "आपको", "aapka": "आपका", "aapki": "आपकी",
+    "yeh": "यह", "ye": "यह", "woh": "वह", "vo": "वह", "isko": "इसको", "usko": "उसको",
+    "iska": "इसका", "iski": "इसकी", "uska": "उसका", "uski": "उसकी", "unka": "उनका", "unki": "उनकी",
+    "hum": "हम", "humein": "हमें", "humne": "हमने", "maine": "मैंने", "tune": "तूने",
+    "usne": "उसने", "isne": "इसने", "unhe": "उन्हें", "inhe": "इन्हें", "usse": "उससे", "isse": "इससे",
+    "koi": "कोई", "koi": "कोई", "kuch": "कुछ", "kuchh": "कुछ", "sab": "सब", "sabse": "सबसे",
+    "kaun": "कौन", "kya": "क्या", "kyun": "क्यों", "kyu": "क्यों", "kyunki": "क्योंकि", "kyuki": "क्योंकि",
+    "kab": "कब", "kahan": "कहाँ", "kaise": "कैसे", "kaisa": "कैसा", "kaisi": "कैसी", "kidhar": "किधर",
+    "yahan": "यहाँ", "wahan": "वहाँ", "yahi": "यही", "wahi": "वही", "idhar": "इधर", "udhar": "उधर",
+    "ne": "ने", "ka": "का", "ki": "की", "ke": "के", "ko": "को", "se": "से", "mein": "में",
+    "par": "पर", "pe": "पे", "tak": "तक", "aur": "और", "ya": "या", "lekin": "लेकिन", "magar": "मगर",
+    "toh": "तो", "to": "तो", "bhi": "भी", "hi": "ही", "bina": "बिना", "liye": "लिए",
+    "saath": "साथ", "baad": "बाद", "pehle": "पहले", "andar": "अंदर", "bahar": "बाहर",
+    "upar": "ऊपर", "neeche": "नीचे", "peeche": "पीछे", "aage": "आगे", "peeche": "पीछे",
+    "hai": "है", "hain": "हैं", "hoon": "हूँ", "ho": "हो", "tha": "था", "thi": "थी", "the": "थे",
+    "hoga": "होगा", "hogi": "होगी", "honge": "होंगे", "hua": "हुआ", "hui": "हुई", "hue": "हुए",
+    "gaya": "गया", "gayi": "गई", "gaye": "गए", "aaya": "आया", "aayi": "आई", "aaye": "आए",
+    "raha": "रहा", "rahi": "रही", "rahe": "रहे", "kar": "कर", "karke": "करके",
+    "karta": "करता", "karti": "करती", "karte": "करते", "kiya": "किया", "kiye": "किए",
+    "diya": "दिया", "diyi": "दी", "liya": "लिया", "lega": "लेगा", "legi": "लेगी",
+    "bola": "बोला", "boli": "बोली", "bole": "बोले", "kaha": "कहा", "suna": "सुना",
+    "dekha": "देखा", "dekho": "देखो", "suno": "सुनो", "samajh": "समझ", "samjha": "समझा",
+    "jaana": "जाना", "jaanta": "जानता", "jaanti": "जानती", "jaante": "जानते",
+    "lagta": "लगता", "lagti": "लगती", "banta": "बनता", "banti": "बनती",
+    "hota": "होता", "hoti": "होती", "hote": "होते", "sakta": "सकता", "sakti": "सकती", "sakte": "सकते",
+    "chahiye": "चाहिए", "nahi": "नहीं", "nahin": "नहीं", "mat": "मत",
+    "kabhi": "कभी", "hamesha": "हमेशा", "aksar": "अक्सर", "abhi": "अभी", "ab": "अब",
+    "tab": "तब", "jab": "जब", "phir": "फिर", "fir": "फिर", "isliye": "इसलिए", "isiliye": "इसीलिए",
+    "taaki": "ताकि", "matlab": "मतलब", "hisaab": "हिसाब", "achanak": "अचानक",
+    "galti": "गलती", "galat": "गलत", "sahi": "सही", "theek": "ठीक", "achha": "अच्छा", "accha": "अच्छा",
+    "bura": "बुरा", "bada": "बड़ा", "chota": "छोटा", "naya": "नया", "nayi": "नई",
+    "purana": "पुराना", "purani": "पुरानी", "pura": "पूरा", "puri": "पूरी", "aadha": "आधा",
+    "zyada": "ज़्यादा", "bahut": "बहुत", "bohot": "बहुत", "thoda": "थोड़ा", "thodi": "थोड़ी",
+    "jaldi": "जल्दी", "dheere": "धीरे", "aaj": "आज", "kal": "कल", "subah": "सुबह", "shaam": "शाम",
+    "raat": "रात", "din": "दिन", "monday": "सोमवार", "tuesday": "मंगलवार", "wednesday": "बुधवार",
+    "thursday": "गुरुवार", "friday": "शुक्रवार", "saturday": "शनिवार", "sunday": "रविवार",
+    "boss": "बॉस", "sir": "सर", "madam": "मैडम", "yaar": "यार", "bhai": "भाई", "behen": "बहन",
+    "dost": "दोस्त", "log": "लोग", "aadmi": "आदमी", "aurat": "औरत", "baccha": "बच्चा",
+    "manager": "मैनेजर", "client": "क्लाइंट", "meeting": "मीटिंग", "office": "ऑफिस",
+    "file": "फाइल", "sheet": "शीट", "report": "रिपोर्ट", "call": "कॉल", "phone": "फोन",
+    "video": "वीडियो", "photo": "फोटो", "hike": "हाइक",
+    "bunty": "बंटी", "rahul": "राहुल", "rohan": "रोहन", "kabir": "कबीर", "viraj": "विराज",
+    "khada": "खड़ा", "khadi": "खड़ी", "phans": "फँस", "phansa": "फँसा", "phansi": "फँसी",
+    "jeeta": "जीता", "jeetega": "जीतेगा", "chillayenge": "चिल्लाएंगे", "girna": "गिरना", "gir": "गिर",
+    "khul": "खुल", "khula": "खुला", "kholi": "खोली", "khol": "खोल", "sudhaar": "सुधार", "sudhaaro": "सुधारो",
+    "beizzati": "बेइज्जती", "bakwaas": "बकवास", "trap": "ट्रैप", "sach": "सच", "jhooth": "झूठ", "jhootta": "झूठा",
+    "paisa": "पैसा", "paise": "पैसे", "rupaye": "रुपये", "hazar": "हज़ार", "hazaar": "हज़ार",
+    "nuksaan": "नुकसान", "nuksan": "नुकसान", "fayda": "फायदा", "kaam": "काम", "beijjati": "बेइज्जती",
+    "lakh": "लाख", "crore": "करोड़", "arab": "अरब", "freeze": "फ्रीज़",
+    "sorry": "सॉरी", "please": "प्लीज़", "arre": "अरे", "wah": "वाह", "haan": "हाँ", "ha": "हाँ",
+    "okay": "ओके", "ok": "ओके", "ruko": "रुको", "dobara": "दोबारा", "baar": "बार", "scene": "सीन",
+}
+
+_WORD_TOKEN_RE = re.compile(r"[A-Za-z]+|\d[\d,]*(?:\.\d+)?%?|\S")
+
+
+def _deterministic_convert_token(tok: str) -> str:
+    if not tok or tok[0].isdigit() or not tok[0].isalpha():
+        return tok
+    low = tok.lower()
+    if low in _KEEP_LATIN_WORDS:
+        return tok
+    return _ROMAN_TO_DEVANAGARI.get(low, tok)
+
+
+def _deterministic_convert_line(text: Any) -> str:
+    converted = _WORD_TOKEN_RE.sub(lambda m: _deterministic_convert_token(m.group(0)), str(text or ""))
+    return _tidy_line(normalize_numbers_to_hindi_words(converted))
+
+
+deterministic_convert_line = _deterministic_convert_line
+
+
+def convert_hinglish_to_devanagari(lines: list[str], *, use_llm: bool = True) -> list[str]:
+    """Convert Romanized Hinglish lines to Devanagari Hindi + natural English words.
+
+    Uses the project LLM provider when enabled, with a clean deterministic
+    word-map fallback (no key configured / LLM failure / unit tests).
+    """
+    raw = [str(x or "") for x in (lines or [])]
+    if use_llm and raw:
+        try:
+            numbered = "\n".join(f"{i + 1}. {line}" for i, line in enumerate(raw))
+            prompt = (
+                "Convert each numbered Romanized Hinglish (Latin script) TTS line into spoken Devanagari Hindi "
+                "plus natural English words, ready to paste into Google AI Studio / ElevenLabs TTS.\n"
+                "Rules:\n"
+                "- Spoken Hindi words in Devanagari script (nahi -> नहीं, kya -> क्या, hisaab -> हिसाब, mein -> में, toh -> तो).\n"
+                "- Keep natural English words (AI, HR, salary, offer, control, message, Excel, email, client, meeting) in Latin script.\n"
+                "- Convert standalone numbers and percentages to spoken Hindi words (40% -> चालीस परसेंट, 48 -> अड़तालीस, 1000000000 -> एक अरब, 1,000,000,000 -> एक अरब).\n"
+                "- No speaker tags, no brackets, no markdown, no stage notes. Preserve meaning, order and punctuation flow.\n"
+                f"LINES:\n{numbered}\n"
+                'Return ONE JSON object: {"lines": ["<converted line 1>", "<converted line 2>"]} with exactly '
+                f"{len(raw)} line(s), same order."
+            )
+            data, _model, _provider, _tokens = call_json_llm("story", prompt, temperature=0.2, max_tokens=4096)
+            out = data.get("lines") if isinstance(data, dict) else None
+            if isinstance(out, list) and len(out) == len(raw) and all(str(x).strip() for x in out):
+                return [_tidy_line(normalize_numbers_to_hindi_words(str(x))) for x in out]
+        except Exception:
+            pass
+    return [_deterministic_convert_line(line) for line in raw]
+
+
+TTS_SCRIPT_CACHE_FILENAME = "tts_script_cache.json"
+
+
+def _storyboard_fingerprint(prepared: list[tuple[int, str, str, str]], style: str, channel_id: str) -> str:
+    material = json.dumps(
+        {"lines": [[spk, raw] for _idx, spk, _disp, raw in prepared], "script_style": style, "channel_id": channel_id},
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 _SPEAKER_DESCRIPTIONS: dict[str, str] = {
@@ -216,8 +361,8 @@ def build_style_prompt(script_style: str | None = None, speakers: list[Any] | No
     """Auto-generate a Google AI Studio voice/pacing/pause style prompt for this script."""
     style = normalize_script_style(script_style, channel_id=channel_id)
     lines = [
-        "Google AI Studio TTS style prompt: read the Devanagari Hinglish script below aloud in a natural, conversational Hindi delivery.",
-        "Language: spoken Hindi strictly in Devanagari script (नहीं, क्या, हिसाब, में, तो); keep natural English words (Excel, client, deadline, salary) in Latin script. Never Romanize Hindi words.",
+        "Google AI Studio TTS style prompt: read the Devanagari+English TTS script below aloud in a natural, conversational Hindi delivery.",
+        "Language: spoken Hindi in Devanagari script (नहीं, क्या, हिसाब, में, तो); keep natural English words (AI, HR, salary, offer, control, message, Excel) in Latin script.",
         _STYLE_PERFORMANCE.get(style, _STYLE_PERFORMANCE["witty"]),
     ]
     voice_bits: list[str] = []
@@ -289,12 +434,21 @@ def build_tts_export(
     channel_id: str | None = None,
     cta_template: str | None = None,
     job_id: str | None = None,
+    use_llm: bool = True,
+    job_dir: Any = None,
+    refresh: bool = False,
 ) -> dict[str, Any]:
-    """Build the Devanagari TTS export from a storyboard dict or a scenes list.
+    """Build the Layer 02 Devanagari TTS export from a Romanized Hinglish storyboard.
+
+    Converts the saved Layer 01 lines on demand (LLM with deterministic
+    fallback) and never mutates the storyboard. When ``job_dir`` is given the
+    converted payload is cached in ``tts_script_cache.json`` keyed by a hash
+    of the storyboard lines: repeat calls return ``cached=True`` until the
+    lines change or ``refresh=True`` forces reconversion.
 
     Returns ``single_speaker_text`` (no speaker tags), ``multi_speaker_text``
     (``SpeakerName: <line>`` blocks), a ``style_prompt`` tailored to the job's
-    ``script_style``/speakers, and ``romanized_warnings`` lines.
+    ``script_style``/speakers, and ``cached``.
     """
     data = script if script is not None else script_or_scenes
     script_dict: dict[str, Any] = {}
@@ -326,34 +480,47 @@ def build_tts_export(
         if isinstance(entry, dict) and entry.get("id"):
             cast_by_id[str(entry["id"]).strip().lower()] = entry
 
-    lines: list[dict[str, Any]] = []
-    romanized_warnings: list[str] = []
+    prepared: list[tuple[int, str, str, str]] = []
     speakers: list[dict[str, str]] = []
     for idx, scene in enumerate(scene_list):
         raw_text, speaker_id = _scene_text(scene)
-        cleaned = clean_tts_line(raw_text)
-        if not cleaned:
+        stripped = _strip_tts_line(raw_text)
+        if not stripped:
             continue
         display = _display_speaker(scene, speaker_id, cast_by_id, speaker_names)
-        roman_words = find_romanized_hindi_words(cleaned)
-        if roman_words:
-            romanized_warnings.append(cleaned)
-        entry = {
+        prepared.append((idx, str(speaker_id).strip().lower(), display, stripped))
+        if not any(s["name"] == display for s in speakers):
+            speakers.append({"id": str(speaker_id).strip().lower(), "name": display})
+
+    cache_path = Path(job_dir) / TTS_SCRIPT_CACHE_FILENAME if job_dir else None
+    fingerprint = _storyboard_fingerprint(prepared, style, cid)
+    if cache_path is not None and not refresh and cache_path.is_file():
+        try:
+            stored = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(stored, dict) and stored.get("hash") == fingerprint and isinstance(stored.get("payload"), dict):
+                payload = dict(stored["payload"])
+                payload["cached"] = True
+                return payload
+        except Exception:
+            pass
+
+    converted = convert_hinglish_to_devanagari([raw for _i, _s, _d, raw in prepared], use_llm=use_llm)
+    lines: list[dict[str, Any]] = []
+    for (idx, speaker_id, display, _raw), text in zip(prepared, converted):
+        if not str(text).strip():
+            continue
+        lines.append({
             "index": idx,
             "scene_index": idx,
-            "speaker": str(speaker_id).strip().lower(),
+            "speaker": speaker_id,
             "speaker_name": display,
-            "text": cleaned,
-            "romanized_words": roman_words,
-        }
-        lines.append(entry)
-        if not any(s["name"] == display for s in speakers):
-            speakers.append({"id": entry["speaker"], "name": display})
+            "text": str(text).strip(),
+        })
 
     single_speaker_text = "\n".join(ln["text"] for ln in lines)
     multi_speaker_text = "\n".join(f"{ln['speaker_name']}: {ln['text']}" for ln in lines)
 
-    return {
+    payload = {
         "job_id": str(job_id or script_dict.get("job_id") or script_dict.get("id") or ""),
         "channel_id": cid,
         "title": str(script_dict.get("title") or ""),
@@ -367,9 +534,19 @@ def build_tts_export(
         "single_speaker_text": single_speaker_text,
         "multi_speaker_text": multi_speaker_text,
         "style_prompt": build_style_prompt(style, speakers=speakers, channel_id=cid),
-        "romanized_warnings": romanized_warnings,
+        "cached": False,
         "lines": lines,
     }
+    if cache_path is not None:
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            cache_path.write_text(
+                json.dumps({"hash": fingerprint, "payload": payload}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+    return payload
 
 
 build_tts_script = build_tts_export

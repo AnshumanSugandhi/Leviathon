@@ -1,6 +1,7 @@
-"""Layer 01/02 Devanagari QC: script styles, Series Law CTA, Romanized-Hindi detection, TTS export."""
+"""Layer 01 = Romanized Hinglish (scripts/hooks/CTAs/subtitles); Layer 02 card only converts to Devanagari."""
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from pathlib import Path
@@ -17,7 +18,7 @@ def _fake_story_llm(captured: dict):
     def fake_llm(layer, prompt, temperature=0.5, max_tokens=4096, **kw):
         captured["prompt"] = prompt
         scenes = [
-            {"chapter": f"SCENE {i + 1}", "prompt": "Bunty talks to boss in office", "image_prompt": "office art", "voiceover": "सोमवार सुबह बंटी ने गलत एक्सेल शीट खोल दी।", "speaker": "narrator", "expr": "deadpan", "action": "talk", "light": "day", "duration": 5.0}
+            {"chapter": f"SCENE {i + 1}", "prompt": "Bunty talks to boss in office", "image_prompt": "office art", "voiceover": "Monday subah Bunty ne galat Excel sheet khol di.", "speaker": "narrator", "expr": "deadpan", "action": "talk", "light": "day", "duration": 5.0}
             for i in range(4)
         ]
         return {"title": "Fresh Punchy Office Trap", "description": "d", "hashtags": [], "thumbnail_prompt": "p", "thumbnail_text": "TRAP", "scenes": scenes}, "m", "p", 10
@@ -40,7 +41,7 @@ def _generate(topic="Bunty salary negotiation office trap", style=None, channel=
     return out, captured["prompt"]
 
 
-# ------------------------------------------------------------------ 1. script_style prompt injection
+# ------------------------------------------------------------------ 1. script_style prompt injection (Romanized Hinglish Layer 01)
 
 def test_script_style_prompt_injection_all_styles():
     expectations = {
@@ -72,91 +73,95 @@ def test_script_style_channel_defaults():
     assert script_quality.normalize_script_style("closed-loop") == "closed_loop"
 
 
-def test_storyboard_prompt_forces_devanagari():
+def test_storyboard_prompt_uses_romanized_hinglish():
     _out, prompt = _generate(style="witty")
-    assert "DEVANAGARI" in prompt
-    assert "Romanized Hindi" in prompt
-    assert "nahi" in prompt and "hisaab" in prompt
-    assert story._lang_label("hinglish").startswith("Hinglish in DEVANAGARI")
+    assert "Romanized Hinglish" in prompt
+    assert "DEVANAGARI RULE" not in prompt
+    assert story._lang_label("hinglish").startswith("Hinglish (natural spoken Romanized Hinglish")
+    assert "Monday subah Bunty ne galat Excel sheet screen-share kar di." in prompt
 
 
-# ------------------------------------------------------------------ 2. Law N extraction + CTA resolution
+# ------------------------------------------------------------------ 2. Law N extraction + Roman CTA resolution
 
 def test_law8_topic_resolves_next_num_9():
     info = script_quality.resolve_series_cta("Law 8: Never outshine the master at work", channel_id="chupchaap")
     assert info["episode_number"] == 8
     assert info["next_number"] == 9
-    assert info["resolved_cta"] == "लॉ 9 के लिए फॉलो करो... चुपचाप!"
+    assert info["resolved_cta"] == "Law 9 ke liye follow karo... chupchaap!"
     assert "{next_num}" not in info["resolved_cta"]
 
     custom = script_quality.resolve_series_cta(
-        "Law 8 office trap", cta_template="Part {next_num} के लिए फॉलो करो!", channel_id="chupchaap"
+        "Law 8 office trap", cta_template="Part {next_num} ke liye follow karo!", channel_id="chupchaap"
     )
-    assert custom["resolved_cta"] == "Part 9 के लिए फॉलो करो!"
+    assert custom["resolved_cta"] == "Part 9 ke liye follow karo!"
 
     chitra = script_quality.resolve_series_cta("Law 8 office trap", channel_id="chitraverse")
-    assert chitra["resolved_cta"] == "Part 9 के लिए फॉलो करो!"
+    assert chitra["resolved_cta"] == "Part 9 ke liye follow karo!"
 
     assert script_quality.parse_episode_number("Day 12 of the challenge") == 12
     assert script_quality.parse_episode_number("Ep 5: the ending") == 5
     assert script_quality.parse_episode_number("no number here") is None
-    assert script_quality.parse_episode_number("लॉ 8 वाला एपिसोड") == 8
 
 
-def test_storyboard_enforces_law_anchor_and_cta_on_final_scene():
+def test_storyboard_enforces_law_anchor_and_roman_cta_on_final_scene():
     out, prompt = _generate(topic="Law 8: Bunty never outshines the boss in the Monday meeting", channel="chupchaap")
     assert "Law 8" in prompt
-    assert "लॉ 9 के लिए फॉलो करो... चुपचाप!" in prompt
+    assert "Law 9 ke liye follow karo... chupchaap!" in prompt
     assert out["episode_number"] == 8
     assert out["next_number"] == 9
-    assert out["resolved_cta"] == "लॉ 9 के लिए फॉलो करो... चुपचाप!"
+    assert out["resolved_cta"] == "Law 9 ke liye follow karo... chupchaap!"
     final_vo = out["scenes"][-1]["voiceover"]
-    assert "लॉ 9 के लिए फॉलो करो... चुपचाप!" in final_vo
+    assert "Law 9 ke liye follow karo... chupchaap!" in final_vo
     assert "Law 8" in final_vo
 
 
 def test_storyboard_custom_cta_template_enforced():
-    out, _prompt = _generate(topic="Day 3 office trap", channel="chitraverse", cta="Part {next_num} के लिए फॉलो करो!")
+    out, _prompt = _generate(topic="Day 3 office trap", channel="chitraverse", cta="Part {next_num} ke liye follow karo!")
     assert out["episode_number"] == 3
-    assert out["resolved_cta"] == "Part 4 के लिए फॉलो करो!"
-    assert out["scenes"][-1]["voiceover"].endswith("Part 4 के लिए फॉलो करो!")
+    assert out["resolved_cta"] == "Part 4 ke liye follow karo!"
+    assert out["scenes"][-1]["voiceover"].endswith("Part 4 ke liye follow karo!")
 
 
-# ------------------------------------------------------------------ 3. Romanized Hindi detection
+# ------------------------------------------------------------------ 3. Layer 01 Romanized Hinglish: no penalty, crisp humanizer
 
-def test_romanized_hindi_detection_helpers():
-    found = script_quality.find_romanized_hindi_words("यह nahi hoga, kya hisaab mein toh? Excel theek hai.")
-    for word in ("nahi", "kya", "hisaab", "mein", "toh"):
-        assert word in found
-    assert script_quality.find_romanized_hindi_words("यह नहीं होगा, क्या हिसाब में तो?") == []
-    assert script_quality.contains_romanized_hindi("yeh galat hai") is True
-    assert script_quality.contains_romanized_hindi("यह गलत है।") is False
-
-
-def test_romanized_hindi_flagged_and_penalized_in_humanize():
-    roman = "यह nahi hoga toh kya hisaab mein galat hai.\nBoss bola client call pe beizzati ho gayi.\nमतलब ट्रैप राहुल के लिए था।"
-    result = script_quality.score_script_humanity(roman)
-    assert result["flagged_lines"]
-    assert any("romanized_hindi" in d["issues"] for d in result["flagged_details"])
-    assert "nahi" in result["romanized_hindi_words"]
-
-    devanagari = "यह नहीं होगा तो क्या हिसाब में गलत है।\nबॉस बोला क्लाइंट कॉल पर बेइज्जती हो गई।\nमतलब ट्रैप राहुल के लिए था।"
-    clean = script_quality.score_script_humanity(devanagari)
-    assert all("romanized_hindi" not in d["issues"] for d in clean["flagged_details"])
-    assert clean["score"] > result["score"]
-
-    humanized = script_quality.humanize_script(devanagari)
-    assert "मतलब ट्रैप राहुल के लिए था" in humanized["humanized_script"]
+CLEAN_ROMAN = (
+    "Monday subah Bunty ne galat Excel sheet screen-share kar di.\n"
+    "Boss bola client call pe meri beizzati ho gayi.\n"
+    "Bunty bola sorry sir Rahul wali file khul gayi.\n"
+    "Boss ko laga Bunty phans gaya par trap Rahul ke liye tha."
+)
 
 
-def test_humanize_preserves_devanagari_replacements():
+def test_romanized_hinglish_not_penalized_in_layer01():
+    result = script_quality.score_script_humanity(CLEAN_ROMAN)
+    assert result["score"] >= 80
+    assert result["flagged_lines"] == []
+    assert all("romanized" not in issue for d in result["flagged_details"] for issue in d["issues"])
+    assert "romanized_hindi_words" not in result
+
+    humanized = script_quality.humanize_script(CLEAN_ROMAN)
+    assert humanized["humanized_script"] == CLEAN_ROMAN
+
+
+def test_humanize_outputs_spoken_romanized_hinglish():
     humanized = script_quality.humanize_text("Furthermore, thus utilize this in conclusion.")
     assert "Furthermore" not in humanized
-    assert "पर" in humanized or "तो" in humanized
-    assert " toh " not in f" {humanized.lower()} "
+    assert "uske upar se" in humanized
+    assert "toh" in humanized
+    assert "उसके" not in humanized
+
+    dev = script_quality.humanize_script("यह पुस्तक अत्यंत महत्वपूर्ण है, तथापि पढ़ें।\nयह अत्यंत रोचक है।")
+    assert "अत्यंत" not in dev["humanized_script"]
+    assert "तथापि" not in dev["humanized_script"]
 
 
-# ------------------------------------------------------------------ 4. TTS export helper
+def test_romanized_word_finder_still_available_for_converter():
+    found = script_quality.find_romanized_hindi_words("yeh nahi hoga, kya hisaab mein toh?")
+    for word in ("nahi", "kya", "hisaab", "mein", "toh"):
+        assert word in found
+
+
+# ------------------------------------------------------------------ 4. Layer 02 converter (LLM + fallback) + cache
 
 def test_number_to_hindi_words():
     assert tts_export.number_to_hindi_words(48) == "अड़तालीस"
@@ -164,9 +169,9 @@ def test_number_to_hindi_words():
     assert tts_export.number_to_hindi_words(1_000_000_000) == "एक अरब"
     assert tts_export.number_to_hindi_words(100000) == "एक लाख"
     assert tts_export.number_to_hindi_words(2024) == "दो हज़ार चौबीस"
-    assert tts_export.normalize_numbers_to_hindi_words("40% लोग आए") == "चालीस परसेंट लोग आए"
-    assert "बारह दशमलव पाँच परसेंट" in tts_export.normalize_numbers_to_hindi_words("12.5% ग्रोथ")
-    assert "ग्यारह बजकर तीस मिनट" in tts_export.normalize_numbers_to_hindi_words("कल 11:30 pm पर")
+    assert tts_export.normalize_numbers_to_hindi_words("40% log aaye") == "चालीस परसेंट log aaye"
+    assert "बारह दशमलव पाँच परसेंट" in tts_export.normalize_numbers_to_hindi_words("12.5% growth")
+    assert "ग्यारह बजकर तीस मिनट" in tts_export.normalize_numbers_to_hindi_words("kal 11:30 pm par")
 
 
 def _sample_script():
@@ -174,71 +179,153 @@ def _sample_script():
         "title": "Law 8 Office Trap",
         "script_style": "witty",
         "scenes": [
-            {"speaker": "narrator", "voiceover": "[whispers] **40%** लोग nahi jaante (pause) कि 48 लोग क्यों आए।"},
-            {"speaker": "boss", "voiceover": "Boss: यह hisaab toh galat hai — ₹1,000,000,000 का नुकसान हुआ!"},
-            {"speaker": "bunty", "voiceover": "सॉरी सर, एक्सेल शीट में सब हिसाब साफ है।"},
+            {"speaker": "narrator", "voiceover": "[whispers] 40% log nahi jaante (pause) ki 48 log kyun aaye."},
+            {"speaker": "boss", "voiceover": "Boss: yeh hisaab toh galat hai — 1,000,000,000 ka nuksaan hua!"},
+            {"speaker": "bunty", "voiceover": "Sorry sir, Excel sheet mein sab hisaab saaf hai."},
         ],
     }
 
 
-def test_tts_export_single_and_multi_speaker_cleanliness():
-    result = tts_export.build_tts_export(_sample_script(), channel_id="chupchaap")
+def test_tts_export_converts_roman_hinglish_to_devanagari_without_mutating_storyboard():
+    script = _sample_script()
+    before = copy.deepcopy(script)
+    result = tts_export.build_tts_export(script, channel_id="chupchaap", use_llm=False)
     single = result["single_speaker_text"]
     multi = result["multi_speaker_text"]
 
+    assert script == before
     assert "चालीस परसेंट" in single
     assert "अड़तालीस" in single
     assert "एक अरब" in single
+    assert "नहीं" in single
+    assert "हिसाब" in single
     assert "%" not in single and "40" not in single and "1,000,000,000" not in single
-    assert "[" not in single and "**" not in single and "pause" not in single and "whispers" not in single
-    assert "Boss:" not in single
-    assert "Narrator:" not in single
+    assert "[" not in single and "pause" not in single and "whispers" not in single
+    assert "Boss:" not in single and "Narrator:" not in single
+    assert "nahi" not in single and "hisaab" not in single and "toh" not in single
 
-    assert "Narrator:" in multi
-    assert "Boss:" in multi
-    assert "Bunty:" in multi
+    assert "Narrator:" in multi and "Boss:" in multi and "Bunty:" in multi
     assert "चालीस परसेंट" in multi
-    assert "[" not in multi and "%" not in multi
+    assert "Excel" in single
 
-    assert "deadpan" in result["style_prompt"].lower()
+    assert result["cached"] is False
+    assert "romanized_warnings" not in result
     assert result["script_style"] == "witty"
-    assert result["romanized_warnings"]
-    assert any("nahi" in line for line in result["romanized_warnings"])
-    assert any("hisaab" in line for line in result["romanized_warnings"])
+    assert "deadpan" in result["style_prompt"].lower()
+
+
+def test_tts_export_uses_llm_when_available_and_falls_back_on_failure():
+    def fake_llm(layer, prompt, temperature=0.2, max_tokens=4096, **kw):
+        assert "Devanagari" in prompt
+        return {"lines": ["चालीस परसेंट लोग नहीं जानते।", "यह हिसाब गलत है।", "सॉरी सर, सब हिसाब साफ है।"]}, "m", "p", 5
+
+    with patch.object(tts_export, "call_json_llm", side_effect=fake_llm):
+        result = tts_export.build_tts_export(_sample_script(), use_llm=True)
+    assert "चालीस परसेंट लोग नहीं जानते।" in result["single_speaker_text"]
+
+    with patch.object(tts_export, "call_json_llm", side_effect=RuntimeError("no keys")):
+        fallback = tts_export.build_tts_export(_sample_script(), use_llm=True)
+    assert "नहीं" in fallback["single_speaker_text"]
+    assert "एक अरब" in fallback["single_speaker_text"]
+
+
+def test_tts_export_cache_in_job_dir(tmp_path):
+    script = _sample_script()
+    first = tts_export.build_tts_export(script, use_llm=False, job_dir=tmp_path)
+    assert first["cached"] is False
+    assert (tmp_path / "tts_script_cache.json").is_file()
+
+    second = tts_export.build_tts_export(script, use_llm=False, job_dir=tmp_path)
+    assert second["cached"] is True
+    assert second["single_speaker_text"] == first["single_speaker_text"]
+
+    forced = tts_export.build_tts_export(script, use_llm=False, job_dir=tmp_path, refresh=True)
+    assert forced["cached"] is False
+
+    changed = _sample_script()
+    changed["scenes"][0]["voiceover"] = "Badla hua Roman line hai, 40% log aaye."
+    reconverted = tts_export.build_tts_export(changed, use_llm=False, job_dir=tmp_path)
+    assert reconverted["cached"] is False
+    assert "चालीस परसेंट" in reconverted["single_speaker_text"]
 
 
 def test_tts_export_style_prompt_per_style():
-    witty = tts_export.build_tts_export(_sample_script(), script_style="witty")
+    witty = tts_export.build_tts_export(_sample_script(), script_style="witty", use_llm=False)
     assert "deadpan" in witty["style_prompt"].lower() and "punchline" in witty["style_prompt"].lower()
 
-    dark = tts_export.build_tts_export(_sample_script(), script_style="dark_thriller", channel_id="chitraverse")
+    dark = tts_export.build_tts_export(_sample_script(), script_style="dark_thriller", channel_id="chitraverse", use_llm=False)
     assert "dark thriller" in dark["style_prompt"].lower()
     assert "ominous" in dark["style_prompt"].lower()
-    assert dark["script_style"] == "dark_thriller"
 
-    closed = tts_export.build_tts_export(_sample_script(), script_style="closed_loop")
+    closed = tts_export.build_tts_export(_sample_script(), script_style="closed_loop", use_llm=False)
     assert "callback" in closed["style_prompt"].lower()
 
-    open_loop = tts_export.build_tts_export(_sample_script(), script_style="open_loop")
+    open_loop = tts_export.build_tts_export(_sample_script(), script_style="open_loop", use_llm=False)
     assert "unresolved question" in open_loop["style_prompt"].lower()
 
 
-def test_tts_export_clean_script_has_no_romanized_warnings():
-    clean_script = {
-        "title": "Clean",
+def test_tts_export_keeps_natural_english_words():
+    script = {
+        "title": "HR hike",
         "scenes": [
-            {"speaker": "narrator", "voiceover": "सोमवार सुबह बंटी ने गलत एक्सेल शीट खोल दी।"},
-            {"speaker": "boss", "voiceover": "बंटी, यह क्या बकवास है?! रिपोर्ट कहाँ है?"},
+            {"speaker": "narrator", "voiceover": "HR ne bola salary offer aur AI control message sab Excel mein hai."},
         ],
     }
-    result = tts_export.build_tts_export(clean_script)
-    assert result["romanized_warnings"] == []
-    assert "बंटी, यह क्या बकवास है?!" in result["single_speaker_text"]
+    result = tts_export.build_tts_export(script, use_llm=False)
+    single = result["single_speaker_text"]
+    assert "HR ने बोला" in single
+    for word in ("salary", "offer", "AI", "control", "message", "Excel"):
+        assert word in single
+    assert "में है" in single
 
 
-# ------------------------------------------------------------------ 5. Studio endpoint
+# ------------------------------------------------------------------ 5. Subtitles sanity: captions stay Romanized Hinglish
 
-def test_studio_tts_script_endpoint():
+def test_captions_use_storyboard_roman_tokens_not_whisper_devanagari():
+    from backend.app.engines.remotion_3d import renderer
+
+    dialogue = "HR ne bola hike ka budget nahi hai"
+    tokens = dialogue.split()
+    blueprint = {
+        "fps": 30,
+        "shots": [
+            {"id": "shot_01", "scene_index": 1, "speaker": "hr", "dialogue": dialogue, "start_sec": 0.0, "end_sec": 5.0},
+        ],
+    }
+    whisper_devanagari = ["एचआर", "ने", "बोला", "हाइक", "का", "बजट", "नहीं", "है"]
+    words = [
+        {"w": w, "s": round(i * 0.5, 3), "e": round(i * 0.5 + 0.45, 3), "scene_index": 1, "speaker": "hr"}
+        for i, w in enumerate(whisper_devanagari)
+    ]
+    synced = renderer._sync_words_to_shots(blueprint, words)
+    assert [w["w"] for w in synced] == tokens
+    assert synced[0]["s"] == 0.0 and synced[0]["e"] == 0.45
+    assert all(0.0 <= float(w["s"]) < float(w["e"]) <= 5.0 for w in synced)
+    assert all(not any("\u0900" <= ch <= "\u097f" for ch in w["w"]) for w in synced)
+
+
+def test_captions_roman_tokens_when_whisper_count_mismatches():
+    from backend.app.engines.remotion_3d import renderer
+
+    dialogue = "HR ne bola hike ka budget nahi hai"
+    blueprint = {
+        "fps": 30,
+        "shots": [
+            {"id": "shot_01", "scene_index": 1, "speaker": "hr", "dialogue": dialogue, "start_sec": 0.0, "end_sec": 5.0},
+        ],
+    }
+    words = [
+        {"w": "एचआर", "s": 0.2, "e": 1.2, "scene_index": 1, "speaker": "hr"},
+        {"w": "नहीं है", "s": 1.3, "e": 2.4, "scene_index": 1, "speaker": "hr"},
+    ]
+    synced = renderer._sync_words_to_shots(blueprint, words)
+    assert [w["w"] for w in synced] == dialogue.split()
+    assert all(0.0 <= float(w["s"]) < float(w["e"]) <= 5.0 for w in synced)
+
+
+# ------------------------------------------------------------------ 6. Studio endpoint: cached conversion + ?refresh=true
+
+def test_studio_tts_script_endpoint_cached_and_refresh():
     from fastapi.testclient import TestClient
 
     from backend.app.core.jobs import job_store
@@ -259,19 +346,35 @@ def test_studio_tts_script_endpoint():
         job_store.save(job)
 
         client = TestClient(app, raise_server_exceptions=False)
-        r = client.get(f"/api/studio/jobs/{job['id']}/tts-script")
-        assert r.status_code == 200, r.text[:500]
-        data = r.json()
-        assert data["job_id"] == job["id"]
-        assert data["script_style"] == "dark_thriller"
-        assert "चालीस परसेंट" in data["single_speaker_text"]
-        assert "एक अरब" in data["single_speaker_text"]
-        assert "Boss:" not in data["single_speaker_text"]
-        assert "Boss:" in data["multi_speaker_text"]
-        assert "Bunty:" in data["multi_speaker_text"]
-        assert "ominous" in data["style_prompt"].lower()
-        assert data["romanized_warnings"]
-        assert "%" not in data["single_speaker_text"]
+        with patch.object(tts_export, "call_json_llm", side_effect=RuntimeError("no keys in test")):
+            r1 = client.get(f"/api/studio/jobs/{job['id']}/tts-script")
+            assert r1.status_code == 200, r1.text[:500]
+            data1 = r1.json()
+            assert data1["job_id"] == job["id"]
+            assert data1["cached"] is False
+            assert data1["script_style"] == "dark_thriller"
+            assert "चालीस परसेंट" in data1["single_speaker_text"]
+            assert "एक अरब" in data1["single_speaker_text"]
+            assert "नहीं" in data1["single_speaker_text"]
+            assert "Boss:" not in data1["single_speaker_text"]
+            assert "Boss:" in data1["multi_speaker_text"]
+            assert "ominous" in data1["style_prompt"].lower()
+            assert "romanized_warnings" not in data1
+            assert "%" not in data1["single_speaker_text"]
+            assert (jdir / "tts_script_cache.json").is_file()
+
+            r2 = client.get(f"/api/studio/jobs/{job['id']}/tts-script")
+            assert r2.status_code == 200
+            assert r2.json()["cached"] is True
+            assert r2.json()["single_speaker_text"] == data1["single_speaker_text"]
+
+            r3 = client.get(f"/api/studio/jobs/{job['id']}/tts-script?refresh=true")
+            assert r3.status_code == 200
+            assert r3.json()["cached"] is False
+
+            # Saved Layer 01 storyboard is untouched Romanized Hinglish.
+            saved = json.loads((jdir / "script.json").read_text(encoding="utf-8"))
+            assert "nahi" in saved["scenes"][0]["voiceover"]
 
         r_local = client.get(f"/api/jobs/{job['id']}/tts-script")
         assert r_local.status_code == 200

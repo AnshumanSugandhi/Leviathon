@@ -534,11 +534,25 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
         tokens = str(shot.get("dialogue") or shot.get("voiceover") or "").split()
         if tokens:
             count_ok = abs(len(candidates) - len(tokens)) <= 0.35 * len(tokens)
-            if inside_expanded and count_ok:
-                shot_words = [dict(w) for w in candidates]
-                for w in shot_words:
-                    if w.get("scene_index") is None and shot.get("scene_index") is not None:
-                        w["scene_index"] = shot.get("scene_index")
+            if inside_expanded and count_ok and candidates:
+                # Subtitles ALWAYS show the Layer 01 Romanized Hinglish wording from the
+                # storyboard shot — Whisper may transcribe Hindi audio in Devanagari, and
+                # its word TEXT must never leak into captions. Keep Whisper timestamps,
+                # replace the text with the shot's own dialogue tokens.
+                if len(candidates) == len(tokens):
+                    shot_words = []
+                    for w, tok in zip(candidates, tokens):
+                        nw = dict(w)
+                        nw["w"] = tok
+                        if nw.get("scene_index") is None and shot.get("scene_index") is not None:
+                            nw["scene_index"] = shot.get("scene_index")
+                        shot_words.append(nw)
+                else:
+                    cand_start = max(start, min(_safe_float(w.get("s"), start) for w in candidates))
+                    cand_end = min(end, max(_safe_float(w.get("e"), end) for w in candidates))
+                    if cand_end <= cand_start:
+                        cand_start, cand_end = start, end
+                    shot_words = _char_weighted_words(tokens, cand_start, cand_end, shot=shot, bases=candidates)
             else:
                 shot_words = _char_weighted_words(tokens, start, end, shot=shot)
         elif candidates:

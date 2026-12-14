@@ -71,10 +71,10 @@ const SCRIPT_STYLE_OPTIONS: Array<{ id: ScriptStyle; label: string }> = [
 ];
 
 const CHANNEL_CTA_DEFAULTS: Record<string, string> = {
-  chupchaap: "लॉ {next_num} के लिए फॉलो करो... चुपचाप!",
-  chitraverse: "Part {next_num} के लिए फॉलो करो!",
-  deadlock: "Part {next_num} के लिए फॉलो करो!",
-  clipper: "Part {next_num} के लिए फॉलो करो!",
+  chupchaap: "Law {next_num} ke liye follow karo... chupchaap!",
+  chitraverse: "Part {next_num} ke liye follow karo!",
+  deadlock: "Part {next_num} ke liye follow karo!",
+  clipper: "Part {next_num} ke liye follow karo!",
 };
 
 const CHANNEL_SCRIPT_STYLE_DEFAULTS: Record<string, ScriptStyle> = {
@@ -1373,14 +1373,14 @@ export const StudioWorkspace: React.FC<Props> = ({
     return job.id;
   };
 
-  const refreshTtsScript = async (jidArg?: string) => {
+  const refreshTtsScript = async (jidArg?: string, refresh = false) => {
     const jid = jidArg || studioJobId;
     if (!jid) {
       setTtsScript(null);
       return;
     }
     try {
-      const res = await api.getTtsScript(jid);
+      const res = await api.getTtsScript(jid, { refresh });
       setTtsScript(res);
     } catch {
       setTtsScript(null);
@@ -3646,17 +3646,17 @@ export const StudioWorkspace: React.FC<Props> = ({
                   ))}
                 </select>
               </Field>
-              <Field label="Custom CTA" hint="{next_num} resolves to episode number + 1 (e.g. Law 8 → लॉ 9)">
+              <Field label="Custom CTA" hint="{next_num} resolves to episode number + 1 (e.g. Law 8 → Law 9)">
                 <input
                   value={ctaTemplate}
                   onChange={(e) => setCtaTemplate(e.target.value)}
-                  placeholder="लॉ {next_num} के लिए फॉलो करो... चुपचाप!"
+                  placeholder="Law {next_num} ke liye follow karo... chupchaap!"
                   aria-label="Custom CTA Template"
                 />
               </Field>
-              <Field label="Spoken Script" hint="Hindi never Romanized — TTS quality gate">
+              <Field label="Spoken Script" hint="Layer 01 stays Romanized Hinglish; Devanagari only in Layer 02 TTS card">
                 <div className="row" style={{ alignItems: "center", minHeight: 34 }}>
-                  <Pill tone="ok">Devanagari Hinglish · ON</Pill>
+                  <Pill tone="ok">Romanized Hinglish · ON</Pill>
                 </div>
               </Field>
             </div>
@@ -4286,37 +4286,21 @@ export const StudioWorkspace: React.FC<Props> = ({
 
           <Card
             title="TTS Script (Devanagari)"
-            sub="Clean Devanagari export from the saved Layer 01 storyboard — numbers spoken as Hindi words, no stage notes. Auto-syncs when the storyboard is saved."
+            sub="On-demand conversion of the saved Romanized Hinglish storyboard into Devanagari Hindi + English for Google AI Studio / ElevenLabs. Cached in the job folder — reconverts only when Layer 01 changes or you force Refresh. The saved storyboard and on-screen subtitles stay Romanized Hinglish."
             right={
-              <div className="row" style={{ gap: 8, alignItems: "center" }}>
-                {ttsScript && ttsScript.romanized_warnings.length > 0 && (
-                  <span
-                    className="pill"
-                    style={{
-                      background: "#f59e0b",
-                      color: "#1c1005",
-                      border: "1px solid #b45309",
-                      fontWeight: 700,
-                    }}
-                    title={ttsScript.romanized_warnings.join("\n")}
-                  >
-                    ⚠ {ttsScript.romanized_warnings.length} Romanized-Hindi line{ttsScript.romanized_warnings.length > 1 ? "s" : ""}
-                  </span>
-                )}
-                <Btn
-                  variant="ghost"
-                  sm
-                  disabled={busyAction !== "" || isRunning || !studioJobId}
-                  onClick={() => {
-                    void (async () => {
-                      if (studioJobId && scenesDirty) await persistScriptIfNeeded(studioJobId, true);
-                      await refreshTtsScript();
-                    })();
-                  }}
-                >
-                  {busyAction === "tts_script" ? <Spinner /> : "Refresh"}
-                </Btn>
-              </div>
+              <Btn
+                variant="ghost"
+                sm
+                disabled={busyAction !== "" || isRunning || !studioJobId}
+                onClick={() => {
+                  void (async () => {
+                    if (studioJobId && scenesDirty) await persistScriptIfNeeded(studioJobId, true);
+                    await refreshTtsScript();
+                  })();
+                }}
+              >
+                {busyAction === "tts_script" ? <Spinner /> : "Refresh"}
+              </Btn>
             }
           >
             <div className="row" style={{ flexWrap: "wrap", gap: 10, alignItems: "center", marginBottom: 10 }}>
@@ -4329,6 +4313,19 @@ export const StudioWorkspace: React.FC<Props> = ({
                 </button>
               </div>
               <Btn
+                variant="ghost"
+                sm
+                disabled={busyAction !== "" || isRunning || !studioJobId}
+                onClick={() => {
+                  void (async () => {
+                    if (studioJobId && scenesDirty) await persistScriptIfNeeded(studioJobId, true);
+                    await refreshTtsScript(undefined, true);
+                  })();
+                }}
+              >
+                Convert / Refresh Devanagari
+              </Btn>
+              <Btn
                 variant="primary"
                 sm
                 disabled={!ttsScript}
@@ -4339,7 +4336,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                   )
                 }
               >
-                Copy Script
+                Copy TTS Script
               </Btn>
               <Btn
                 variant="ghost"
@@ -4347,8 +4344,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                 disabled={!ttsScript}
                 onClick={() => void copyTextToClipboard(ttsScript?.style_prompt || "", "AI Studio style prompt")}
               >
-                Copy AI Studio Style Prompt
+                Copy Style Prompt
               </Btn>
+              {ttsScript?.cached && <Pill tone="ok">Cached</Pill>}
               {ttsScript && (
                 <span className="tiny">
                   Style: {ttsScript.script_style} · {ttsScript.scene_count ?? scenes.length} scenes
@@ -4367,12 +4365,6 @@ export const StudioWorkspace: React.FC<Props> = ({
                   style={{ width: "100%", fontFamily: "inherit" }}
                   aria-label="TTS Script (Devanagari)"
                 />
-                {ttsScript.romanized_warnings.length > 0 && (
-                  <div style={{ marginTop: 8, color: "#b45309" }} className="tiny">
-                    Romanized Hindi still present — rewrite these lines in Devanagari before TTS:{" "}
-                    {ttsScript.romanized_warnings.slice(0, 3).join(" | ")}
-                  </div>
-                )}
               </>
             ) : (
               <Empty>
