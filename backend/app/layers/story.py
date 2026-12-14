@@ -9,11 +9,16 @@ from ..core.llm import call_json_llm
 from ..skills.registry import compose_layer_instructions
 from .script_quality import (
     HOOK_FORMULAS,
+    SCRIPT_STYLES,
     format_channel_ban_prompt,
     generate_scored_hooks,
     humanize_script,
     humanize_text,
     load_channel_memory,
+    normalize_script_style,
+    parse_episode_number,
+    resolve_cta_template,
+    resolve_series_cta,
     score_hook,
     score_script_humanity,
 )
@@ -21,18 +26,115 @@ from .script_quality import (
 
 def _lang_label(lang: str) -> str:
     l = (lang or "en").strip().lower()
-    if l in ("hi-en", "hinglish"):
-        return "Hinglish (natural spoken Hindi in Roman/Latin script, e.g. 'Bunty ne boss ki galti sudhaar di')"
-    if l == "hi":
-        return "Hindi (Devanagari)"
+    if l in ("hi-en", "hinglish", "hi"):
+        return (
+            "Hinglish in DEVANAGARI script ONLY: spoken Hindi strictly in Devanagari "
+            "(नहीं, क्या, हिसाब, में, तो, है, और), keeping natural English words "
+            "(promotion, credit, salary, manager, deadline, Excel) in Latin script. "
+            "NEVER write Romanized Hindi (nahi, kya, hisaab, mein, toh, hai, aur) — Roman Hindi fails TTS quality control."
+        )
     return "English"
 
 
 CHUPCHAAP_SPEECH_FORMAT_RULE = (
     "ChupChaap scripts: write spoken dialogue in clean Devanagari Hindi, "
     "keeping natural corporate/modern English words (like promotion, credit, salary, manager, deadline) "
-    "in English Latin script so TTS reads them naturally without clutter."
+    "in English Latin script so TTS reads them naturally without clutter. "
+    "NEVER use Romanized Hindi words such as nahi, kya, hisaab, mein, toh, hai, aur — "
+    "every spoken Hindi word must be in Devanagari script."
 )
+
+SCRIPT_STYLE_PROMPT_RULES: dict[str, str] = {
+    "witty": (
+        "WITTY (deadpan setups + punchy comebacks): enforce deadpan setups followed by punchy comebacks. "
+        "Every escalation must be answered by an ice-calm deadpan setup line, then a short punchy comeback (<= 8 words) in the very next beat. "
+        "Dialogue-first banter, dry humour, zero melodrama; the final payoff lands as a witty one-liner reframe of Scene 1."
+    ),
+    "closed_loop": (
+        "CLOSED LOOP: the final beat MUST callback Beat #1 / Scene 1 — mirror the same concrete object, phrase or trap from Beat #1 with flipped meaning. "
+        "Plant a specific callback object/phrase in Beat #1 and pay it off explicitly in the last scene (callback Beat #1 in the final beat); no dangling threads, every loop closes."
+    ),
+    "open_loop": (
+        "OPEN LOOP: Beat #1 / Scene 1 MUST open a specific unresolved question — name the exact unanswered question in Scene 1. "
+        "The ending must sharpen that unresolved question as a cliffhanger (never fully answer it), driving comments and the next episode. "
+        "Final line ends on the unresolved question, not a resolution."
+    ),
+    "dark_thriller": (
+        "DARK THRILLER: ominous, tense, morally grey dark thriller tone. Short whispered or threatening lines, betrayal with real stakes, dread rising beat by beat, "
+        "and a chilling final twist or cliffhanger. No comedy punchlines, no cosy resolutions — end cold and unsettling."
+    ),
+}
+
+
+def script_style_prompt_block(script_style: str | None = None, channel_id: str | None = None) -> str:
+    """Return the concrete structural-rule block for a script style (prompt injection)."""
+    style = normalize_script_style(script_style, channel_id=channel_id)
+    return f'SCRIPT STYLE (script_style="{style}") — HARD STRUCTURAL RULES:\n{SCRIPT_STYLE_PROMPT_RULES[style]}'
+
+
+format_script_style_block = script_style_prompt_block
+
+_ANCHOR_LABEL_RE = re.compile(r"\b(law|day|ep|episode)\b\s*#?\s*(\d{1,4})|(लॉ|दिन|एपिसोड)\s*#?\s*(\d{1,4})", flags=re.I)
+
+
+def _episode_anchor_label(*texts: Any) -> str | None:
+    joined = " ".join(str(t or "") for t in texts)
+    m = _ANCHOR_LABEL_RE.search(joined)
+    if not m:
+        return None
+    if m.group(1):
+        label = m.group(1).title()
+        if label == "Ep":
+            label = "Ep"
+        return f"{label} {m.group(2)}"
+    return f"{m.group(3)} {m.group(4)}"
+
+
+def _anchor_present(text: str, episode_number: int | None) -> bool:
+    if episode_number is None:
+        return True
+    low = (text or "").lower()
+    forms = (
+        f"law {episode_number}", f"day {episode_number}", f"ep {episode_number}",
+        f"episode {episode_number}", f"लॉ {episode_number}", f"दिन {episode_number}",
+        f"एपिसोड {episode_number}",
+    )
+    return any(form in low for form in forms)
+
+
+def enforce_series_cta(
+    scenes: list[dict[str, Any]],
+    *,
+    topic: str = "",
+    title: str = "",
+    chosen_hook: str = "",
+    cta_template: str | None = None,
+    channel_id: str | None = None,
+    script_style: str | None = None,
+) -> dict[str, Any]:
+    """Deterministically enforce the Series Law anchor payoff + resolved CTA on the final scene."""
+    info = resolve_series_cta(topic, title, cta_template, channel_id=channel_id, extra_texts=[chosen_hook])
+    info["script_style"] = normalize_script_style(script_style, channel_id=channel_id)
+    episode_number = info.get("episode_number")
+    resolved_cta = str(info.get("resolved_cta") or "")
+    usable_cc = scenes and episode_number is not None and resolved_cta and "{next_num}" not in resolved_cta
+    if usable_cc:
+        anchor_label = _episode_anchor_label(topic, title, chosen_hook) or f"Law {episode_number}"
+        final = scenes[-1]
+        vo = str(final.get("voiceover") or "").strip()
+        suffix_parts: list[str] = []
+        if vo and not _anchor_present(vo, episode_number):
+            suffix_parts.append(f"{anchor_label} का यही सच है।")
+        if resolved_cta.lower() not in vo.lower():
+            suffix_parts.append(resolved_cta)
+        if suffix_parts:
+            final["voiceover"] = (vo + " " if vo else "") + " ".join(suffix_parts)
+            final["duration"] = estimate_shot_duration(str(final["voiceover"]))
+    return info
+
+
+apply_series_cta = enforce_series_cta
+
 
 
 _SPEAKER_PREFIX_RE = re.compile(
@@ -121,16 +223,24 @@ def generate_hooks(
     channel_id: str | None = None,
     recent_jobs: list[dict[str, Any]] | None = None,
     ban_memory: dict[str, Any] | None = None,
+    script_style: str | None = None,
+    cta_template: str | None = None,
 ) -> dict[str, Any]:
     cid = channel_id or ACTIVE_CHANNEL_CTX.get()
     memory = ban_memory or load_channel_memory(cid, jobs=recent_jobs)
     skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short", "hook_writer", "ig_reel"], layer="story")
+    style_block = script_style_prompt_block(script_style, channel_id=cid)
+    cta_info = resolve_series_cta(topic, cta_template=cta_template, channel_id=cid)
     prompt = f"""You are a short-form retention scriptwriter.
 Generate {count} scroll-stopping opening hooks for a {aspect} vertical short in {_lang_label(lang)}.
 Topic: {topic}
 Creator notes: {notes}
 
 {format_channel_ban_prompt(memory)}
+
+{style_block}
+DEVANAGARI RULE (default ON): spoken Hindi strictly in Devanagari script (नहीं, क्या, हिसाब, में, तो); natural English words stay in Latin script. NEVER Romanized Hindi (nahi, kya, hisaab, mein, toh, hai, aur).
+SERIES CTA TEMPLATE: {cta_info['cta_template']} (resolved: {cta_info['resolved_cta']})
 
 ACTIVE SKILLS:
 {skill_block}
@@ -144,7 +254,7 @@ Rules:
     for h in hooks:
         if isinstance(h, dict) and h.get("hook"):
             h["hook"] = strip_ai_slop(str(h["hook"]))
-    return {"hooks": hooks, "model": model, "provider": provider, "tokens": tokens, "ban_list": memory.get("ban_list") or [], "channel_memory": memory}
+    return {"hooks": hooks, "model": model, "provider": provider, "tokens": tokens, "ban_list": memory.get("ban_list") or [], "channel_memory": memory, "script_style": normalize_script_style(script_style, channel_id=cid), "cta_template": cta_info["cta_template"], "resolved_cta": cta_info["resolved_cta"], "episode_number": cta_info["episode_number"], "next_number": cta_info["next_number"]}
 
 
 def generate_storyboard(
@@ -160,10 +270,30 @@ def generate_storyboard(
     channel_id: str | None = None,
     recent_jobs: list[dict[str, Any]] | None = None,
     ban_memory: dict[str, Any] | None = None,
+    script_style: str | None = None,
+    cta_template: str | None = None,
 ) -> tuple[dict[str, Any], str, str, int]:
     cid = channel_id or ACTIVE_CHANNEL_CTX.get()
     memory = ban_memory or load_channel_memory(cid, jobs=recent_jobs)
     ban_block = format_channel_ban_prompt(memory)
+    resolved_style = normalize_script_style(script_style, channel_id=cid)
+    style_block = script_style_prompt_block(resolved_style, channel_id=cid)
+    cta_info = resolve_series_cta(topic, cta_template=cta_template, channel_id=cid, extra_texts=[chosen_hook])
+    anchor_label = _episode_anchor_label(topic, chosen_hook)
+    if cta_info["episode_number"] is not None:
+        anchor_text = anchor_label or ("Law " + str(cta_info["episode_number"]))
+        series_block = (
+            "SERIES LAW ANCHOR & CTA — HARD CONSTRAINTS:\n"
+            f"- Episode anchor parsed from the topic: {anchor_text} (episode_number={cta_info['episode_number']}). "
+            f'The final-scene PAYOFF must explicitly name "{anchor_text}" verbatim.\n'
+            f"- The FINAL scene voiceover MUST end with this exact resolved CTA line: \"{cta_info['resolved_cta']}\" ({{next_num}}={cta_info['next_number']})."
+        )
+    else:
+        series_block = (
+            "SERIES LAW ANCHOR & CTA:\n"
+            f"- No Law/Day/Ep number was parsed from the topic. CTA template for this channel: \"{cta_info['cta_template']}\". "
+            "Do NOT print a literal {next_num} placeholder in any spoken line."
+        )
     skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short", "hook_writer", "ig_reel"], layer="story")
     cast_lines = ""
     if cast:
@@ -178,6 +308,8 @@ Write prompt & image_prompt in crisp English.
 Topic: {topic}
 Opening Hook (use in scene 1): {chosen_hook or "(create the strongest hook)"}
 Creator Notes: {notes}
+{style_block}
+{series_block}
 {ban_block}
 {cast_lines}
 
@@ -185,7 +317,7 @@ ACTIVE SKILLS:
 {skill_block}
 
 STRICT CRAFT RULES:
-1. REAL CHARACTER BANTER (NOT PURE SUMMARY): At least 50% of scenes MUST be direct spoken dialogue between `bunty`, `boss`, and `coworker` (first/second person banter like "Sir, woh Excel sheet maine..." or "Bunty, ye kya bakwaas hai?!"), NOT third-person narration summarizing what happened.
+1. REAL CHARACTER BANTER (NOT PURE SUMMARY): At least 50% of scenes MUST be direct spoken dialogue between `bunty`, `boss`, and `coworker` (first/second person banter like "सर, वह एक्सेल शीट मैंने..." or "बंटी, यह क्या बकवास है?!"), NOT third-person narration summarizing what happened.
 2. CONCRETE SPECIFICS: NEVER use vague placeholders like "secret cards", "magic trick", "data", or "things". Ground every beat in relatable Indian office/street details (Excel sheet, appraisal mail, 11 PM Slack ping, credit-stealing colleague, chai tapri, client call, PPT deck, CC'd HR email).
 3. STRICT 8-BEAT DRAMATIC ARC (for ~40-55s Shorts; scale seamlessly if {scenes} differs):
    - Scene 1 (0-4s): MID-ACTION HOOK — drop straight into an absurd, risky, or tense office/street move.
@@ -195,17 +327,17 @@ STRICT CRAFT RULES:
    - Scene 6: THE RECEIPT / PROOF — Concrete proof (a timestamped mail, Excel formula, or client CC) flips the room.
    - Scene 7: WHY IT WORKED — 1 crisp psychological line from `narrator` explaining the power dynamic.
    - Scene 8: SAVAGE LAW PAYOFF — 1-sentence twist reframing Scene 1 with fresh wording. NEVER copy-paste or repeat Scene 1's voiceover verbatim.
-4. TIGHT PACING: Every scene's `voiceover` MUST be 8-14 words max (~3.5-5.5s), natural Mumbai/Delhi corporate Hinglish (no stiff textbook Hindi, never translated-English phrasing like "koi cheat nahi", no AI clichés, no em-dashes).
+4. TIGHT PACING: Every scene's `voiceover` MUST be 8-14 words max (~3.5-5.5s), natural Mumbai/Delhi corporate Hinglish in DEVANAGARI script (no stiff textbook Hindi, never Romanized Hindi like "nahi", "kya", "hisaab", "mein", "toh", never translated-English phrasing like "कोई चीट नहीं", no AI clichés, no em-dashes).
 5. CAST & ACTING ALIGNMENT: Every scene MUST pick the exact `speaker` (`narrator` | `bunty` | `boss` | `coworker`), matching `expr` (`smug`, `angry`, `worried`, `deadpan`, `shocked`, `proud`), and `action` (`talk`, `point`, `idle`, `wave`), plus a concrete English `prompt` stating who is talking to whom and where. NEVER start `voiceover` with `Boss:` or `Bunty:` — the `speaker` field already tracks who speaks.
 6. IRONIC REVERSAL / TRAP: The story MUST have a genuine ironic reversal or trap (never a mundane "I already sent the email" resolution).
 
 7. CHUPCHAAP SPEECH FORMATTING: {CHUPCHAAP_SPEECH_FORMAT_RULE}
 
-GOLD-STANDARD CHUPCHAAP HINGLISH TONE REFERENCE:
-- Hook (speaker="narrator", expr="deadpan"): "Monday subah Bunty ne galat Excel sheet screen-share kar di."
-- Escalation (speaker="boss", expr="angry"): "Bunty! Pure client call pe meri beizzati karwa raha hai kya?!"
-- Bait (speaker="bunty", expr="smug"): "Sorry sir, lagta hai Rahul wali file khul gayi."
-- Reversal (speaker="narrator", expr="proud"): "Boss ko laga Bunty phans gaya... par trap Rahul ke liye tha."
+GOLD-STANDARD CHUPCHAAP HINGLISH TONE REFERENCE (Devanagari spoken Hindi + natural English words in Latin script, NEVER Romanized Hindi):
+- Hook (speaker="narrator", expr="deadpan"): "सोमवार सुबह बंटी ने गलत एक्सेल शीट स्क्रीन-शेयर कर दी।"
+- Escalation (speaker="boss", expr="angry"): "बंटी! पूरे क्लाइंट कॉल पर मेरी बेइज्जती करवा रहा है क्या?!"
+- Bait (speaker="bunty", expr="smug"): "सॉरी सर, लगता है राहुल वाली फाइल खुल गई।"
+- Reversal (speaker="narrator", expr="proud"): "बॉस को लगा बंटी फँस गया... पर ट्रैप राहुल के लिए था।"
 
 Return ONE JSON object:
 {{
@@ -291,8 +423,22 @@ Return ONE JSON object:
                 sc["speaker"] = detected
             sc["voiceover"] = _clean_voiceover(cleaned)
             sc["duration"] = estimate_shot_duration(str(sc["voiceover"]))
+    enforced = enforce_series_cta(
+        [sc for sc in (out.get("scenes") or []) if isinstance(sc, dict)],
+        topic=topic,
+        title=str(out.get("title") or ""),
+        chosen_hook=chosen_hook,
+        cta_template=cta_template,
+        channel_id=cid,
+        script_style=resolved_style,
+    )
     _attach_director_warnings(out)
     if isinstance(out, dict):
+        out["script_style"] = enforced["script_style"]
+        out["cta_template"] = enforced["cta_template"]
+        out["resolved_cta"] = enforced["resolved_cta"]
+        out["episode_number"] = enforced["episode_number"]
+        out["next_number"] = enforced["next_number"]
         out["ban_list"] = memory.get("ban_list") or []
         out["channel_memory"] = memory
     return out, model, provider, tokens
@@ -698,6 +844,9 @@ def parse_raw_script_to_storyboard(
     target_scenes: int = 0,
     cast: list[dict[str, Any]] | None = None,
     skill_ids: list[str] | None = None,
+    channel_id: str | None = None,
+    script_style: str | None = None,
+    cta_template: str | None = None,
 ) -> tuple[dict[str, Any], str, str, int]:
     """Break a user-pasted refined script into structured storyboard scenes while guaranteeing 100% verbatim lines."""
     raw_clean = (raw_script or "").strip()
@@ -738,6 +887,8 @@ def parse_raw_script_to_storyboard(
         meta_hint = "SCRIPT HEADERS: " + ", ".join(f"{k}={v}" for k, v in header_meta.items() if v) + "\n"
 
     prompt = f"""You are a storyboard visual director for a {aspect} vertical animated short in {_lang_label(lang)}.
+DEVANAGARI RULE: spoken Hindi stays in Devanagari (never Romanized Hindi); locked beats below are verbatim — do NOT rewrite them.
+{script_style_prompt_block(script_style, channel_id=channel_id)}
 I have ALREADY split the user's pasted script into {len(locked_beats)} numbered verbatim beats below.
 Do NOT rewrite, merge, skip, or modify any spoken words — ONLY supply visual metadata for EVERY index 0..{len(locked_beats) - 1}.
 
@@ -865,6 +1016,17 @@ Return ONE JSON object:
         result["set_id"] = header_meta["set"].strip()
     if header_meta.get("channel"):
         result["channel_hint"] = header_meta["channel"].strip()
+    _cta_info = resolve_series_cta(
+        header_meta.get("title") or text_hook_clean,
+        result.get("title") or "",
+        cta_template,
+        channel_id=channel_id,
+    )
+    result["script_style"] = normalize_script_style(script_style, channel_id=channel_id)
+    result["cta_template"] = _cta_info["cta_template"]
+    result["resolved_cta"] = _cta_info["resolved_cta"]
+    result["episode_number"] = _cta_info["episode_number"]
+    result["next_number"] = _cta_info["next_number"]
 
     _attach_director_warnings(result)
     return result, model, provider, tokens

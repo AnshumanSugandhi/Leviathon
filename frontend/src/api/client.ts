@@ -100,6 +100,34 @@ export interface HumanizeResult {
   flagged_lines: string[];
   flagged_details?: HumanizeFlaggedDetail[];
   humanized_script: string;
+  romanized_hindi_words?: string[];
+}
+
+export type ScriptStyle = "witty" | "closed_loop" | "open_loop" | "dark_thriller";
+
+export interface TtsScriptResult {
+  job_id: string;
+  channel_id: string;
+  title?: string;
+  script_style: ScriptStyle | string;
+  cta_template?: string;
+  resolved_cta?: string;
+  episode_number?: number | null;
+  next_number?: number | null;
+  scene_count?: number;
+  speakers?: Array<{ id: string; name: string }>;
+  single_speaker_text: string;
+  multi_speaker_text: string;
+  style_prompt: string;
+  romanized_warnings: string[];
+  lines?: Array<{
+    index: number;
+    scene_index?: number;
+    speaker: string;
+    speaker_name: string;
+    text: string;
+    romanized_words?: string[];
+  }>;
 }
 
 export interface StoryboardScene {
@@ -123,6 +151,11 @@ export interface ScriptData {
   thumbnail_prompt?: string;
   thumbnail_text?: string;
   hook_text?: string;
+  script_style?: string;
+  cta_template?: string;
+  resolved_cta?: string;
+  episode_number?: number | null;
+  next_number?: number | null;
   scenes: StoryboardScene[];
 }
 
@@ -817,6 +850,8 @@ export interface StudioJob {
     quality?: string;
     tts_engine?: string;
     notes?: string;
+    script_style?: string;
+    cta_template?: string;
     caption_config?: Partial<CaptionConfig>;
   };
   script?: ScriptData | null;
@@ -1330,6 +1365,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+  getTtsScript: (jobId: string) =>
+    req<TtsScriptResult>(`/api/studio/jobs/${jobId}/tts-script`),
   saveBlueprint: (jobId: string, blueprint: EpisodeBlueprint) =>
     req<{ ok: boolean; job: StudioJob; blueprint: EpisodeBlueprint }>(`/api/jobs/${jobId}/blueprint`, {
       method: "PUT",

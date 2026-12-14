@@ -15,7 +15,13 @@ from ..core.config import CHANNEL_PRESETS, settings
 from ..core.jobs import job_store, normalize_channel_id
 from ..core.llm import call_json_llm
 from ..layers import story
-from ..layers.script_quality import format_channel_ban_prompt, load_channel_memory
+from ..layers.script_quality import (
+    SCRIPT_STYLES,
+    format_channel_ban_prompt,
+    load_channel_memory,
+    normalize_script_style,
+    resolve_cta_template,
+)
 from ..pipeline import run_pipeline
 
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
@@ -45,6 +51,8 @@ def _default_series(channel_id: str) -> dict[str, Any]:
         "channel_id": cid,
         "series_name": f"{preset.get('label', cid)} Series",
         "theme_prompt": str(preset.get("description") or ""),
+        "script_style": normalize_script_style(preset.get("default_script_style"), channel_id=cid),
+        "cta_template": resolve_cta_template(preset.get("default_cta_template"), channel_id=cid),
         "default_cast": ["bunty", "boss", "coworker", "narrator"],
         "preferred_time_ist": "13:00",
         "daily_cap": 2,
@@ -175,6 +183,10 @@ def update_series_config(channel_id: str, updates: dict[str, Any]) -> dict[str, 
             data["daily_cap"] = max(1, min(10, int(updates["daily_cap"])))
         if "default_cast" in updates and isinstance(updates["default_cast"], list):
             data["default_cast"] = [str(x).strip() for x in updates["default_cast"] if str(x).strip()]
+        if "script_style" in updates and updates["script_style"] is not None and str(updates["script_style"]).strip():
+            data["script_style"] = normalize_script_style(updates["script_style"], channel_id=cid)
+        if "cta_template" in updates and updates["cta_template"] is not None:
+            data["cta_template"] = str(updates["cta_template"]).strip() or resolve_cta_template(None, channel_id=cid)
         _save_raw_series(cid, data)
     return get_series(cid)
 
@@ -188,6 +200,8 @@ def generate_next_scripts(
     channel_id: str,
     count: int = 3,
     theme_override: str = "",
+    script_style: str | None = None,
+    cta_template: str | None = None,
 ) -> dict[str, Any]:
     """Generate next N non-repeating episode scripts using channel preset + insights + series history."""
     cid = normalize_channel_id(channel_id)
@@ -223,6 +237,13 @@ def generate_next_scripts(
         target_eps = todo_eps[:n]
         theme = (theme_override or data.get("theme_prompt") or preset.get("description") or "").strip()
         series_name = str(data.get("series_name") or preset.get("label") or cid)
+        eff_style = normalize_script_style(script_style or data.get("script_style"), channel_id=cid)
+        eff_cta = resolve_cta_template(cta_template or data.get("cta_template"), channel_id=cid)
+        data["script_style"] = eff_style
+        data["cta_template"] = eff_cta
+        for ep in target_eps:
+            ep["script_style"] = eff_style
+            ep["cta_template"] = eff_cta
         _save_raw_series(cid, data)
 
     # Pull cached top hooks/topics from live insights when available without forcing network failure
@@ -240,10 +261,14 @@ def generate_next_scripts(
         pass
 
     history_block = format_channel_ban_prompt(channel_memory) if used_topics else "\n".join(used_topics) if used_topics else "(none yet)"
+    episode_numbers = [int(ep.get("number") or 0) for ep in target_eps]
     prompt = f"""You are writing {len(target_eps)} consecutive, non-repeating YouTube Shorts / Instagram Reels scripts for series "{series_name}" (channel: {cid}).
 Theme & Craft Rules:
 {theme}
 Language: {preset.get('lang', 'hinglish')}
+DEVANAGARI RULE (default ON): spoken Hindi strictly in Devanagari script (नहीं, क्या, हिसाब, में, तो); natural English words stay in Latin script. NEVER Romanized Hindi (nahi, kya, hisaab, mein, toh, hai, aur).
+{story.script_style_prompt_block(eff_style, channel_id=cid)}
+SERIES CTA: template "{eff_cta}". For each episode number in {episode_numbers}, the final beat MUST explicitly name that episode (Ep/Law/Day N) in its payoff and MUST end with the CTA with {{next_num}} resolved to N + 1.
 {top_hooks_hint}
 
 ALREADY PRODUCED EPISODES (NEVER repeat these premises or punchlines):
@@ -468,6 +493,8 @@ def run_series_queue(
                 "topic": ep.get("title") or ep.get("premise") or "Series Episode",
                 "lang": str(preset.get("lang") or "hinglish"),
                 "aspect": "9:16",
+                "script_style": ep.get("script_style") or data.get("script_style"),
+                "cta_template": ep.get("cta_template") or data.get("cta_template"),
                 "quality": eff_quality,
                 "render_mode": eff_mode,
                 "script": parsed_script,

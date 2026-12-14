@@ -20,6 +20,8 @@ import {
   type HookOption,
   type HumanizeResult,
   type ScoredHook,
+  type ScriptStyle,
+  type TtsScriptResult,
   type InstagramQueueItem,
   type JobClipInfo,
   type JobFrameInfo,
@@ -59,6 +61,33 @@ const ASPECT_OPTIONS: Array<{ id: AspectRatio; label: string }> = [
 
 function normalizeAspectRatio(value?: string | null): AspectRatio {
   return value === "16:9" || value === "1:1" ? value : "9:16";
+}
+
+const SCRIPT_STYLE_OPTIONS: Array<{ id: ScriptStyle; label: string }> = [
+  { id: "witty", label: "Witty" },
+  { id: "closed_loop", label: "Closed Loop" },
+  { id: "open_loop", label: "Open Loop" },
+  { id: "dark_thriller", label: "Dark Thriller" },
+];
+
+const CHANNEL_CTA_DEFAULTS: Record<string, string> = {
+  chupchaap: "लॉ {next_num} के लिए फॉलो करो... चुपचाप!",
+  chitraverse: "Part {next_num} के लिए फॉलो करो!",
+  deadlock: "Part {next_num} के लिए फॉलो करो!",
+  clipper: "Part {next_num} के लिए फॉलो करो!",
+};
+
+const CHANNEL_SCRIPT_STYLE_DEFAULTS: Record<string, ScriptStyle> = {
+  chupchaap: "witty",
+  chitraverse: "dark_thriller",
+  deadlock: "dark_thriller",
+  clipper: "witty",
+};
+
+function normalizeScriptStyle(value?: string | null, cid?: string | null): ScriptStyle {
+  const v = String(value || "").trim().toLowerCase();
+  if (SCRIPT_STYLE_OPTIONS.some((o) => o.id === v)) return v as ScriptStyle;
+  return CHANNEL_SCRIPT_STYLE_DEFAULTS[String(cid || "chupchaap")] || "witty";
 }
 
 function buildInstagramCaption(firstLine: string, body: string, hashtags: string, reelsFirstLine?: string, reelsBody?: string, reelsHashtags?: string): string {
@@ -494,6 +523,12 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [textHook, setTextHook] = useState("");
   const [rawScript, setRawScript] = useState("");
   const [lang, setLang] = useState("hinglish");
+  const [scriptStyle, setScriptStyle] = useState<ScriptStyle>(() =>
+    normalizeScriptStyle(null, activeChannel === "all" ? "chupchaap" : activeChannel),
+  );
+  const [ctaTemplate, setCtaTemplate] = useState<string>(
+    () => CHANNEL_CTA_DEFAULTS[activeChannel === "all" ? "chupchaap" : activeChannel] || CHANNEL_CTA_DEFAULTS.chupchaap,
+  );
   const [duration, setDuration] = useState(50);
   const [sceneCount, setSceneCount] = useState(8);
   const [notes, setNotes] = useState("");
@@ -522,6 +557,8 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [audioBust, setAudioBust] = useState(() => Date.now());
   const [retakingIdx, setRetakingIdx] = useState<number | null>(null);
   const [isCustomVo, setIsCustomVo] = useState(false);
+  const [ttsScript, setTtsScript] = useState<TtsScriptResult | null>(null);
+  const [ttsMode, setTtsMode] = useState<"single" | "multi">("multi");
   const customVoInputRef = useRef<HTMLInputElement | null>(null);
   const sceneAudioInputsRef = useRef<Record<number, HTMLInputElement | null>>({});
   const [sceneUploadingIdx, setSceneUploadingIdx] = useState<number | null>(null);
@@ -953,6 +990,10 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     // Deadlock.2D / Chitraverse channels default to uploaded still frames; others to 3D Cartoon.
     setVisualRenderMode(cid === "deadlock" || cid === "chitraverse" ? "2d_frames" : "3d_cartoon");
+    const presetStyle = (preset as { default_script_style?: string }).default_script_style;
+    setScriptStyle(normalizeScriptStyle(presetStyle, cid));
+    const presetCta = (preset as { default_cta_template?: string }).default_cta_template;
+    setCtaTemplate(presetCta?.trim() ? presetCta : CHANNEL_CTA_DEFAULTS[cid] || CHANNEL_CTA_DEFAULTS.chupchaap);
   };
 
   useEffect(() => {
@@ -1076,6 +1117,10 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (activeJob.channel_id) setChannelId(activeJob.channel_id);
     if (!topic && o.topic) setTopic(o.topic);
     if (o.lang && !scenesDirty) setLang(o.lang);
+    if (o.script_style) setScriptStyle(normalizeScriptStyle(o.script_style, activeJob.channel_id));
+    else if (activeJob.script?.script_style) setScriptStyle(normalizeScriptStyle(activeJob.script.script_style, activeJob.channel_id));
+    if (o.cta_template) setCtaTemplate(o.cta_template);
+    else if (activeJob.script?.cta_template) setCtaTemplate(activeJob.script.cta_template);
     if (o.duration && !scenesDirty) setDuration(o.duration);
     if (o.quality === "draft" || o.quality === "hd") setQuality(o.quality);
     const jobAspect = o.aspect_ratio || o.aspect || activeJob.blueprint?.aspect;
@@ -1143,6 +1188,9 @@ export const StudioWorkspace: React.FC<Props> = ({
     setDuration(job.options?.duration || 50);
     setSceneCount(job.options?.scenes || job.script?.scenes?.length || 8);
     setChosenHook(job.options?.chosen_hook || "");
+    setScriptStyle(normalizeScriptStyle(job.options?.script_style || job.script?.script_style, job.channel_id));
+    setCtaTemplate(job.options?.cta_template || job.script?.cta_template || CHANNEL_CTA_DEFAULTS[job.channel_id || "chupchaap"] || CHANNEL_CTA_DEFAULTS.chupchaap);
+    setTtsScript(null);
     setNotes(job.options?.notes || "");
     setHooks([]);
     setScenes(job.script?.scenes || []);
@@ -1210,6 +1258,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setScriptTitle("");
     setScenes([]);
     setScenesDirty(false);
+    setTtsScript(null);
     setVoiceovers([]);
     setMasterAudioUrl("");
     setVoiceEngine("");
@@ -1283,7 +1332,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       scenes: Math.max(4, scenes.length || sceneCount),
       lang,
       aspect: aspectRatio, aspect_ratio: aspectRatio,
-      chosen_hook: chosenHook,
+      chosen_hook: chosenHook, script_style: scriptStyle, cta_template: ctaTemplate,
       skill_ids: activeSkills,
       render_mode: showRemoteGpu ? renderMode : "auto",
       visual_render_mode: visualRenderMode,
@@ -1308,7 +1357,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       scenes: Math.max(4, scenes.length || sceneCount),
       lang,
       aspect: aspectRatio, aspect_ratio: aspectRatio,
-      chosen_hook: chosenHook,
+      chosen_hook: chosenHook, script_style: scriptStyle, cta_template: ctaTemplate,
       skill_ids: activeSkills,
       render_mode: showRemoteGpu ? renderMode : "auto",
       visual_render_mode: visualRenderMode,
@@ -1324,15 +1373,64 @@ export const StudioWorkspace: React.FC<Props> = ({
     return job.id;
   };
 
+  const refreshTtsScript = async (jidArg?: string) => {
+    const jid = jidArg || studioJobId;
+    if (!jid) {
+      setTtsScript(null);
+      return;
+    }
+    try {
+      const res = await api.getTtsScript(jid);
+      setTtsScript(res);
+    } catch {
+      setTtsScript(null);
+    }
+  };
+
+  useEffect(() => {
+    if (step === 2 && studioJobId && !scenesDirty) {
+      void refreshTtsScript(studioJobId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, studioJobId, scenesDirty]);
+
+  const copyTextToClipboard = async (text: string, label: string) => {
+    if (!text) {
+      notify(`Nothing to copy yet — ${label}.`, "err");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      notify(`${label} copied to clipboard.`, "ok");
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        notify(`${label} copied to clipboard.`, "ok");
+      } catch {
+        notify("Copy failed — select the text and copy manually.", "err");
+      }
+      document.body.removeChild(ta);
+    }
+  };
+
   const persistScriptIfNeeded = async (jid: string, force = false) => {
     if (scenes.length === 0 || (!scenesDirty && !force)) return;
     await api.saveScript(jid, {
       title: scriptTitle || topic || "Untitled Short",
       thumbnail_text: thumbnailText,
       scenes,
+      script_style: scriptStyle,
+      cta_template: ctaTemplate,
     });
     setScenesDirty(false);
     onRefreshJobs?.();
+    void refreshTtsScript(jid);
   };
 
   // --- Layer 01 handlers
@@ -1353,6 +1451,8 @@ export const StudioWorkspace: React.FC<Props> = ({
         skill_ids: activeSkills,
         count: 8,
         notes,
+        script_style: scriptStyle,
+        cta_template: ctaTemplate,
       });
       setHooks(res.hooks || []);
       showJobPopup({
@@ -1480,7 +1580,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         scenes: sceneCount,
         lang,
         aspect: aspectRatio, aspect_ratio: aspectRatio,
-        chosen_hook: chosenHook,
+        chosen_hook: chosenHook, script_style: scriptStyle, cta_template: ctaTemplate,
         skill_ids: activeSkills,
         notes,
         job_id: jid,
@@ -1530,6 +1630,8 @@ export const StudioWorkspace: React.FC<Props> = ({
         lang,
         aspect: aspectRatio, aspect_ratio: aspectRatio,
         skill_ids: activeSkills,
+        script_style: scriptStyle,
+        cta_template: ctaTemplate,
       });
       setStudioJobId(res.job.id);
       setScenes(res.scenes || []);
@@ -2810,7 +2912,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           lang,
           aspect: aspectRatio,
           aspect_ratio: aspectRatio,
-          chosen_hook: chosenHook,
+          chosen_hook: chosenHook, script_style: scriptStyle, cta_template: ctaTemplate,
           skill_ids: activeSkills,
           render_mode: showRemoteGpu ? renderMode : "auto",
           visual_render_mode: visualRenderMode,
@@ -2831,7 +2933,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           scenes: Math.max(4, scenes.length || sceneCount),
           lang,
           aspect: aspectRatio, aspect_ratio: aspectRatio,
-          chosen_hook: chosenHook,
+          chosen_hook: chosenHook, script_style: scriptStyle, cta_template: ctaTemplate,
           skill_ids: activeSkills,
           render_mode: showRemoteGpu ? renderMode : "auto",
           visual_render_mode: visualRenderMode,
@@ -3530,6 +3632,35 @@ export const StudioWorkspace: React.FC<Props> = ({
               </>
             )}
 
+            <div className="grid-3" style={{ marginBottom: 12 }}>
+              <Field label="Script Style" hint="Structural rules injected into Layer 01 generation">
+                <select
+                  value={scriptStyle}
+                  onChange={(e) => setScriptStyle(normalizeScriptStyle(e.target.value, channelId))}
+                  aria-label="Script Style"
+                >
+                  {SCRIPT_STYLE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Custom CTA" hint="{next_num} resolves to episode number + 1 (e.g. Law 8 → लॉ 9)">
+                <input
+                  value={ctaTemplate}
+                  onChange={(e) => setCtaTemplate(e.target.value)}
+                  placeholder="लॉ {next_num} के लिए फॉलो करो... चुपचाप!"
+                  aria-label="Custom CTA Template"
+                />
+              </Field>
+              <Field label="Spoken Script" hint="Hindi never Romanized — TTS quality gate">
+                <div className="row" style={{ alignItems: "center", minHeight: 34 }}>
+                  <Pill tone="ok">Devanagari Hinglish · ON</Pill>
+                </div>
+              </Field>
+            </div>
+
             <div style={{ marginBottom: 16 }}>
               <div className="row-between" style={{ marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
                 <div className="row" style={{ gap: 8, alignItems: "center" }}>
@@ -4151,6 +4282,105 @@ export const StudioWorkspace: React.FC<Props> = ({
                 </div>
               )}
             </div>
+          </Card>
+
+          <Card
+            title="TTS Script (Devanagari)"
+            sub="Clean Devanagari export from the saved Layer 01 storyboard — numbers spoken as Hindi words, no stage notes. Auto-syncs when the storyboard is saved."
+            right={
+              <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                {ttsScript && ttsScript.romanized_warnings.length > 0 && (
+                  <span
+                    className="pill"
+                    style={{
+                      background: "#f59e0b",
+                      color: "#1c1005",
+                      border: "1px solid #b45309",
+                      fontWeight: 700,
+                    }}
+                    title={ttsScript.romanized_warnings.join("\n")}
+                  >
+                    ⚠ {ttsScript.romanized_warnings.length} Romanized-Hindi line{ttsScript.romanized_warnings.length > 1 ? "s" : ""}
+                  </span>
+                )}
+                <Btn
+                  variant="ghost"
+                  sm
+                  disabled={busyAction !== "" || isRunning || !studioJobId}
+                  onClick={() => {
+                    void (async () => {
+                      if (studioJobId && scenesDirty) await persistScriptIfNeeded(studioJobId, true);
+                      await refreshTtsScript();
+                    })();
+                  }}
+                >
+                  {busyAction === "tts_script" ? <Spinner /> : "Refresh"}
+                </Btn>
+              </div>
+            }
+          >
+            <div className="row" style={{ flexWrap: "wrap", gap: 10, alignItems: "center", marginBottom: 10 }}>
+              <div className="toggle" role="tablist" aria-label="TTS Script Mode">
+                <button type="button" className={ttsMode === "single" ? "active" : ""} onClick={() => setTtsMode("single")}>
+                  Single-Speaker
+                </button>
+                <button type="button" className={ttsMode === "multi" ? "active" : ""} onClick={() => setTtsMode("multi")}>
+                  Multi-Speaker
+                </button>
+              </div>
+              <Btn
+                variant="primary"
+                sm
+                disabled={!ttsScript}
+                onClick={() =>
+                  void copyTextToClipboard(
+                    ttsMode === "single" ? ttsScript?.single_speaker_text || "" : ttsScript?.multi_speaker_text || "",
+                    "TTS script",
+                  )
+                }
+              >
+                Copy Script
+              </Btn>
+              <Btn
+                variant="ghost"
+                sm
+                disabled={!ttsScript}
+                onClick={() => void copyTextToClipboard(ttsScript?.style_prompt || "", "AI Studio style prompt")}
+              >
+                Copy AI Studio Style Prompt
+              </Btn>
+              {ttsScript && (
+                <span className="tiny">
+                  Style: {ttsScript.script_style} · {ttsScript.scene_count ?? scenes.length} scenes
+                  {ttsScript.speakers?.length ? ` · ${ttsScript.speakers.map((s) => s.name).join(", ")}` : ""}
+                  {ttsScript.resolved_cta ? ` · CTA: ${ttsScript.resolved_cta}` : ""}
+                </span>
+              )}
+            </div>
+            {ttsScript ? (
+              <>
+                <textarea
+                  readOnly
+                  rows={9}
+                  value={ttsMode === "single" ? ttsScript.single_speaker_text : ttsScript.multi_speaker_text}
+                  placeholder="Devanagari TTS script…"
+                  style={{ width: "100%", fontFamily: "inherit" }}
+                  aria-label="TTS Script (Devanagari)"
+                />
+                {ttsScript.romanized_warnings.length > 0 && (
+                  <div style={{ marginTop: 8, color: "#b45309" }} className="tiny">
+                    Romanized Hindi still present — rewrite these lines in Devanagari before TTS:{" "}
+                    {ttsScript.romanized_warnings.slice(0, 3).join(" | ")}
+                  </div>
+                )}
+              </>
+            ) : (
+              <Empty>
+                {studioJobId
+                  ? "No TTS export yet — save the Layer 01 storyboard, then Refresh."
+                  : "Write a storyboard in Layer 01 first; the Devanagari TTS export builds from the saved storyboard."}
+              </Empty>
+            )}
           </Card>
 
           <Card

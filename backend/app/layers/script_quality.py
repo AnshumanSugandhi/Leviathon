@@ -340,7 +340,7 @@ _SHOCK_WORDS = {
     "pakda", "chor", "dhokha", "appraisal", "deadline", "promotion", " equity", "paise", "lakh",
 }
 _VAGUE_HOOK_WORDS = {"something", "things", "stuff", "everything", "everyone", "somehow", "somewhere", "various", "anything"}
-_SPOKEN_HOOK_MARKERS = {"na", "toh", "yaar", "sir", "matlab", "dekho", "suno", "arre", "bhai", "tum", "tu", "aap", "you", "your"}
+_SPOKEN_HOOK_MARKERS = {"na", "toh", "yaar", "sir", "matlab", "dekho", "suno", "arre", "bhai", "tum", "tu", "aap", "you", "your", "ना", "तो", "मतलब", "देखो", "सुनो", "सर", "यार"}
 
 
 def score_hook(hook: str, formula_id: str = "") -> dict[str, int]:
@@ -369,6 +369,9 @@ def score_hook(hook: str, formula_id: str = "") -> dict[str, int]:
         scroll += 0.4
     if "\u2014" in str(hook or "") or any(p in lower for p in _LOCAL_SLOP_PHRASES):
         scroll -= 0.8
+    romanized_hook_hits = sum(1 for tok in _TOKEN_RE.findall(text) if tok.lower() in ROMANIZED_HINDI_STOPWORDS)
+    if romanized_hook_hits:
+        scroll -= min(1.0, romanized_hook_hits * 0.3)
     clarity = 0.0
     if 5 <= wc <= 12 and len(sentences) <= 1:
         clarity = 3.0
@@ -390,6 +393,8 @@ def score_hook(hook: str, formula_id: str = "") -> dict[str, int]:
         spoken -= 0.8
     if "\u2014" in str(hook or ""):
         spoken -= 0.7
+    if romanized_hook_hits:
+        spoken -= min(1.0, romanized_hook_hits * 0.3)
     avg_len = sum(len(w) for w in words) / max(1, wc)
     if avg_len <= 6:
         spoken += 0.4
@@ -429,11 +434,11 @@ def _fallback_hooks(source: str, lang: str = "hinglish") -> list[dict[str, Any]]
         ]
     else:
         templates = [
-            f"Screen share khula aur poori meeting freeze ho gayi, {core}!",
-            f"Ye galti tum bhi kar rahe ho, {core} wala trap dobara mat girna!",
-            f"Boss khada tha, client live tha, aur {core}. Ab kya hoga?",
-            f"Sab chillayenge par jeeta wahi jo chup raha, {core} ka sach yehi hai!",
-            f"{core} ke peeche jo hua woh kisi ko samajh nahi aaya, end tak ruko!",
+            f"स्क्रीन शेयर खुला और पूरी मीटिंग फ्रीज़ हो गई, {core}!",
+            f"यह गलती तुम भी कर रहे हो, {core} वाला ट्रैप दोबारा मत गिरना!",
+            f"बॉस खड़ा था, क्लाइंट लाइव था, और {core}। अब क्या होगा?",
+            f"सब चिल्लाएंगे पर जीतेगा वही जो चुप रहा, {core} का सच यही है!",
+            f"{core} के पीछे जो हुआ वह किसी को समझ नहीं आया, एंड तक रुको!",
         ]
     out: list[dict[str, Any]] = []
     for formula, text in zip(HOOK_FORMULAS, templates):
@@ -566,6 +571,8 @@ def generate_scored_hooks(
     jobs: list[dict[str, Any]] | None = None,
     use_llm: bool = True,
     source_text: str = "",
+    script_style: str | None = None,
+    cta_template: str | None = None,
 ) -> dict[str, Any]:
     source = str(source_text or draft or topic or "").strip()
     if not source:
@@ -578,10 +585,14 @@ def generate_scored_hooks(
         formula_lines = "\n".join(
             f"{i + 1}. formula_id={f['id']} label=\"{f['label']}\" — {f['hint']}" for i, f in enumerate(HOOK_FORMULAS)
         )
-        lang_label = "Hinglish spoken lines (natural urban Hinglish, Devanagari or Roman as in the draft)" if str(lang).lower() not in ("en", "english") else "English"
+        lang_label = "Devanagari Hinglish ONLY — spoken Hindi in Devanagari script (नहीं, क्या, हिसाब, में, तो), natural English words in Latin script; NEVER Romanized Hindi (nahi, kya, hisaab, mein, toh)" if str(lang).lower() not in ("en", "english") else "English"
+        style_block = ""
+        if script_style or cta_template:
+            style_block = f"\nScript style: {normalize_script_style(script_style, channel_id=cid)}. CTA template: {resolve_cta_template(cta_template, channel_id=cid)}."
         prompt = f"""You are a short-form retention hook writer.
 Generate exactly 5 DISTINCT opening hooks for a vertical short from the topic/draft below.
 Use each formula exactly once, in Hinglish ({lang_label}), <= 15 spoken words per hook, no em-dashes, no AI cliches.
+DEVANAGARI RULE (default ON): every spoken Hindi word MUST be in Devanagari script; natural English words may stay in Latin script. NEVER output Romanized Hindi like nahi, kya, hisaab, mein, toh.{style_block}
 Topic/Draft: {source}
 Creator notes: {notes}
 
@@ -648,7 +659,7 @@ _BOOKISH_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     (r"महत्वपूर्ण\s+है\s+कि", "ज़रूरी है कि"),
     (r"अत्यंत", "बहुत"),
     (r"अत्यधिक", "बहुत"),
-    (r"यद्यपि", "par"),
+    (r"यद्यपि", "पर"),
     (r"तथापि", "फिर भी"),
     (r"चूंकि", "क्योंकि"),
     (r"अतः", "तो"),
@@ -657,24 +668,24 @@ _BOOKISH_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     (r"के\s+संबंध\s+में", "के बारे में"),
     (r"के\s+माध्यम\s+से", "से"),
     (r"\bकृपया\b", ""),
-    (r"\bin\s+order\s+to\b", "taaki"),
-    (r"\bdue\s+to\s+the\s+fact\s+that\b", "kyunki"),
-    (r"\bit\s+is\s+important\s+to\s+note\s+that\b", "dhyaan do,"),
+    (r"\bin\s+order\s+to\b", "ताकि"),
+    (r"\bdue\s+to\s+the\s+fact\s+that\b", "क्योंकि"),
+    (r"\bit\s+is\s+important\s+to\s+note\s+that\b", "ध्यान दो,"),
     (r"\bin\s+today's\s+fast-paced\s+world\b", ""),
     (r"\bin\s+conclusion\b", ""),
-    (r"\bfurthermore\b", "uske upar se"),
-    (r"\bmoreover\b", "uske upar se"),
-    (r"\bconsequently\b", "isiliye"),
-    (r"\btherefore\b", "isiliye"),
-    (r"\bthus\b", "toh"),
-    (r"\badditionally\b", "aur bhi"),
-    (r"\bnevertheless\b", "phir bhi"),
-    (r"\bnonetheless\b", "phir bhi"),
-    (r"\bsubsequently\b", "phir"),
-    (r"\bprior\s+to\b", "pehle"),
-    (r"\ba\s+wide\s+range\s+of\b", "bahut saare"),
-    (r"\butilize\b", "use karo"),
-    (r"\butilise\b", "use karo"),
+    (r"\bfurthermore\b", "उसके ऊपर से"),
+    (r"\bmoreover\b", "उसके ऊपर से"),
+    (r"\bconsequently\b", "इसीलिए"),
+    (r"\btherefore\b", "इसीलिए"),
+    (r"\bthus\b", "तो"),
+    (r"\badditionally\b", "और भी"),
+    (r"\bnevertheless\b", "फिर भी"),
+    (r"\bnonetheless\b", "फिर भी"),
+    (r"\bsubsequently\b", "फिर"),
+    (r"\bprior\s+to\b", "पहले"),
+    (r"\ba\s+wide\s+range\s+of\b", "बहुत सारे"),
+    (r"\butilize\b", "इस्तेमाल करो"),
+    (r"\butilise\b", "इस्तेमाल करो"),
 )
 
 BOOKISH_PHRASES: tuple[str, ...] = (
@@ -731,6 +742,169 @@ _FORMAL_LONG_WORDS = {
     "subsequently", "important", "therefore", "organization", "organisation",
 }
 
+# --- Devanagari-first quality gates: Romanized Hindi detection, script styles, Series Law CTA ---
+
+ROMANIZED_HINDI_STOPWORDS: frozenset[str] = frozenset({
+    "nahi", "nahiin", "kya", "hisaab", "mein", "toh", "hai", "hain", "aur", "ka", "ki", "ke",
+    "ko", "se", "ne", "naam", "mera", "meri", "mere", "tera", "teri", "us ka", "iska", "iski",
+    "uska", "uski", "tum", "aap", "yeh", "ye", "woh", "vo", "yahan", "wahan", "yahi", "wahi",
+    "kab", "kaise", "kaisa", "kaisi", "kyun", "kyu", "kyunki", "kyuki", "hoga", "hogi", "honge",
+    "hua", "hui", "hue", "gaya", "gayi", "gaye", "aaya", "aayi", "aaye", "raha", "rahi", "rahe",
+    "tha", "thi", "bahut", "bohot", "zyada", "bhi", "matlab", "dekho", "suno", "yaar", "arre",
+    "bhai", "wala", "wali", "wale", "hota", "hoti", "hote", "kar", "karke", "kiya", "kiye",
+    "diya", "liya", "lega", "legi", "dena", "lena", "chahiye", "sakta", "sakti", "sakte",
+    "isiliye", "isliye", "phir", "fir", "abhi", "tab", "jab", "kabhi", "hamesha", "aksar",
+    "thoda", "thodi", "pura", "puri", "purana", "purani", "naya", "nayi", "andar", "bahar",
+    "upar", "neeche", "peeche", "aage", "pehle", "baad", "saath", "bina", "liye", "par",
+    "lekin", "magar", "kyunki", "isliye", "usse", "isse", "unhe", "inhe", "hum", "humne",
+    "maine", "tune", "usne", "isne", "kuch", "kuchh", "koi", "sab", "sabse", "kabhi",
+    "kahan", "kidhar", "udhar", "idhar", "raat", "subah", "shaam", "aaj", "kal", "abhi",
+})
+
+_TOKEN_RE = re.compile(r"[a-z]+(?:'[a-z]+)?", flags=re.I)
+
+
+def find_romanized_hindi_words(text: str) -> list[str]:
+    """Return the distinct Romanized Hindi stopwords found in *text* (lowercased, in order)."""
+    found: list[str] = []
+    for tok in _TOKEN_RE.findall(str(text or "")):
+        word = tok.lower()
+        if word in ROMANIZED_HINDI_STOPWORDS and word not in found:
+            found.append(word)
+    return found
+
+
+def contains_romanized_hindi(text: str) -> bool:
+    return bool(find_romanized_hindi_words(text))
+
+
+romanized_hindi_in_line = contains_romanized_hindi
+detect_romanized_hindi = find_romanized_hindi_words
+
+SCRIPT_STYLES: tuple[str, ...] = ("witty", "closed_loop", "open_loop", "dark_thriller")
+SCRIPT_STYLE_LABELS: dict[str, str] = {
+    "witty": "Witty",
+    "closed_loop": "Closed Loop",
+    "open_loop": "Open Loop",
+    "dark_thriller": "Dark Thriller",
+}
+
+DEFAULT_SCRIPT_STYLE_BY_CHANNEL: dict[str, str] = {
+    "chupchaap": "witty",
+    "chitraverse": "dark_thriller",
+    "deadlock": "dark_thriller",
+    "clipper": "witty",
+}
+
+DEFAULT_CTA_TEMPLATE_BY_CHANNEL: dict[str, str] = {
+    "chupchaap": "लॉ {next_num} के लिए फॉलो करो... चुपचाप!",
+    "chitraverse": "Part {next_num} के लिए फॉलो करो!",
+    "deadlock": "Part {next_num} के लिए फॉलो करो!",
+    "clipper": "Part {next_num} के लिए फॉलो करो!",
+}
+DEFAULT_CTA_TEMPLATES = DEFAULT_CTA_TEMPLATE_BY_CHANNEL
+DEFAULT_SCRIPT_STYLES = DEFAULT_SCRIPT_STYLE_BY_CHANNEL
+
+_GENERIC_CTA_TEMPLATE = "Part {next_num} के लिए फॉलो करो!"
+
+_SCRIPT_STYLE_ALIASES: dict[str, str] = {
+    "closedloop": "closed_loop",
+    "openloop": "open_loop",
+    "darkthriller": "dark_thriller",
+    "thriller": "dark_thriller",
+    "dark": "dark_thriller",
+}
+
+
+def normalize_script_style(value: Any = None, channel_id: str | None = None) -> str:
+    """Normalize a ``script_style`` value, falling back to the channel default."""
+    cid = normalize_channel_id(channel_id) if channel_id else ""
+    fallback = DEFAULT_SCRIPT_STYLE_BY_CHANNEL.get(cid, "witty")
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return fallback
+    key = re.sub(r"[\s\-]+", "_", raw).strip("_")
+    if key in SCRIPT_STYLES:
+        return key
+    squashed = re.sub(r"[^a-z]", "", key)
+    if squashed in _SCRIPT_STYLE_ALIASES:
+        return _SCRIPT_STYLE_ALIASES[squashed]
+    if key in _SCRIPT_STYLE_ALIASES:
+        return _SCRIPT_STYLE_ALIASES[key]
+    return fallback
+
+
+resolve_script_style = normalize_script_style
+
+
+def default_script_style_for_channel(channel_id: str | None = None) -> str:
+    return DEFAULT_SCRIPT_STYLE_BY_CHANNEL.get(normalize_channel_id(channel_id), "witty")
+
+
+def default_cta_template_for_channel(channel_id: str | None = None) -> str:
+    return DEFAULT_CTA_TEMPLATE_BY_CHANNEL.get(normalize_channel_id(channel_id), _GENERIC_CTA_TEMPLATE)
+
+
+def resolve_cta_template(cta_template: Any = None, channel_id: str | None = None) -> str:
+    custom = str(cta_template or "").strip()
+    if custom:
+        return custom
+    return default_cta_template_for_channel(channel_id)
+
+
+_EPISODE_NUMBER_RE = re.compile(
+    r"(?:\b(?:law|day|ep|episode)\b|लॉ|एपिसोड|दिन)\s*#?\s*(\d{1,4})",
+    flags=re.I,
+)
+
+
+def parse_episode_number(*texts: Any) -> int | None:
+    """Extract the first ``Law N`` / ``Day N`` / ``Ep N`` (or लॉ/दिन/एपिसोड N) number from texts."""
+    joined = " ".join(str(t or "") for t in texts)
+    m = _EPISODE_NUMBER_RE.search(joined)
+    if not m:
+        return None
+    try:
+        num = int(m.group(1))
+    except (TypeError, ValueError):
+        return None
+    return num if num > 0 else None
+
+
+def extract_episode_number(*texts: Any) -> int | None:
+    return parse_episode_number(*texts)
+
+
+def resolve_series_cta(
+    topic: str | None = None,
+    title: str | None = None,
+    cta_template: str | None = None,
+    channel_id: str | None = None,
+    *,
+    extra_texts: list[Any] | tuple[Any, ...] | None = None,
+) -> dict[str, Any]:
+    """Resolve the Series Law anchor + CTA for an episode.
+
+    Parses ``Law N`` / ``Day N`` / ``Ep N`` from the topic/title, resolves the
+    channel/custom ``cta_template`` and substitutes ``{next_num} = N + 1``.
+    """
+    episode_number = parse_episode_number(topic, title, *(extra_texts or []))
+    template = resolve_cta_template(cta_template, channel_id=channel_id)
+    next_number = episode_number + 1 if episode_number is not None else None
+    resolved = template.replace("{next_num}", str(next_number)) if next_number is not None else template
+    return {
+        "cta_template": template,
+        "resolved_cta": resolved,
+        "episode_number": episode_number,
+        "episode_num": episode_number,
+        "next_number": next_number,
+        "next_num": next_number,
+    }
+
+
+resolve_cta = resolve_series_cta
+
+
 
 def _script_lines(text: str) -> list[str]:
     return [ln.strip() for ln in str(text or "").replace("\r\n", "\n").splitlines() if ln.strip()]
@@ -749,6 +923,8 @@ def _line_flag_reasons(line: str, seen_lower: set[str]) -> list[str]:
     low = line.replace("\u2019", "'").replace("\u2018", "'").lower()
     if _find_phrases(low, BOOKISH_PHRASES):
         reasons.append("bookishness")
+    if find_romanized_hindi_words(line):
+        reasons.append("romanized_hindi")
     if "\u2014" in line or "\u2013" in line or " -- " in line:
         reasons.append("ai_punctuation")
     if _find_phrases(low, SLOP_PHRASES):
@@ -784,6 +960,13 @@ def score_script_humanity(text: str) -> dict[str, Any]:
     bookish_findings: list[str] = []
     if bookish_found:
         bookish_findings.append("Bookish/formal phrases found: " + ", ".join(bookish_found[:6]))
+    romanized_found = find_romanized_hindi_words(original)
+    romanized_count = sum(1 for tok in _TOKEN_RE.findall(original) if tok.lower() in ROMANIZED_HINDI_STOPWORDS)
+    if romanized_count:
+        bookish_score_i = _clamp_int(bookish_score_i - min(10.0, romanized_count * 0.8), 0, 20)
+        bookish_findings.append(
+            f"Romanized Hindi detected ({romanized_count} word(s): {', '.join(romanized_found[:8])}) — spoken Hindi must be written in Devanagari."
+        )
     if spoken_hits:
         bookish_findings.append(f"Spoken Hinglish markers present ({spoken_hits}).")
     if not bookish_findings:
@@ -909,6 +1092,7 @@ def score_script_humanity(text: str) -> dict[str, Any]:
         "flagged_details": flagged_details,
         "line_count": len(lines),
         "word_count": total_words,
+        "romanized_hindi_words": romanized_found,
     }
 
 
@@ -1008,6 +1192,7 @@ def humanize_script(text: str, channel_id: str | None = None, lang: str = "hingl
         "flagged_lines": scored["flagged_lines"],
         "flagged_details": scored["flagged_details"],
         "humanized_script": humanized,
+        "romanized_hindi_words": scored.get("romanized_hindi_words") or [],
         "channel_id": normalize_channel_id(channel_id or ACTIVE_CHANNEL_CTX.get()),
         "lang": lang,
         "line_count": scored["line_count"],

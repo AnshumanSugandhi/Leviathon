@@ -118,6 +118,9 @@ def run_pipeline(job: dict[str, Any]) -> None:
                 skill_ids=skill_ids,
                 cast=o.get("cast"),
                 notes=str(o.get("notes") or ""),
+                channel_id=channel_id,
+                script_style=o.get("script_style"),
+                cta_template=o.get("cta_template"),
             )
             job["layers"]["story"].update(status="done", model=f"{prov}/{model}")
         if o.get("enforce_7s", True):

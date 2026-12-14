@@ -32,6 +32,8 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
         "engine": "roundfolk",
         "default_set": "office_interior",
         "default_font": "Poppins ExtraBold",
+        "default_script_style": "witty",
+        "default_cta_template": "लॉ {next_num} के लिए फॉलो करो... चुपचाप!",
         # ChupChaap default TTS provider: Google AI Studio (Gemini TTS).
         "default_provider": "google_ai_studio",
         "default_voices": {
@@ -47,18 +49,24 @@ CHANNEL_PRESETS: dict[str, dict[str, Any]] = {
         "engine": "deadlock_2d",
         "default_set": "deserted_classroom",
         "default_font": "Anton",
+        "default_script_style": "dark_thriller",
+        "default_cta_template": "Part {next_num} के लिए फॉलो करो!",
     },
     "chitraverse": {
         "label": "Chitraverse",
         "engine": "deadlock_2d",
         "default_set": "deserted_classroom",
         "default_font": "Anton",
+        "default_script_style": "dark_thriller",
+        "default_cta_template": "Part {next_num} के लिए फॉलो करो!",
     },
     "clipper": {
         "label": "Viral Clips #3",
         "engine": "clipper",
         "default_layout": "facecam_top",
         "default_font": "Poppins Black",
+        "default_script_style": "witty",
+        "default_cta_template": "Part {next_num} के लिए फॉलो करो!",
     },
 }
 
@@ -337,7 +345,7 @@ def get_channel_presets() -> dict[str, dict[str, Any]]:
         base = copy.deepcopy(CHANNEL_PRESETS[cid])
         ov = overrides.get(cid)
         if isinstance(ov, dict):
-            for key in ("label", "default_set", "default_layout", "default_font"):
+            for key in ("label", "default_set", "default_layout", "default_font", "default_script_style", "default_cta_template"):
                 if ov.get(key):
                     base[key] = str(ov[key])
             if isinstance(ov.get("default_voices"), dict):
@@ -388,7 +396,7 @@ def update_channel_config(channel_id: str, patch: dict[str, Any]) -> dict[str, A
 
     overrides = _read_json_dict(CHANNEL_OVERRIDES_FILE)
     ch_ov = dict(overrides.get(cid) or {}) if isinstance(overrides.get(cid), dict) else {}
-    for field in ("label", "default_set", "default_layout", "default_font"):
+    for field in ("label", "default_set", "default_layout", "default_font", "default_script_style", "default_cta_template"):
         if field in patch and patch[field] is not None:
             val = str(patch[field]).strip()
             if val:

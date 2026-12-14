@@ -13,6 +13,8 @@ router = APIRouter(prefix="/api/series", tags=["series"])
 class SeriesConfigUpdate(BaseModel):
     series_name: str | None = None
     theme_prompt: str | None = None
+    script_style: str | None = None
+    cta_template: str | None = None
     default_cast: list[str] | None = None
     preferred_time_ist: str | None = None
     daily_cap: int | None = None
@@ -23,6 +25,8 @@ class SeriesConfigUpdate(BaseModel):
 class GenerateScriptsRequest(BaseModel):
     count: int = 3
     theme_override: str = ""
+    script_style: str | None = None
+    cta_template: str | None = None
 
 
 class UploadScriptsRequest(BaseModel):
@@ -64,6 +68,8 @@ def api_generate_scripts(channel_id: str, req: GenerateScriptsRequest):
             channel_id=channel_id,
             count=req.count,
             theme_override=req.theme_override,
+            script_style=req.script_style,
+            cta_template=req.cta_template,
         )
     except Exception as exc:
         raise HTTPException(400, str(exc))

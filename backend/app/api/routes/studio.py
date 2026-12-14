@@ -34,7 +34,7 @@ from ...engines.remotion_3d.schema import (
     normalize_shot_props,
     validate_blueprint,
 )
-from ...layers import publish, script_quality, story, thumbnail as thumbnail_layer, voice, clip_stitcher
+from ...layers import publish, script_quality, story, thumbnail as thumbnail_layer, tts_export, voice, clip_stitcher
 from ...pipeline import LAYER3_START, LAYER3_SPAN, _job_dir, _stage_writer, create_and_queue_job, run_pipeline
 from ...services import instagram_scheduler
 from ...services.render_queue import RenderQueueManager, WorkerBusyError, farm_manager, render_queue
@@ -78,6 +78,8 @@ class HooksRequest(BaseModel):
     skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
     count: int = 8
     notes: str = ""
+    script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
+    cta_template: str | None = None
 
 
 class ScoredHooksRequest(BaseModel):
@@ -92,6 +94,8 @@ class ScoredHooksRequest(BaseModel):
     aspect_ratio: str | None = None
     skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
     notes: str = ""
+    script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
+    cta_template: str | None = None
 
 
 class HumanizeScriptRequest(BaseModel):
@@ -116,6 +120,8 @@ class StoryboardRequest(BaseModel):
     skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
     cast: list[dict[str, Any]] | None = None
     notes: str = ""
+    script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
+    cta_template: str | None = None
     job_id: str | None = None  # when passed, the generated storyboard is saved to this draft job
 
 
@@ -131,6 +137,8 @@ class RawScriptRequest(BaseModel):
     target_scenes: int = 0
     cast: list[dict[str, Any]] | None = None
     skill_ids: list[str] = Field(default_factory=lambda: ["cartoon_3d_short"])
+    script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
+    cta_template: str | None = None
 
 
 class Layer2Request(BaseModel):
@@ -158,6 +166,8 @@ class SaveScriptRequest(BaseModel):
     thumbnail_text: str | None = None
     scenes: list[dict[str, Any]] | None = None
     script: dict[str, Any] | None = None
+    script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
+    cta_template: str | None = None
 
 
 class SaveSeoRequest(BaseModel):
@@ -191,6 +201,8 @@ class RunJobRequest(BaseModel):
     notes: str | None = None
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
     strict_gpu: bool | None = None  # fail fast on GPU errors instead of silently rendering on CPU
+    script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
+    cta_template: str | None = None
 
 
 class Layer3DirectRequest(BaseModel):
@@ -318,6 +330,8 @@ class CreateJobRequest(BaseModel):
     notes: str = ""
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
     strict_gpu: bool | None = None  # fail fast on GPU errors instead of silently rendering on CPU
+    script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
+    cta_template: str | None = None
     run: bool = True  # when false, create a draft job record without running the pipeline
 
 
@@ -439,6 +453,8 @@ class ChannelUpdateRequest(BaseModel):
     default_set: str | None = None
     default_layout: str | None = None
     default_font: str | None = None
+    default_script_style: str | None = None
+    default_cta_template: str | None = None
     default_voices: dict[str, str] | None = None
     api_keys: dict[str, str] | None = None
 
@@ -718,6 +734,7 @@ def api_hooks(req: HooksRequest):
             topic=req.topic, lang=req.lang, aspect=_aspect_from(req),
             skill_ids=req.skill_ids, count=req.count, notes=req.notes,
             channel_id=req.channel_id,
+            script_style=req.script_style, cta_template=req.cta_template,
         )
     finally:
         ACTIVE_CHANNEL_CTX.reset(tok)
@@ -734,6 +751,7 @@ def api_scored_hooks(req: ScoredHooksRequest):
         return script_quality.generate_scored_hooks(
             topic=source, draft=source, channel_id=req.channel_id,
             lang=req.lang, skill_ids=req.skill_ids, notes=req.notes,
+            script_style=req.script_style, cta_template=req.cta_template,
         )
     finally:
         ACTIVE_CHANNEL_CTX.reset(tok)
@@ -763,6 +781,7 @@ def api_script(req: StoryboardRequest):
             lang=req.lang, aspect=_aspect_from(req), chosen_hook=req.chosen_hook,
             skill_ids=req.skill_ids, cast=req.cast, notes=req.notes,
             channel_id=req.channel_id,
+            script_style=req.script_style, cta_template=req.cta_template,
         )
     finally:
         ACTIVE_CHANNEL_CTX.reset(tok)
@@ -785,6 +804,10 @@ def api_script(req: StoryboardRequest):
         _guard_idle(job)
         jdir = Path(job["dir"])
         sb["title"] = sb.get("title") or job["title"]
+        if sb.get("script_style"):
+            job["options"]["script_style"] = sb["script_style"]
+        if sb.get("cta_template"):
+            job["options"]["cta_template"] = sb["cta_template"]
         job["script"] = sb
         (jdir / "script.json").write_text(json.dumps(sb, indent=2, ensure_ascii=False), encoding="utf-8")
         job["layers"]["story"].update(status="done", model=f"{prov}/{model}")
@@ -809,6 +832,9 @@ def api_script_from_raw(req: RawScriptRequest):
             target_scenes=req.target_scenes,
             cast=req.cast,
             skill_ids=req.skill_ids,
+            channel_id=req.channel_id,
+            script_style=req.script_style,
+            cta_template=req.cta_template,
         )
     finally:
         ACTIVE_CHANNEL_CTX.reset(tok)
@@ -830,6 +856,10 @@ def api_script_from_raw(req: RawScriptRequest):
         _store_aspect(job["options"], _aspect_from(req))
         job["options"]["skill_ids"] = req.skill_ids
         job["options"]["duration"] = total_dur
+        if sb.get("script_style"):
+            job["options"]["script_style"] = sb["script_style"]
+        if sb.get("cta_template"):
+            job["options"]["cta_template"] = sb["cta_template"]
         if not job["options"].get("topic"):
             job["options"]["topic"] = derived_title
     else:
@@ -844,6 +874,8 @@ def api_script_from_raw(req: RawScriptRequest):
                 "aspect_ratio": _aspect_from(req),
                 "chosen_hook": req.verbal_hook,
                 "skill_ids": req.skill_ids,
+                "script_style": sb.get("script_style"),
+                "cta_template": sb.get("cta_template"),
                 "quality": "draft",
                 "render_mode": "auto",
                 "run": False,
@@ -901,6 +933,13 @@ def api_save_script(job_id: str, req: SaveScriptRequest):
     if req.thumbnail_text is not None:
         sb["thumbnail_text"] = req.thumbnail_text
         job["thumbnail_text"] = req.thumbnail_text
+    if req.script_style is not None:
+        resolved_style = script_quality.normalize_script_style(req.script_style, channel_id=normalize_channel_id(job.get("channel_id")))
+        sb["script_style"] = resolved_style
+        job["options"]["script_style"] = resolved_style
+    if req.cta_template is not None:
+        sb["cta_template"] = req.cta_template
+        job["options"]["cta_template"] = req.cta_template
 
     if not sb["scenes"]:
         raise HTTPException(400, "Storyboard must contain at least one scene.")
@@ -994,6 +1033,10 @@ def api_run_job(job_id: str, req: RunJobRequest):
         job["options"]["caption_config"] = req.caption_config
     if req.strict_gpu is not None:
         o["strict_gpu"] = req.strict_gpu
+    if req.script_style is not None:
+        o["script_style"] = req.script_style
+    if req.cta_template is not None:
+        o["cta_template"] = req.cta_template
     if req.script is not None and isinstance(req.script, dict) and req.script.get("scenes"):
         sb = dict(req.script)
         sb["scenes"] = _normalize_scenes(sb["scenes"])
@@ -1023,6 +1066,33 @@ def api_layer1_script(job_id: str, req: StoryboardRequest):
     _guard_idle(job)
     req.job_id = job_id
     return api_script(req)
+
+
+@router.get("/studio/jobs/{job_id}/tts-script")
+@router.get("/jobs/{job_id}/tts-script")
+def api_job_tts_script(job_id: str):
+    """Layer 02 Devanagari TTS export built directly from the job's saved storyboard."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    try:
+        script = _read_script(job)
+    except HTTPException:
+        if isinstance(job.get("script"), dict) and job["script"].get("scenes"):
+            script = job["script"]
+        else:
+            raise
+    if not isinstance(script, dict) or not script.get("scenes"):
+        raise HTTPException(409, "No storyboard for this job yet. Run Layer 1 first.")
+    options = job.get("options") if isinstance(job.get("options"), dict) else {}
+    channel_id = normalize_channel_id(job.get("channel_id") or options.get("channel_id"))
+    return tts_export.build_tts_export(
+        script,
+        script_style=options.get("script_style") or script.get("script_style"),
+        channel_id=channel_id,
+        cta_template=options.get("cta_template") or script.get("cta_template"),
+        job_id=job_id,
+    )
 
 
 @router.post("/jobs/{job_id}/layer2-voice")
