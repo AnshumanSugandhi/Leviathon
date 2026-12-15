@@ -848,7 +848,7 @@ def resolve_cta_template(cta_template: Any = None, channel_id: str | None = None
 
 
 _EPISODE_NUMBER_RE = re.compile(
-    r"(?:\b(?:law|day|ep|episode)\b|लॉ|एपिसोड|दिन)\s*#?\s*(\d{1,4})",
+    r"(?:\b(?:law|day|ep|episode)\b)\s*#?\s*(\d{1,4})",
     flags=re.I,
 )
 

@@ -546,6 +546,9 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [scenes, setScenes] = useState<StoryboardScene[]>([]);
   const [scenesDirty, setScenesDirty] = useState(false);
   const [manualDurationOverrides, setManualDurationOverrides] = useState<Set<number>>(new Set());
+  const [showImportScriptModal, setShowImportScriptModal] = useState(false);
+  const [importScriptText, setImportScriptText] = useState("");
+  const [importScriptBusy, setImportScriptBusy] = useState(false);
 
   const CHAPTER_PRESETS = [
     "HOOK",
@@ -1824,6 +1827,270 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     setScenes((prev) => prev.filter((_, i) => i !== idx).map((s, i) => ({ ...s, chapter: s.chapter || `BEAT ${i + 1}` })));
     setScenesDirty(true);
+  };
+
+  const handleImportScript = async () => {
+    if (!importScriptText.trim()) return;
+    const jid = await ensureDraftJob();
+    setImportScriptBusy(true);
+    try {
+      const res = await api.importScript(jid, {
+        raw_script: importScriptText,
+        script_style: scriptStyle,
+        cta_template: ctaTemplate,
+      });
+      if (res.script && res.script.scenes) {
+        setScenes(res.script.scenes);
+        setScriptTitle(res.script.title || "");
+        setThumbnailText(res.script.thumbnail_text || "");
+        setScenesDirty(true);
+      }
+      notify(`Imported ${res.scenes} scenes into storyboard.`, "ok");
+      setShowImportScriptModal(false);
+      setImportScriptText("");
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setImportScriptBusy(false);
+    }
+  };
+
+  const SceneCard = ({
+    idx,
+    sc,
+    isCartoon3DActive,
+    catalog,
+    defaultSet,
+    sceneSpeakers,
+    updateScene,
+    insertSceneBelow,
+    moveSceneUp,
+    moveSceneDown,
+    deleteScene,
+    manualDurationOverrides,
+    setManualDurationOverrides,
+    setScenes,
+    setScenesDirty,
+  }: {
+    idx: number;
+    sc: StoryboardScene;
+    isCartoon3DActive: boolean;
+    catalog: AssetCatalog;
+    defaultSet: string;
+    sceneSpeakers: string[];
+    updateScene: (idx: number, patch: Partial<StoryboardScene>) => void;
+    insertSceneBelow: (idx: number) => void;
+    moveSceneUp: (idx: number) => void;
+    moveSceneDown: (idx: number) => void;
+    deleteScene: (idx: number) => void;
+    manualDurationOverrides: Set<number>;
+    setManualDurationOverrides: React.Dispatch<React.SetStateAction<Set<number>>>;
+    setScenes: React.Dispatch<React.SetStateAction<StoryboardScene[]>>;
+    setScenesDirty: (dirty: boolean) => void;
+  }) => {
+    const visualValue = sc.visual || sc.visual_prompt || sc.visual_description || "";
+    const handleVisualChange = (val: string) => {
+      updateScene(idx, { visual: val, visual_description: val, visual_prompt: val } as any);
+    };
+
+    const isCustomChapter = !CHAPTER_PRESETS.includes(sc.chapter as any);
+
+    return (
+      <div style={{ border: "1px solid var(--line)", borderRadius: 10, background: "var(--card)", padding: 12 }}>
+        {/* Row 1: Compact toolbar */}
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 10 }}>
+          <span style={{ fontWeight: 700, fontSize: 13, color: "var(--muted)", minWidth: 28 }}>
+            #{idx + 1}
+          </span>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+            <select
+              value={isCustomChapter ? "CUSTOM" : sc.chapter}
+              onChange={(e) => {
+                if (e.target.value === "CUSTOM") return;
+                updateScene(idx, { chapter: e.target.value });
+              }}
+              style={{ fontSize: 12, minWidth: 140 }}
+            >
+              {CHAPTER_PRESETS.map((preset) => (
+                <option key={preset} value={preset}>
+                  {preset}
+                </option>
+              ))}
+              <option value="CUSTOM">Custom…</option>
+            </select>
+            {isCustomChapter && (
+              <input
+                value={sc.chapter || ""}
+                onChange={(e) => updateScene(idx, { chapter: e.target.value })}
+                placeholder="Custom beat label…"
+                style={{ fontSize: 12, padding: "4px 6px", minWidth: 140 }}
+              />
+            )}
+          </div>
+
+          {/* ONE Light control: clickable cycle pill only */}
+          <button
+            type="button"
+            onClick={() => {
+              const current = LIGHTING_OPTIONS.indexOf(sc.light as any);
+              const next = LIGHTING_OPTIONS[(current + 1) % LIGHTING_OPTIONS.length];
+              updateScene(idx, { light: next });
+            }}
+            style={{
+              padding: "4px 10px",
+              fontSize: 11,
+              borderRadius: 6,
+              border: "1px solid var(--line)",
+              background: "var(--muted)",
+              cursor: "pointer",
+              minWidth: 70,
+              textTransform: "capitalize",
+            }}
+            title="Click to cycle: day → golden → night"
+          >
+            {sc.light || "day"}
+          </button>
+
+          <select
+            value={sc.speaker || "narrator"}
+            onChange={(e) => updateScene(idx, { speaker: e.target.value })}
+            style={{ fontSize: 12, minWidth: 100 }}
+          >
+            {sceneSpeakers.map((sp) => (
+              <option key={sp} value={sp}>
+                {sp}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={sc.expr || "neutral"}
+            onChange={(e) => updateScene(idx, { expr: e.target.value })}
+            style={{ fontSize: 12, minWidth: 105 }}
+          >
+            {catalog.expressions.map((ex) => (
+              <option key={ex} value={ex}>
+                {ex}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={sc.action || "talk"}
+            onChange={(e) => updateScene(idx, { action: e.target.value })}
+            style={{ fontSize: 12, minWidth: 90 }}
+          >
+            {catalog.actions.map((ac) => (
+              <option key={ac} value={ac}>
+                {ac}
+              </option>
+            ))}
+          </select>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+            <input
+              type="number"
+              min={0.5}
+              max={30}
+              step={0.5}
+              value={sc.duration ?? 3}
+              onChange={(e) => updateScene(idx, { duration: Number(e.target.value) || 3 })}
+              style={{ width: 70, padding: "4px 6px", fontSize: 12 }}
+            />
+            {manualDurationOverrides.has(idx) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setManualDurationOverrides((prev) => {
+                    const next = new Set(prev);
+                    next.delete(idx);
+                    return next;
+                  });
+                  setScenes((prev) => {
+                    const current = prev[idx];
+                    const wordCount = (current.voiceover || "").trim().split(/\s+/).filter(Boolean).length;
+                    const autoDuration = Math.min(10.0, Math.max(1.8, Number((wordCount / 2.6).toFixed(2))));
+                    const next = [...prev];
+                    next[idx] = { ...current, duration: autoDuration || 3.0 };
+                    return next;
+                  });
+                }}
+                style={{
+                  padding: "2px 6px",
+                  fontSize: 10,
+                  borderRadius: 4,
+                  border: "1px solid var(--line)",
+                  background: "var(--muted)",
+                  cursor: "pointer",
+                  lineHeight: 1,
+                }}
+                title="Reset to auto-duration"
+              >
+                auto
+              </button>
+            )}
+          </div>
+
+          {/* Right-aligned action buttons */}
+          <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
+            <Btn variant="ghost" sm onClick={() => insertSceneBelow(idx)} title="Insert scene below" style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
+              +
+            </Btn>
+            <Btn variant="ghost" sm onClick={() => moveSceneUp(idx)} title="Move scene up" disabled={idx === 0} style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
+              ↑
+            </Btn>
+            <Btn variant="ghost" sm onClick={() => moveSceneDown(idx)} title="Move scene down" disabled={idx === scenes.length - 1} style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
+              ↓
+            </Btn>
+            <Btn variant="danger" sm onClick={() => deleteScene(idx)} title="Delete scene" style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
+              ✕
+            </Btn>
+          </div>
+        </div>
+
+        {/* Row 2: Full-width text areas */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <textarea
+            rows={2}
+            value={sc.voiceover || ""}
+            onChange={(e) => updateScene(idx, { voiceover: e.target.value })}
+            placeholder="Spoken dialogue line…"
+            data-scene-idx={idx}
+            style={{
+              width: "100%",
+              fontSize: 13,
+              padding: 10,
+              border: "1px solid var(--line)",
+              borderRadius: 6,
+              background: "var(--bg)",
+              color: "var(--fg)",
+              resize: "vertical",
+              fontFamily: "inherit",
+              minHeight: 56,
+            }}
+          />
+          <textarea
+            rows={2}
+            value={visualValue}
+            onChange={(e) => handleVisualChange(e.target.value)}
+            placeholder="Visual / camera direction (e.g., Boss slams desk, Bunty stays calm)..."
+            style={{
+              width: "100%",
+              fontSize: 13,
+              padding: 10,
+              border: "1px solid var(--line)",
+              borderRadius: 6,
+              background: "var(--bg)",
+              color: "var(--fg)",
+              resize: "vertical",
+              fontFamily: "inherit",
+              minHeight: 56,
+            }}
+          />
+        </div>
+      </div>
+    );
   };
 
   // --- Layer 02 handlers
@@ -4019,6 +4286,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                 <Btn variant="ghost" sm onClick={addScene}>
                   + Add Scene
                 </Btn>
+                <Btn variant="ghost" sm onClick={() => { setImportScriptText(""); setShowImportScriptModal(true); }}>
+                  Import Custom Script
+                </Btn>
                 <Btn variant="ok" sm onClick={handleSaveStoryboard} disabled={busyAction !== "" || scenes.length === 0}>
                   {busyAction === "save_script" ? <Spinner /> : "Save Storyboard"}
                 </Btn>
@@ -4027,7 +4297,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           >
             {scenes.length === 0 ? (
               <Empty>
-                Click <strong>Write Storyboard</strong> above (or <strong>+ Add Scene</strong>) to populate the editable scene table.
+                Click <strong>Write Storyboard</strong> above (or <strong>+ Add Scene</strong>) to populate the editable scene cards.
               </Empty>
             ) : (
               <>
@@ -4054,355 +4324,27 @@ export const StudioWorkspace: React.FC<Props> = ({
                   </Field>
                 </div>
 
-                <div className="scene-table-wrap">
-                  <table className="scene-table">
-                    <thead>
-                      <tr>
-                        <th style={{ width: 34 }}>#</th>
-                        <th style={{ width: 140 }}>Chapter / Beat</th>
-                        <th style={{ width: 70 }}>Light</th>
-                        {isCartoon3DActive && <th style={{ width: 135 }}>3D Set</th>}
-                        <th style={{ width: 115 }}>Speaker</th>
-                        <th>Voiceover Line</th>
-                        <th>Visual / Stage Direction</th>
-                        <th style={{ width: 115 }}>Expression</th>
-                        <th style={{ width: 100 }}>Action</th>
-                        <th style={{ width: 100 }}>Dur (s)</th>
-                        {isCartoon3DActive && (
-                          <>
-                            <th style={{ width: 200 }}>Visual Insert</th>
-                            <th style={{ width: 200 }}>3D Scene Dir</th>
-                          </>
-                        )}
-                        <th style={{ width: 120 }}></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {scenes.map((sc, idx) => (
-                        <tr key={idx}>
-                          <td className="tiny" style={{ paddingTop: 14, fontWeight: 700 }}>
-                            {idx + 1}
-                          </td>
-                          <td>
-                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                              <select
-                                value={CHAPTER_PRESETS.includes(sc.chapter as any) ? sc.chapter : "CUSTOM"}
-                                onChange={(e) => {
-                                  if (e.target.value === "CUSTOM") return;
-                                  updateScene(idx, { chapter: e.target.value });
-                                }}
-                                style={{ fontSize: 12 }}
-                              >
-                                {CHAPTER_PRESETS.map((preset) => (
-                                  <option key={preset} value={preset}>
-                                    {preset}
-                                  </option>
-                                ))}
-                                <option value="CUSTOM">Custom…</option>
-                              </select>
-                              <input
-                                value={CHAPTER_PRESETS.includes(sc.chapter as any) ? "" : sc.chapter || ""}
-                                onChange={(e) => updateScene(idx, { chapter: e.target.value })}
-                                placeholder="Custom beat label…"
-                                style={{ fontSize: 12, padding: "4px 6px" }}
-                              />
-                            </div>
-                          </td>
-                          <td>
-                            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const current = LIGHTING_OPTIONS.indexOf(sc.light as any);
-                                  const next = LIGHTING_OPTIONS[(current + 1) % LIGHTING_OPTIONS.length];
-                                  updateScene(idx, { light: next });
-                                }}
-                                style={{
-                                  padding: "4px 8px",
-                                  fontSize: 11,
-                                  borderRadius: 6,
-                                  border: "1px solid var(--line)",
-                                  background: "var(--muted)",
-                                  cursor: "pointer",
-                                  minWidth: 70,
-                                  textTransform: "capitalize",
-                                }}
-                                title="Click to cycle: day → golden → night"
-                              >
-                                {sc.light || "day"}
-                              </button>
-                              <select
-                                value={sc.light || "day"}
-                                onChange={(e) => updateScene(idx, { light: e.target.value })}
-                                style={{ fontSize: 11, padding: "2px 6px", width: "auto" }}
-                              >
-                                {catalog.lighting_presets.map((l) => (
-                                  <option key={l} value={l}>
-                                    {l}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          </td>
-                          {isCartoon3DActive && (
-                            <td>
-                              <select
-                                value={(sc as StoryboardScene & { setId?: string }).setId || defaultSet || "train-coach"}
-                                onChange={(e) =>
-                                  updateScene(idx, { setId: e.target.value } as Partial<StoryboardScene>)
-                                }
-                              >
-                                {CARTOON_3D_SET_OPTIONS.map((opt) => (
-                                  <option key={opt.id} value={opt.id}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                                {Object.keys(catalog.sets).map((sid) => (
-                                  <option key={sid} value={sid}>
-                                    {sid}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                          )}
-                          <td>
-                            <select
-                              value={sc.speaker || "narrator"}
-                              onChange={(e) => updateScene(idx, { speaker: e.target.value })}
-                            >
-                              {sceneSpeakers.map((sp) => (
-                                <option key={sp} value={sp}>
-                                  {sp}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td>
-                            <textarea
-                              rows={2}
-                              value={sc.voiceover || ""}
-                              onChange={(e) => updateScene(idx, { voiceover: e.target.value })}
-                              placeholder="Spoken dialogue line…"
-                              data-scene-idx={idx}
-                            />
-                            <input
-                              style={{ marginTop: 5, fontSize: 11.5 }}
-                              value={sc.prompt || ""}
-                              onChange={(e) => updateScene(idx, { prompt: e.target.value })}
-                              placeholder="Visual action prompt…"
-                            />
-                          </td>
-                          <td>
-                            <textarea
-                              rows={2}
-                              value={sc.visual_description || ""}
-                              onChange={(e) => updateScene(idx, { visual_description: e.target.value } as any)}
-                              placeholder="Visual / camera direction (e.g., Boss slams desk, Bunty stays calm)..."
-                              style={{ fontSize: 12 }}
-                            />
-                          </td>
-                          <td>
-                            <select
-                              value={sc.expr || "neutral"}
-                              onChange={(e) => updateScene(idx, { expr: e.target.value })}
-                            >
-                              {catalog.expressions.map((ex) => (
-                                <option key={ex} value={ex}>
-                                  {ex}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td>
-                            <select
-                              value={sc.action || "talk"}
-                              onChange={(e) => updateScene(idx, { action: e.target.value })}
-                            >
-                              {catalog.actions.map((ac) => (
-                                <option key={ac} value={ac}>
-                                  {ac}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td>
-                            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                              <input
-                                type="number"
-                                min={1}
-                                max={30}
-                                step={0.5}
-                                value={sc.duration ?? 3}
-                                onChange={(e) => updateScene(idx, { duration: Number(e.target.value) || 3 })}
-                                style={{ width: 56, padding: "4px 6px", fontSize: 12 }}
-                              />
-                              {manualDurationOverrides.has(idx) && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setManualDurationOverrides((prev) => {
-                                      const next = new Set(prev);
-                                      next.delete(idx);
-                                      return next;
-                                    });
-                                    // Trigger auto-recalc
-                                    setScenes((prev) => {
-                                      const current = prev[idx];
-                                      const wordCount = (current.voiceover || "").trim().split(/\s+/).filter(Boolean).length;
-                                      const autoDuration = Math.min(10.0, Math.max(1.8, Number((wordCount / 2.6).toFixed(2))));
-                                      const next = [...prev];
-                                      next[idx] = { ...current, duration: autoDuration || 3.0 };
-                                      return next;
-                                    });
-                                  }}
-                                  style={{
-                                    padding: "2px 6px",
-                                    fontSize: 10,
-                                    borderRadius: 4,
-                                    border: "1px solid var(--line)",
-                                    background: "var(--muted)",
-                                    cursor: "pointer",
-                                    lineHeight: 1,
-                                  }}
-                                  title="Reset to auto-duration"
-                                >
-                                  auto
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                          {isCartoon3DActive && (
-                            <>
-                              <td>
-                                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                                  <select
-                                    style={{ fontSize: 11 }}
-                                    value={(sc as StoryboardScene & { visual_insert?: { type: string } }).visual_insert?.type || ""}
-                                    onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, type: e.target.value } } as any)}
-                                  >
-                                    <option value="">— None —</option>
-                                    <option value="whatsapp_chat">WhatsApp Chat</option>
-                                    <option value="notification">Notification</option>
-                                    <option value="checklist_card">Checklist Card</option>
-                                    <option value="law_card">Law Card</option>
-                                  </select>
-                                  <input
-                                    style={{ fontSize: 11, marginTop: 2 }}
-                                    placeholder="Title (e.g., Management Group)"
-                                    value={(sc as any).visual_insert?.title || ""}
-                                    onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, title: e.target.value } } as any)}
-                                  />
-                                  <input
-                                    style={{ fontSize: 11, marginTop: 2 }}
-                                    placeholder="Sender (optional)"
-                                    value={(sc as any).visual_insert?.sender || ""}
-                                    onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, sender: e.target.value } } as any)}
-                                  />
-                                  <textarea
-                                    style={{ fontSize: 11, marginTop: 2, minHeight: 40 }}
-                                    placeholder="Lines (one per line)"
-                                    value={(sc as any).visual_insert?.lines?.join("\n") || ""}
-                                    onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, lines: e.target.value.split("\n").filter(Boolean) } } as any)}
-                                  />
-                                  <div style={{ display: "flex", gap: 4, marginTop: 2, fontSize: 11 }}>
-                                    <input type="number" step={0.5} min={0} max={30} placeholder="Start (s)" style={{ width: 60 }} value={(sc as any).visual_insert?.start_offset_s || 0} onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, start_offset_s: Number(e.target.value) || 0 } } as any)} />
-                                    <input type="number" step={0.5} min={0.5} max={30} placeholder="Dur (s)" style={{ width: 60 }} value={(sc as any).visual_insert?.duration_s || 4} onChange={(e) => updateScene(idx, { visual_insert: { ...(sc as any).visual_insert, duration_s: Number(e.target.value) || 4 } } as any)} />
-                                  </div>
-                                </div>
-                              </td>
-                              <td>
-                                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                                  <input
-                                    style={{ fontSize: 11 }}
-                                    placeholder="Set override (e.g., boardroom)"
-                                    value={(sc as any).scene_direction?.set || ""}
-                                    onChange={(e) => updateScene(idx, { scene_direction: { ...(sc as any).scene_direction, set: e.target.value } } as any)}
-                                  />
-                                  <input
-                                    style={{ fontSize: 11, marginTop: 2 }}
-                                    placeholder="Props (comma-separated)"
-                                    value={(sc as any).scene_direction?.props?.join(", ") || ""}
-                                    onChange={(e) => updateScene(idx, { scene_direction: { ...(sc as any).scene_direction, props: e.target.value.split(",").map((s: string) => s.trim()).filter(Boolean) } } as any)}
-                                  />
-                                  <select
-                                    style={{ fontSize: 11, marginTop: 2 }}
-                                    value={(sc as any).scene_direction?.lighting || "normal"}
-                                    onChange={(e) => updateScene(idx, { scene_direction: { ...(sc as any).scene_direction, lighting: e.target.value } } as any)}
-                                  >
-                                    <option value="normal">Lighting: Normal</option>
-                                    <option value="spotlight">Lighting: Spotlight</option>
-                                    <option value="dramatic_dim">Lighting: Dramatic Dim</option>
-                                  </select>
-                                  <select
-                                    style={{ fontSize: 11, marginTop: 2 }}
-                                    value={(sc as any).scene_direction?.blocking || "two_shot"}
-                                    onChange={(e) => updateScene(idx, { scene_direction: { ...(sc as any).scene_direction, blocking: e.target.value } } as any)}
-                                  >
-                                    <option value="two_shot">Blocking: Two Shot</option>
-                                    <option value="solo_focus">Blocking: Solo Focus</option>
-                                    <option value="foreground_bg_blur">Blocking: FG/BG Blur</option>
-                                  </select>
-                                  <input
-                                    style={{ fontSize: 11, marginTop: 2 }}
-                                    placeholder="Poses: cast_id=pose,expr;..."
-                                    value={(sc as any).scene_direction?.character_poses ? Object.entries((sc as any).scene_direction.character_poses).map(([k, v]: [string, any]) => `${k}=${v.pose || ""},${v.expression || ""}`).join("; ") : ""}
-                                    onChange={(e) => {
-                                      const poses: Record<string, { pose?: string; expression?: string }> = {};
-                                      e.target.value.split(";").forEach((part) => {
-                                        const [id, rest] = part.split("=");
-                                        if (id && rest) {
-                                          const [pose, expr] = rest.split(",");
-                                          poses[id.trim()] = { pose: pose?.trim() || undefined, expression: expr?.trim() || undefined };
-                                        }
-                                      });
-                                      updateScene(idx, { scene_direction: { ...(sc as any).scene_direction, character_poses: poses } } as any);
-                                    }}
-                                  />
-                                </div>
-                              </td>
-                            </>
-                          )}
-                          <td>
-                            <div style={{ display: "flex", gap: 2, alignItems: "center" }}>
-                              <Btn
-                                variant="ghost"
-                                sm
-                                onClick={() => insertSceneBelow(idx)}
-                                title="Insert scene below"
-                                disabled={idx === scenes.length - 1 && false}
-                                style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}
-                              >
-                                +
-                              </Btn>
-                              <Btn
-                                variant="ghost"
-                                sm
-                                onClick={() => moveSceneUp(idx)}
-                                title="Move scene up"
-                                disabled={idx === 0}
-                                style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}
-                              >
-                                ↑
-                              </Btn>
-                              <Btn
-                                variant="ghost"
-                                sm
-                                onClick={() => moveSceneDown(idx)}
-                                title="Move scene down"
-                                disabled={idx === scenes.length - 1}
-                                style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}
-                              >
-                                ↓
-                              </Btn>
-                              <Btn variant="danger" sm onClick={() => deleteScene(idx)} title="Delete scene" style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
-                                ✕
-                              </Btn>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  {scenes.map((sc, idx) => (
+                    <SceneCard
+                      key={idx}
+                      idx={idx}
+                      sc={sc}
+                      isCartoon3DActive={isCartoon3DActive}
+                      catalog={catalog}
+                      defaultSet={defaultSet}
+                      sceneSpeakers={sceneSpeakers}
+                      updateScene={updateScene}
+                      insertSceneBelow={insertSceneBelow}
+                      moveSceneUp={moveSceneUp}
+                      moveSceneDown={moveSceneDown}
+                      deleteScene={deleteScene}
+                      manualDurationOverrides={manualDurationOverrides}
+                      setManualDurationOverrides={setManualDurationOverrides}
+                      setScenes={setScenes}
+                      setScenesDirty={setScenesDirty}
+                    />
+                  ))}
                 </div>
 
                 <div className="row-between" style={{ marginTop: 14 }}>
@@ -4431,6 +4373,89 @@ export const StudioWorkspace: React.FC<Props> = ({
               </>
             )}
           </Card>
+
+          {showImportScriptModal && (
+            <div
+              style={{
+                position: "fixed",
+                inset: 0,
+                background: "rgba(0,0,0,0.5)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                zIndex: 1000,
+              }}
+              onClick={() => setShowImportScriptModal(false)}
+            >
+              <div
+                style={{
+                  background: "var(--card)",
+                  border: "1px solid var(--line)",
+                  borderRadius: 12,
+                  padding: 20,
+                  width: "90%",
+                  maxWidth: 700,
+                  maxHeight: "80vh",
+                  overflow: "auto",
+                  boxShadow: "0 20px 40px rgba(0,0,0,0.3)",
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                  <h3 style={{ margin: 0 }}>Import Custom Script</h3>
+                  <button
+                    onClick={() => setShowImportScriptModal(false)}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      fontSize: 24,
+                      cursor: "pointer",
+                      color: "var(--muted)",
+                      lineHeight: 1,
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+                <p className="tiny" style={{ marginBottom: 12, color: "var(--muted)" }}>
+                  Paste your script with speaker tags. Each line becomes a scene.
+                </p>
+                <pre className="tiny" style={{ background: "var(--muted)", padding: 8, borderRadius: 6, marginBottom: 12, fontSize: 11, color: "var(--muted)" }}>
+[narrator] Monday subah Bunty ne galat Excel sheet screen-share kar di.
+[boss] Bunty! Pure client call pe meri beizzati karwa raha hai kya?!
+[bunty] Sorry sir, lagta hai Rahul wali file khul gayi.
+[narrator] Boss ko laga Bunty phans gaya... par trap Rahul ke liye tha.
+[narrator] Law 4 ke liye follow karo... chupchaap!
+</pre>
+                <textarea
+                  value={importScriptText}
+                  onChange={(e) => setImportScriptText(e.target.value)}
+                  placeholder="[narrator] Your first line...&#10;[boss] Boss reaction...&#10;[bunty] Bunty's comeback..."
+                  style={{
+                    width: "100%",
+                    minHeight: 200,
+                    padding: 12,
+                    fontSize: 13,
+                    fontFamily: "monospace",
+                    border: "1px solid var(--line)",
+                    borderRadius: 8,
+                    background: "var(--bg)",
+                    color: "var(--fg)",
+                    resize: "vertical",
+                    marginBottom: 16,
+                  }}
+                />
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                  <Btn variant="ghost" sm onClick={() => setShowImportScriptModal(false)}>
+                    Cancel
+                  </Btn>
+                  <Btn variant="ok" sm onClick={handleImportScript} disabled={importScriptBusy || !importScriptText.trim()}>
+                    {importScriptBusy ? <Spinner /> : "Import into Storyboard"}
+                  </Btn>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -6344,10 +6369,10 @@ export const StudioWorkspace: React.FC<Props> = ({
                 </div>
               )}
             </div>
-          </Card>
-        </div>
-      )}
-        </>
+           </Card>
+         </div>
+       )}
+         </>
       )}
 
       {(showPublishModal && activeJob) || publishModalJob ? (

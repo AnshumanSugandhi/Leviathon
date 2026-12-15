@@ -139,6 +139,8 @@ export interface StoryboardScene {
   light: string;
   prompt: string;
   duration: number;
+  visual?: string;
+  visual_prompt?: string;
   visual_description?: string;
   setId?: string;
   image_prompt?: string;
@@ -1364,6 +1366,12 @@ export const api = {
   saveScript: (jobId: string, payload: Record<string, unknown>) =>
     req<{ ok: boolean; job_id: string; script: ScriptData; scenes: StoryboardScene[] }>(`/api/jobs/${jobId}/script`, {
       method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  importScript: (jobId: string, payload: { raw_script?: string; scenes?: StoryboardScene[]; script_style?: string; cta_template?: string }) =>
+    req<{ ok: boolean; job_id: string; scenes: number; script: ScriptData }>(`/api/studio/jobs/${jobId}/import-script`, {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),

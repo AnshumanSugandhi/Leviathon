@@ -7,6 +7,7 @@ from typing import Any
 from ..core.config import ACTIVE_CHANNEL_CTX
 from ..core.llm import call_json_llm
 from ..skills.registry import compose_layer_instructions
+from .laws_of_power import format_law_constraint, get_law_full
 from .script_quality import (
     HOOK_FORMULAS,
     SCRIPT_STYLES,
@@ -283,6 +284,12 @@ def generate_storyboard(
     style_block = script_style_prompt_block(resolved_style, channel_id=cid)
     cta_info = resolve_series_cta(topic, cta_template=cta_template, channel_id=cid, extra_texts=[chosen_hook])
     anchor_label = _episode_anchor_label(topic, chosen_hook)
+    
+    # Build law constraint if episode number detected
+    law_constraint = ""
+    if cta_info["episode_number"] is not None:
+        law_constraint = format_law_constraint(cta_info["episode_number"])
+    
     if cta_info["episode_number"] is not None:
         anchor_text = anchor_label or ("Law " + str(cta_info["episode_number"]))
         series_block = (
@@ -313,6 +320,7 @@ Opening Hook (use in scene 1): {chosen_hook or "(create the strongest hook)"}
 Creator Notes: {notes}
 {style_block}
 {series_block}
+{law_constraint}
 {ban_block}
 {cast_lines}
 
@@ -333,8 +341,11 @@ STRICT CRAFT RULES:
 4. TIGHT PACING: Every scene's `voiceover` MUST be 8-14 words max (~3.5-5.5s), natural Mumbai/Delhi corporate Hinglish in Romanized Latin script (no stiff textbook Hindi, never translated-English phrasing like "koi cheat nahi", no AI clichés, no em-dashes).
 5. CAST & ACTING ALIGNMENT: Every scene MUST pick the exact `speaker` (`narrator` | `bunty` | `boss` | `coworker`), matching `expr` (`smug`, `angry`, `worried`, `deadpan`, `shocked`, `proud`), and `action` (`talk`, `point`, `idle`, `wave`), plus a concrete English `prompt` stating who is talking to whom and where. NEVER start `voiceover` with `Boss:` or `Bunty:` — the `speaker` field already tracks who speaks.
 6. IRONIC REVERSAL / TRAP: The story MUST have a genuine ironic reversal or trap (never a mundane "I already sent the email" resolution).
-
-7. CHUPCHAAP SPEECH FORMATTING: {CHUPCHAAP_SPEECH_FORMAT_RULE}
+7. HOOK HONOR: The `chosen_hook` provided MUST appear verbatim (or with minimal natural variation) in Scene 1's `voiceover`. Do NOT write a different hook.
+8. CONSISTENT POV: The story must maintain a single clear perspective — either Bunty's cunning internal view OR the narrator's omniscient view. Do NOT switch POV mid-story.
+9. STORY DEPTH: Every beat must have emotional stakes — show WHY it matters to the characters (fear of firing, pride, revenge, validation). No flat "A happened then B happened" sequences.
+10. DYNAMIC BEAT NAMES: Beat/chapter labels MUST be specific to THIS story's events — NEVER generic templates like "Scene 1 Hook", "Scene 2 Escalation". Use unique, concrete labels like "Monday Screen-Share Blunder", "Boss Explodes on Client Call", "Bunty's Deadpan Trap", "Rahul Exposed by CC'd Mail", "Why the Trap Worked", "Law 3 Payoff: Conceal Intentions".
+11. CHUPCHAAP SPEECH FORMATTING: {CHUPCHAAP_SPEECH_FORMAT_RULE}
 
 GOLD-STANDARD CHUPCHAAP HINGLISH TONE REFERENCE:
 - Hook (speaker="narrator", expr="deadpan"): "Monday subah Bunty ne galat Excel sheet screen-share kar di."

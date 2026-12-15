@@ -1075,6 +1075,68 @@ def api_layer1_script(job_id: str, req: StoryboardRequest):
     return api_script(req)
 
 
+@router.post("/jobs/{job_id}/import-script")
+def api_import_script(job_id: str, req: RawScriptRequest):
+    """Import a custom script (raw text or pre-parsed scenes) into a draft job."""
+    job = job_store.get(job_id)
+    if not job:
+        raise HTTPException(404, "Draft job not found.")
+    _guard_idle(job)
+    
+    # Validate job_id matches
+    if req.job_id and req.job_id != job_id:
+        raise HTTPException(400, "job_id in body must match path parameter.")
+    
+    jdir = Path(job["dir"])
+    
+    # If raw_script is provided, parse it into scenes
+    if req.raw_script and req.raw_script.strip():
+        # Simple parsing: split by lines, each line becomes a scene
+        lines = [line.strip() for line in req.raw_script.strip().split("\n") if line.strip()]
+        scenes = []
+        for i, line in enumerate(lines):
+            scenes.append({
+                "chapter": f"SCENE {i+1}",
+                "speaker": "narrator",
+                "voiceover": line,
+                "expr": "neutral",
+                "action": "talk",
+                "light": "day",
+                "prompt": "",
+                "duration": 5.0,
+            })
+        script = {
+            "title": job.get("title") or "Imported Script",
+            "description": "",
+            "hashtags": [],
+            "thumbnail_prompt": "",
+            "thumbnail_text": "",
+            "scenes": scenes,
+            "script_style": req.script_style,
+            "cta_template": req.cta_template,
+        }
+    elif req.scenes:
+        # Use pre-parsed scenes directly
+        script = {
+            "title": job.get("title") or "Imported Script",
+            "description": "",
+            "hashtags": [],
+            "thumbnail_prompt": "",
+            "thumbnail_text": "",
+            "scenes": _normalize_scenes(req.scenes),
+            "script_style": req.script_style,
+            "cta_template": req.cta_template,
+        }
+    else:
+        raise HTTPException(400, "Either raw_script or scenes must be provided.")
+    
+    # Save script to job
+    job["script"] = script
+    (jdir / "script.json").write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
+    
+    return {"ok": True, "job_id": job_id, "scenes": len(script["scenes"]), "script": script}
+
+
 @router.get("/studio/jobs/{job_id}/tts-script")
 @router.get("/jobs/{job_id}/tts-script")
 def api_job_tts_script(job_id: str, refresh: bool = False):
