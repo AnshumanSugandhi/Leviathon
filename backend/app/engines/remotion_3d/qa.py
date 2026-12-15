@@ -10,6 +10,19 @@ from PIL import Image, ImageDraw
 from ...core import llm
 from ...core.media import NO_WINDOW, probe
 
+# The MP4 may legitimately run a beat longer than the narration (0.35s tail + frame rounding),
+# but it must never be shorter: a shortfall means the voice track was physically truncated.
+QA_MAX_VO_SHORTFALL_S = 0.5
+
+
+def resolve_voice_master(mp4_path: Path) -> Path | None:
+    """Locate the narration a rendered `<job>/clips/final.mp4` was muxed against."""
+    job_dir = Path(mp4_path).resolve().parent.parent
+    for cand in (job_dir / "assets" / "voice_master.wav", job_dir / "voice_master.wav"):
+        if cand.is_file():
+            return cand
+    return None
+
 
 def build_contact_sheet(still_paths: list[Path], out_path: Path, cols: int = 3) -> Path | None:
     """Stitch rendered 0.5x shot stills into a labeled contact sheet PNG for fast human or vision-LLM QA."""
@@ -74,13 +87,18 @@ def check_final_mp4(mp4_path: Path) -> dict:
     return {"ok": has_v and has_a, "streams": streams}
 
 
-def check_rendered_animation(mp4_path: Path, blueprint: dict[str, Any] | None = None) -> dict[str, Any]:
+def check_rendered_animation(
+    mp4_path: Path,
+    blueprint: dict[str, Any] | None = None,
+    voice_wav: Path | str | None = None,
+) -> dict[str, Any]:
     """Run automated QA checks inspired by skills/animation-director/scripts/check_animation.py:
 
     - Non-blank frame check (detects black, white, or flat failed frames)
     - Contrast / luma tonal range & flat-fill texture check
     - Shot-to-shot visual change / frozen stretch check
     - <= 7.0s per-shot duration rule on the blueprint
+    - Duration guard: the MP4 may never be > 0.5s shorter than `voice_master.wav`
     """
     mp4_path = Path(mp4_path)
     hard_failures: list[str] = []
@@ -115,11 +133,22 @@ def check_rendered_animation(mp4_path: Path, blueprint: dict[str, Any] | None = 
             "frozen_ratio": 1.0,
             "shot_count": len(shots),
             "max_shot_sec": max_shot_sec,
+            "duration_s": 0.0,
+            "voice_duration_s": 0.0,
+            "duration_shortfall_s": 0.0,
             "checked_at": time.time(),
         }
 
     info = probe(mp4_path)
     dur_total = float(info.get("duration") or 0.0)
+    voice_path = Path(voice_wav) if voice_wav else resolve_voice_master(mp4_path)
+    voice_dur = float(probe(voice_path).get("duration") or 0.0) if voice_path and Path(voice_path).is_file() else 0.0
+    shortfall = round(voice_dur - dur_total, 3) if voice_dur > 0.0 and dur_total > 0.0 else 0.0
+    if shortfall > QA_MAX_VO_SHORTFALL_S:
+        hard_failures.append(
+            f"MP4 is {shortfall:.2f}s shorter than the voiceover "
+            f"({dur_total:.2f}s video vs {voice_dur:.2f}s voice_master.wav) - voice track truncated"
+        )
     blank_frames = 0
     frozen_ratio = 0.0
     tonal_range = 160.0
@@ -199,5 +228,7 @@ def check_rendered_animation(mp4_path: Path, blueprint: dict[str, Any] | None = 
         "shot_count": len(shots),
         "max_shot_sec": max_shot_sec,
         "duration_s": round(dur_total, 2),
+        "voice_duration_s": round(voice_dur, 2),
+        "duration_shortfall_s": shortfall,
         "checked_at": time.time(),
     }

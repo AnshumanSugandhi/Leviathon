@@ -346,12 +346,23 @@ def test_studio_tts_script_endpoint_cached_and_refresh():
         job_store.save(job)
 
         client = TestClient(app, raise_server_exceptions=False)
-        with patch.object(tts_export, "call_json_llm", side_effect=RuntimeError("no keys in test")):
+        def _tts_endpoint_fake_llm(layer, prompt, temperature=0.2, max_tokens=4096, **kw):
+            return {
+                "lines": [
+                    "चालीस परसेंट लोग नहीं जानते।",
+                    "यह हिसाब गलत है — एक अरब का नुकसान हुआ।",
+                    "सॉरी सर, सब हिसाब साफ है।",
+                ],
+            }, "m", "p", 5
+
+        with patch.object(tts_export, "call_json_llm", side_effect=_tts_endpoint_fake_llm):
             r1 = client.get(f"/api/studio/jobs/{job['id']}/tts-script")
             assert r1.status_code == 200, r1.text[:500]
             data1 = r1.json()
             assert data1["job_id"] == job["id"]
             assert data1["cached"] is False
+            assert data1["used_fallback"] is False
+            assert data1["conversion_error"] is None
             assert data1["script_style"] == "dark_thriller"
             assert "चालीस परसेंट" in data1["single_speaker_text"]
             assert "एक अरब" in data1["single_speaker_text"]
@@ -480,3 +491,75 @@ def test_enforce_series_cta_romanized_hinglish_clean():
     assert "ka yahi sach hai" in final_vo
     assert "follow karo" in final_vo
     assert "chupchaap" in final_vo
+
+
+# ------------------------------------------------------------------ 8. Layer 02 fallback + Devanagari validation + two-speaker collapse
+
+def _tts_fake_llm(lines: list[str]):
+    def fake_llm(layer, prompt, temperature=0.2, max_tokens=4096, **kw):
+        return {"lines": lines}, "m", "p", 5
+    return fake_llm
+
+
+def test_tts_export_devanagari_validation_triggers_fallback():
+    """LLM output with no Devanagari script is treated as a failed conversion (not just digits)."""
+    bad_lines = ["Forty percent log nahi jaante.", "Yeh hisaab galat hai.", "Sorry sab saaf hai."]
+    with patch.object(tts_export, "call_json_llm", side_effect=_tts_fake_llm(bad_lines)):
+        result = tts_export.build_tts_export(_sample_script(), use_llm=True)
+    assert result["used_fallback"] is True
+    assert result["conversion_error"] is not None
+    assert "Devanagari" in result["conversion_error"]
+    # Deterministic fallback still produces real Devanagari Hindi.
+    assert "चालीस परसेंट" in result["single_speaker_text"]
+    assert "नहीं" in result["single_speaker_text"]
+    assert "एक अरब" in result["single_speaker_text"]
+
+
+def test_tts_export_fallback_not_written_to_cache(tmp_path):
+    """Fallback output must never be persisted to tts_script_cache.json."""
+    script = _sample_script()
+    with patch.object(tts_export, "call_json_llm", side_effect=RuntimeError("no keys")):
+        result = tts_export.build_tts_export(script, use_llm=True, job_dir=tmp_path)
+    assert result["used_fallback"] is True
+    assert result["conversion_error"] is not None
+    assert not (tmp_path / "tts_script_cache.json").is_file()
+
+
+def test_tts_export_fallback_sets_used_fallback_and_error():
+    """LLM exception must surface used_fallback=True + conversion_error, and not cache."""
+    with patch.object(tts_export, "call_json_llm", side_effect=RuntimeError("provider down")):
+        result = tts_export.build_tts_export(_sample_script(), use_llm=True)
+    assert result["used_fallback"] is True
+    assert result["conversion_error"] == "provider down"
+
+
+def test_tts_export_two_speaker_collapse():
+    """3+ speakers collapse to Speaker 1 (narrator/protagonist) / Speaker 2 (antagonist)."""
+    script = {
+        "title": "Three speakers",
+        "script_style": "witty",
+        "scenes": [
+            {"speaker": "narrator", "voiceover": "Monday subah Bunty ne office join kiya."},
+            {"speaker": "bunty", "voiceover": "Sorry sir, main deri se aaya."},
+            {"speaker": "boss", "voiceover": "Yeh acceptable nahi hai. Naukri par result chahiye."},
+            {"speaker": "narrator", "voiceover": "Boss ne Bunty ko salaam diya."},
+        ],
+    }
+    result = tts_export.build_tts_export(script, use_llm=False, max_speakers=2)
+    assert result["max_speakers"] == 2
+    assert result["two_speaker_text"]
+    assert "Speaker 1:" in result["two_speaker_text"]
+    assert "Speaker 2:" in result["two_speaker_text"]
+    # Original speaker tags must not leak into the two-speaker rendering.
+    assert "Boss:" not in result["two_speaker_text"]
+    assert "Bunty:" not in result["two_speaker_text"]
+    assert "Narrator:" not in result["two_speaker_text"]
+    # Original multi-speaker rendering keeps the real names.
+    assert "Boss:" in result["multi_speaker_text"]
+    assert "Bunty:" in result["multi_speaker_text"]
+    assert "Narrator:" in result["multi_speaker_text"]
+
+    # Without max_speakers=2, two_speaker_text is empty.
+    plain = tts_export.build_tts_export(script, use_llm=False)
+    assert plain["two_speaker_text"] == ""
+    assert plain["max_speakers"] is None

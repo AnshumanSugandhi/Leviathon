@@ -281,13 +281,27 @@ def _deterministic_convert_line(text: Any) -> str:
 deterministic_convert_line = _deterministic_convert_line
 
 
-def convert_hinglish_to_devanagari(lines: list[str], *, use_llm: bool = True) -> list[str]:
+_DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+
+
+def _has_devanagari(text: str) -> bool:
+    return bool(_DEVANAGARI_RE.search(str(text or "")))
+
+
+def convert_hinglish_to_devanagari(lines: list[str], *, use_llm: bool = True) -> tuple[list[str], dict[str, Any]]:
     """Convert Romanized Hinglish lines to Devanagari Hindi + natural English words.
 
-    Uses the project LLM provider when enabled, with a clean deterministic
-    word-map fallback (no key configured / LLM failure / unit tests).
+    Returns ``(converted_lines, info)`` where ``info`` carries ``used_fallback`` and
+    ``conversion_error``. Uses the project LLM provider when enabled, with a clean
+    deterministic word-map fallback (no key configured / LLM failure / unit tests).
+
+    The LLM is asked for ``{"lines": [...]}`` but also accepts ``{"scenes": [...]}`` or a
+    bare ``list[str]``. Every returned line must contain real Devanagari script
+    (not just converted digits) — otherwise the result is treated as a failed
+    conversion and the deterministic fallback is used.
     """
     raw = [str(x or "") for x in (lines or [])]
+    info: dict[str, Any] = {"used_fallback": False, "conversion_error": None}
     if use_llm and raw:
         try:
             numbered = "\n".join(f"{i + 1}. {line}" for i, line in enumerate(raw))
@@ -304,12 +318,25 @@ def convert_hinglish_to_devanagari(lines: list[str], *, use_llm: bool = True) ->
                 f"{len(raw)} line(s), same order."
             )
             data, _model, _provider, _tokens = call_json_llm("story", prompt, temperature=0.2, max_tokens=4096)
-            out = data.get("lines") if isinstance(data, dict) else None
+            out: Any = None
+            if isinstance(data, dict):
+                out = data.get("lines")
+                if out is None:
+                    out = data.get("scenes")
             if isinstance(out, list) and len(out) == len(raw) and all(str(x).strip() for x in out):
-                return [_tidy_line(normalize_numbers_to_hindi_words(str(x))) for x in out]
-        except Exception:
-            pass
-    return [_deterministic_convert_line(line) for line in raw]
+                tidied = [_tidy_line(normalize_numbers_to_hindi_words(str(x))) for x in out]
+                # Verify real Devanagari script is present — not just converted digits or pass-through Latin.
+                if all(_has_devanagari(ln) for ln in tidied):
+                    return tidied, info
+                raise ValueError("LLM output contains no Devanagari script (conversion did not produce Hindi).")
+            raise ValueError(
+                f"LLM did not return exactly {len(raw)} lines (got {type(out).__name__}"
+                f"{' of length ' + str(len(out)) if isinstance(out, list) else ''})."
+            )
+        except Exception as exc:
+            info["used_fallback"] = True
+            info["conversion_error"] = str(exc)
+    return [_deterministic_convert_line(line) for line in raw], info
 
 
 TTS_SCRIPT_CACHE_FILENAME = "tts_script_cache.json"
@@ -425,6 +452,25 @@ def _display_speaker(scene: Any, speaker_id: str, cast_by_id: dict[str, dict[str
     }.get(sid, sid.replace("_", " ").title() or "Narrator")
 
 
+# Two-speaker (AI Studio) mode: collapse 3+ speakers into Speaker 1 / Speaker 2.
+# Narrator/Protagonist family -> Speaker 1, Antagonist family -> Speaker 2.
+_TWO_SPEAKER_GROUPS: dict[str, frozenset[str]] = {
+    "speaker_1": frozenset({
+        "narrator", "rahul", "viraj", "kabir", "bunty", "coworker", "colleague", "female",
+    }),
+    "speaker_2": frozenset({
+        "boss", "manager",
+    }),
+}
+
+
+def _two_speaker_label(speaker_id: str) -> str:
+    sid = str(speaker_id or "narrator").strip().lower()
+    if sid in _TWO_SPEAKER_GROUPS["speaker_2"]:
+        return "Speaker 2"
+    return "Speaker 1"
+
+
 def build_tts_export(
     script_or_scenes: Any = None,
     *,
@@ -437,6 +483,7 @@ def build_tts_export(
     use_llm: bool = True,
     job_dir: Any = None,
     refresh: bool = False,
+    max_speakers: int | None = None,
 ) -> dict[str, Any]:
     """Build the Layer 02 Devanagari TTS export from a Romanized Hinglish storyboard.
 
@@ -448,7 +495,10 @@ def build_tts_export(
 
     Returns ``single_speaker_text`` (no speaker tags), ``multi_speaker_text``
     (``SpeakerName: <line>`` blocks), a ``style_prompt`` tailored to the job's
-    ``script_style``/speakers, and ``cached``.
+    ``script_style``/speakers, and ``cached``. When ``max_speakers == 2`` the
+    payload also includes ``two_speaker_text`` collapsing 3+ speakers into
+    Speaker 1 (narrator/protagonist) and Speaker 2 (antagonist), plus
+    ``used_fallback`` / ``conversion_error`` when the LLM conversion failed.
     """
     data = script if script is not None else script_or_scenes
     script_dict: dict[str, Any] = {}
@@ -504,7 +554,7 @@ def build_tts_export(
         except Exception:
             pass
 
-    converted = convert_hinglish_to_devanagari([raw for _i, _s, _d, raw in prepared], use_llm=use_llm)
+    converted, conv_info = convert_hinglish_to_devanagari([raw for _i, _s, _d, raw in prepared], use_llm=use_llm)
     lines: list[dict[str, Any]] = []
     for (idx, speaker_id, display, _raw), text in zip(prepared, converted):
         if not str(text).strip():
@@ -520,6 +570,12 @@ def build_tts_export(
     single_speaker_text = "\n".join(ln["text"] for ln in lines)
     multi_speaker_text = "\n".join(f"{ln['speaker_name']}: {ln['text']}" for ln in lines)
 
+    two_speaker_text = ""
+    if max_speakers == 2 and lines:
+        two_speaker_text = "\n".join(
+            f"{_two_speaker_label(ln['speaker'])}: {ln['text']}" for ln in lines
+        )
+
     payload = {
         "job_id": str(job_id or script_dict.get("job_id") or script_dict.get("id") or ""),
         "channel_id": cid,
@@ -533,11 +589,15 @@ def build_tts_export(
         "speakers": speakers,
         "single_speaker_text": single_speaker_text,
         "multi_speaker_text": multi_speaker_text,
+        "two_speaker_text": two_speaker_text,
+        "max_speakers": max_speakers,
         "style_prompt": build_style_prompt(style, speakers=speakers, channel_id=cid),
         "cached": False,
+        "used_fallback": bool(conv_info.get("used_fallback")),
+        "conversion_error": conv_info.get("conversion_error"),
         "lines": lines,
     }
-    if cache_path is not None:
+    if cache_path is not None and not conv_info.get("used_fallback"):
         try:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(

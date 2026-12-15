@@ -1,6 +1,6 @@
 import React from "react";
+import * as THREE from "three";
 import { ToonBox } from "../materials/toon";
-import { OverheadPipe, TrainSeat } from "../props/procedural";
 
 export const TrainCoach: React.FC = () => {
   const bays = [-5.2, -2.6, 0, 2.6, 5.2];
@@ -18,15 +18,18 @@ export const TrainCoach: React.FC = () => {
       <ToonBox args={[0.2, 3.2, 16]} color="#E2E8F0" position={[-2.25, 1.6, 0]} outlineScale={1.005} />
       <ToonBox args={[0.2, 3.2, 16]} color="#E2E8F0" position={[2.25, 1.6, 0]} outlineScale={1.005} />
 
-      {/* Overhead grab rails */}
-      <OverheadPipe length={15} position={[-0.75, 2.65, 0]} />
-      <OverheadPipe length={15} position={[0.75, 2.65, 0]} />
+      {/* Overhead grab rails (inline cylinders, no external dep) */}
+      {[-0.75, 0.75].map((x, idx) => (
+        <mesh key={idx} geometry={new THREE.CylinderGeometry(0.02, 0.02, 15, 12)} position={[x, 2.65, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <meshStandardMaterial color="#64748b" />
+        </mesh>
+      ))}
 
       {/* Facing seat bays along both sides */}
       {bays.map((z, idx) => (
         <React.Fragment key={idx}>
-          <TrainSeat position={[-1.35, 0, z]} rotation={[0, Math.PI / 2, 0]} />
-          <TrainSeat position={[1.35, 0, z]} rotation={[0, -Math.PI / 2, 0]} />
+          <ToonBox args={[0.6, 0.35, 0.5]} color="#475569" position={[-1.35, 0.25, z]} outlineScale={1.005} />
+          <ToonBox args={[0.6, 0.35, 0.5]} color="#475569" position={[1.35, 0.25, z]} outlineScale={1.005} />
         </React.Fragment>
       ))}
     </group>

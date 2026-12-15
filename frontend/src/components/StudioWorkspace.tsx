@@ -84,6 +84,8 @@ const CHANNEL_SCRIPT_STYLE_DEFAULTS: Record<string, ScriptStyle> = {
   clipper: "witty",
 };
 
+export const CHANNEL_LIST: ChannelId[] = ["chupchaap", "chitraverse", "deadlock", "clipper"];
+
 function normalizeScriptStyle(value?: string | null, cid?: string | null): ScriptStyle {
   const v = String(value || "").trim().toLowerCase();
   if (SCRIPT_STYLE_OPTIONS.some((o) => o.id === v)) return v as ScriptStyle;
@@ -495,6 +497,262 @@ interface Props {
   notify: (msg: string, kind?: "ok" | "err" | "info") => void;
 }
 
+// --- Module-scoped constants reused by the hoisted SceneCard.
+const CHAPTER_PRESETS = [
+  "HOOK",
+  "ESCALATION",
+  "FALSE VICTORY",
+  "DEADPAN BAIT",
+  "THE EXPOSE",
+  "THE RECEIPT",
+  "WHY IT WORKED",
+  "SAVAGE LAW PAYOFF",
+] as const;
+
+const LIGHTING_OPTIONS = ["day", "golden", "night"] as const;
+
+// --- Hoisted scene card: defined at module scope (stable reference) so editing
+// dialogue/visuals no longer remounts the card and loses cursor focus on every keystroke.
+const SceneCard = React.memo(({
+  idx,
+  sc,
+  isCartoon3DActive,
+  catalog,
+  defaultSet,
+  sceneSpeakers,
+  updateScene,
+  insertSceneBelow,
+  moveSceneUp,
+  moveSceneDown,
+  deleteScene,
+  manualDurationOverrides,
+  setManualDurationOverrides,
+  setScenes,
+  setScenesDirty,
+  sceneCount,
+}: {
+  idx: number;
+  sc: StoryboardScene;
+  isCartoon3DActive: boolean;
+  catalog: AssetCatalog;
+  defaultSet: string;
+  sceneSpeakers: string[];
+  updateScene: (idx: number, patch: Partial<StoryboardScene>) => void;
+  insertSceneBelow: (idx: number) => void;
+  moveSceneUp: (idx: number) => void;
+  moveSceneDown: (idx: number) => void;
+  deleteScene: (idx: number) => void;
+  manualDurationOverrides: Set<number>;
+  setManualDurationOverrides: React.Dispatch<React.SetStateAction<Set<number>>>;
+  setScenes: React.Dispatch<React.SetStateAction<StoryboardScene[]>>;
+  setScenesDirty: (dirty: boolean) => void;
+  sceneCount: number;
+}) => {
+  const visualValue = sc.visual || sc.visual_prompt || sc.visual_description || "";
+  const handleVisualChange = (val: string) => {
+    updateScene(idx, { visual: val, visual_description: val, visual_prompt: val } as any);
+  };
+
+  const isCustomChapter = !CHAPTER_PRESETS.includes(sc.chapter as any);
+
+  return (
+    <div style={{ border: "1px solid var(--line)", borderRadius: 10, background: "var(--card)", padding: 12 }}>
+      {/* Row 1: Compact toolbar */}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 10 }}>
+        <span style={{ fontWeight: 700, fontSize: 13, color: "var(--muted)", minWidth: 28 }}>
+          #{idx + 1}
+        </span>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <select
+            value={isCustomChapter ? "CUSTOM" : sc.chapter}
+            onChange={(e) => {
+              if (e.target.value === "CUSTOM") return;
+              updateScene(idx, { chapter: e.target.value });
+            }}
+            style={{ fontSize: 12, minWidth: 140 }}
+          >
+            {CHAPTER_PRESETS.map((preset) => (
+              <option key={preset} value={preset}>
+                {preset}
+              </option>
+            ))}
+            <option value="CUSTOM">Custom…</option>
+          </select>
+          {isCustomChapter && (
+            <input
+              value={sc.chapter || ""}
+              onChange={(e) => updateScene(idx, { chapter: e.target.value })}
+              placeholder="Custom beat label…"
+              style={{ fontSize: 12, padding: "4px 6px", minWidth: 140 }}
+            />
+          )}
+        </div>
+
+        {/* ONE Light control: clickable cycle pill only */}
+        <button
+          type="button"
+          onClick={() => {
+            const current = LIGHTING_OPTIONS.indexOf(sc.light as any);
+            const next = LIGHTING_OPTIONS[(current + 1) % LIGHTING_OPTIONS.length];
+            updateScene(idx, { light: next });
+          }}
+          style={{
+            padding: "4px 10px",
+            fontSize: 11,
+            borderRadius: 6,
+            border: "1px solid var(--line)",
+            background: "var(--muted)",
+            cursor: "pointer",
+            minWidth: 70,
+            textTransform: "capitalize",
+          }}
+          title="Click to cycle: day → golden → night"
+        >
+          {sc.light || "day"}
+        </button>
+
+        <select
+          value={sc.speaker || "narrator"}
+          onChange={(e) => updateScene(idx, { speaker: e.target.value })}
+          style={{ fontSize: 12, minWidth: 100 }}
+        >
+          {sceneSpeakers.map((sp) => (
+            <option key={sp} value={sp}>
+              {sp}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={sc.expr || "neutral"}
+          onChange={(e) => updateScene(idx, { expr: e.target.value })}
+          style={{ fontSize: 12, minWidth: 105 }}
+        >
+          {catalog.expressions.map((ex) => (
+            <option key={ex} value={ex}>
+              {ex}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={sc.action || "talk"}
+          onChange={(e) => updateScene(idx, { action: e.target.value })}
+          style={{ fontSize: 12, minWidth: 90 }}
+        >
+          {catalog.actions.map((ac) => (
+            <option key={ac} value={ac}>
+              {ac}
+            </option>
+          ))}
+        </select>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <input
+            type="number"
+            min={0.5}
+            max={30}
+            step={0.5}
+            value={sc.duration ?? 3}
+            onChange={(e) => updateScene(idx, { duration: Number(e.target.value) || 3 })}
+            style={{ width: 70, padding: "4px 6px", fontSize: 12 }}
+          />
+          {manualDurationOverrides.has(idx) && (
+            <button
+              type="button"
+              onClick={() => {
+                setManualDurationOverrides((prev) => {
+                  const next = new Set(prev);
+                  next.delete(idx);
+                  return next;
+                });
+                setScenes((prev) => {
+                  const current = prev[idx];
+                  const wordCount = (current.voiceover || "").trim().split(/\s+/).filter(Boolean).length;
+                  const autoDuration = Math.min(10.0, Math.max(1.8, Number((wordCount / 2.6).toFixed(2))));
+                  const next = [...prev];
+                  next[idx] = { ...current, duration: autoDuration || 3.0 };
+                  return next;
+                });
+              }}
+              style={{
+                padding: "2px 6px",
+                fontSize: 10,
+                borderRadius: 4,
+                border: "1px solid var(--line)",
+                background: "var(--muted)",
+                cursor: "pointer",
+                lineHeight: 1,
+              }}
+              title="Reset to auto-duration"
+            >
+              auto
+            </button>
+          )}
+        </div>
+
+        {/* Right-aligned action buttons */}
+        <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
+          <Btn variant="ghost" sm onClick={() => insertSceneBelow(idx)} title="Insert scene below" style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
+            +
+          </Btn>
+          <Btn variant="ghost" sm onClick={() => moveSceneUp(idx)} title="Move scene up" disabled={idx === 0} style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
+            ↑
+          </Btn>
+          <Btn variant="ghost" sm onClick={() => moveSceneDown(idx)} title="Move scene down" disabled={idx === sceneCount - 1} style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
+            ↓
+          </Btn>
+          <Btn variant="danger" sm onClick={() => deleteScene(idx)} title="Delete scene" style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
+            ✕
+          </Btn>
+        </div>
+      </div>
+
+      {/* Row 2: Full-width text areas */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <textarea
+          rows={2}
+          value={sc.voiceover || ""}
+          onChange={(e) => updateScene(idx, { voiceover: e.target.value })}
+          placeholder="Spoken dialogue line…"
+          data-scene-idx={idx}
+          style={{
+            width: "100%",
+            fontSize: 13,
+            padding: 10,
+            border: "1px solid var(--line)",
+            borderRadius: 6,
+            background: "var(--bg)",
+            color: "var(--fg)",
+            resize: "vertical",
+            fontFamily: "inherit",
+            minHeight: 56,
+          }}
+        />
+        <textarea
+          rows={2}
+          value={visualValue}
+          onChange={(e) => handleVisualChange(e.target.value)}
+          placeholder="Visual / camera direction (e.g., Boss slams desk, Bunty stays calm)..."
+          style={{
+            width: "100%",
+            fontSize: 13,
+            padding: 10,
+            border: "1px solid var(--line)",
+            borderRadius: 6,
+            background: "var(--bg)",
+            color: "var(--fg)",
+            resize: "vertical",
+            fontFamily: "inherit",
+            minHeight: 56,
+          }}
+        />
+      </div>
+    </div>
+  );
+});
+
 export const StudioWorkspace: React.FC<Props> = ({
   skills,
   selectedSkills,
@@ -546,22 +804,6 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [scenes, setScenes] = useState<StoryboardScene[]>([]);
   const [scenesDirty, setScenesDirty] = useState(false);
   const [manualDurationOverrides, setManualDurationOverrides] = useState<Set<number>>(new Set());
-  const [showImportScriptModal, setShowImportScriptModal] = useState(false);
-  const [importScriptText, setImportScriptText] = useState("");
-  const [importScriptBusy, setImportScriptBusy] = useState(false);
-
-  const CHAPTER_PRESETS = [
-    "HOOK",
-    "ESCALATION",
-    "FALSE VICTORY",
-    "DEADPAN BAIT",
-    "THE EXPOSE",
-    "THE RECEIPT",
-    "WHY IT WORKED",
-    "SAVAGE LAW PAYOFF",
-  ] as const;
-
-  const LIGHTING_OPTIONS = ["day", "golden", "night"] as const;
 
   // Layer 02 state
   const [ttsEngine, setTtsEngine] = useState<"edge" | "elevenlabs" | "sarvam" | "google_ai_studio">("google_ai_studio");
@@ -576,6 +818,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [isCustomVo, setIsCustomVo] = useState(false);
   const [ttsScript, setTtsScript] = useState<TtsScriptResult | null>(null);
   const [ttsMode, setTtsMode] = useState<"single" | "multi">("multi");
+  const [twoSpeakerMode, setTwoSpeakerMode] = useState(false);
   const customVoInputRef = useRef<HTMLInputElement | null>(null);
   const sceneAudioInputsRef = useRef<Record<number, HTMLInputElement | null>>({});
   const [sceneUploadingIdx, setSceneUploadingIdx] = useState<number | null>(null);
@@ -707,6 +950,13 @@ export const StudioWorkspace: React.FC<Props> = ({
   // Busy flags & UI toggles
   const [busyAction, setBusyAction] = useState<string>("");
 
+  // Tracks whether the user explicitly clicked "New Draft" so we don't immediately
+  // re-adopt a running job after they cleared the studio job.
+  const explicitNewDraftRef = useRef(false);
+  // Tracks the last hydrated activeJob id so channel/script_style/cta_template are
+  // only re-hydrated when the job actually changes (not on every 3s object refresh).
+  const prevActiveJobIdRef = useRef<string | undefined>(undefined);
+
   // Multi-VM render farm (Kanban per-VM queues; polling only while queued/running)
   const [farmSnapshot, setFarmSnapshot] = useState<FarmSnapshot>({ workers: [], items: [] });
   const [farmOpen, setFarmOpen] = useState(false);
@@ -791,13 +1041,19 @@ export const StudioWorkspace: React.FC<Props> = ({
       }
     };
     void poll();
-    const timer = window.setInterval(() => {
-      if (batchStatus && batchStatus.running === 0) return;
+    let timer: number | undefined = window.setInterval(() => {
+      if (batchStatus && batchStatus.running === 0) {
+        // Batch finished: stop polling to avoid a leaky interval.
+        window.clearInterval(timer);
+        timer = undefined;
+        onRefreshJobs?.();
+        return;
+      }
       void poll();
     }, 2500);
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      if (timer) window.clearInterval(timer);
     };
   }, [activeBatchId, batchStatus?.running]);
 
@@ -1121,8 +1377,9 @@ export const StudioWorkspace: React.FC<Props> = ({
   }, [studioJobId]);
 
   // If no studioJobId yet, adopt an actively running job if one exists.
+  // Respect an explicit "New Draft" so we don't re-adopt a running job after the user cleared it.
   useEffect(() => {
-    if (!studioJobId && latestJob && (latestJob.status === "running" || latestJob.status === "queued")) {
+    if (!studioJobId && !explicitNewDraftRef.current && latestJob && (latestJob.status === "running" || latestJob.status === "queued")) {
       setStudioJobId(latestJob.id);
     }
   }, [latestJob, studioJobId]);
@@ -1131,13 +1388,17 @@ export const StudioWorkspace: React.FC<Props> = ({
   useEffect(() => {
     if (!activeJob) return;
     const o = activeJob.options || {};
-    if (activeJob.channel_id) setChannelId(activeJob.channel_id);
+    // Only re-adopt channel / script style / CTA when the job actually changes,
+    // not on every 3s activeJob object refresh (prevents channel snap-back).
+    const jobIdChanged = activeJob.id !== prevActiveJobIdRef.current;
+    prevActiveJobIdRef.current = activeJob.id;
+    if (jobIdChanged && activeJob.channel_id) setChannelId(activeJob.channel_id);
     if (!topic && o.topic) setTopic(o.topic);
     if (o.lang && !scenesDirty) setLang(o.lang);
-    if (o.script_style) setScriptStyle(normalizeScriptStyle(o.script_style, activeJob.channel_id));
-    else if (activeJob.script?.script_style) setScriptStyle(normalizeScriptStyle(activeJob.script.script_style, activeJob.channel_id));
-    if (o.cta_template) setCtaTemplate(o.cta_template);
-    else if (activeJob.script?.cta_template) setCtaTemplate(activeJob.script.cta_template);
+    if (jobIdChanged && o.script_style) setScriptStyle(normalizeScriptStyle(o.script_style, activeJob.channel_id));
+    else if (jobIdChanged && activeJob.script?.script_style) setScriptStyle(normalizeScriptStyle(activeJob.script.script_style, activeJob.channel_id));
+    if (jobIdChanged && o.cta_template) setCtaTemplate(o.cta_template);
+    else if (jobIdChanged && activeJob.script?.cta_template) setCtaTemplate(activeJob.script.cta_template);
     if (o.duration && !scenesDirty) setDuration(o.duration);
     if (o.quality === "draft" || o.quality === "hd") setQuality(o.quality);
     const jobAspect = o.aspect_ratio || o.aspect || activeJob.blueprint?.aspect;
@@ -1198,6 +1459,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   }, [activeJob]);
 
   const loadJobIntoStudio = (job: StudioJob) => {
+    explicitNewDraftRef.current = false;
     setStudioJobId(job.id);
     if (job.channel_id) setChannelId(job.channel_id);
     setTopic(job.options?.topic || job.title || "");
@@ -1252,6 +1514,16 @@ export const StudioWorkspace: React.FC<Props> = ({
     setIgHashtags((job.seo?.instagram?.hashtags || []).map((h) => h.replace(/^#/, "")).join(", "));
     setIgPublishCaption(null);
     setPinnedComment(job.seo?.pinned_comment || "");
+    // Reset Layer 05 Shorts/Reels metadata on job switch so previous episode data never leaks.
+    setYtShortsTitle("");
+    setYtShortsDesc("");
+    setYtShortsTags("");
+    setYtShortsHashtags("");
+    setIgReelsFirstLine("");
+    setIgReelsCaption("");
+    setIgReelsHashtags("");
+    setIgReelsAudioName("");
+    setIgReelsCoverText("");
     setSeoDirty(false);
     setStitchResultUrl("");
     setStitchError("");
@@ -1263,6 +1535,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   };
 
   const resetDraft = () => {
+    explicitNewDraftRef.current = true;
     const nextChannel: ChannelId = activeChannel === "all" ? channelId : activeChannel;
     setStudioJobId("");
     setChannelId(nextChannel);
@@ -1276,6 +1549,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setScenes([]);
     setScenesDirty(false);
     setTtsScript(null);
+    setTwoSpeakerMode(false);
     setVoiceovers([]);
     setMasterAudioUrl("");
     setVoiceEngine("");
@@ -1294,9 +1568,20 @@ export const StudioWorkspace: React.FC<Props> = ({
     setYtTitle("");
     setYtDesc("");
     setYtTags("");
+    // Reset YouTube Shorts fields so previous episode metadata never leaks into a new publish.
+    setYtShortsTitle("");
+    setYtShortsDesc("");
+    setYtShortsTags("");
+    setYtShortsHashtags("");
     setIgFirstLine("");
     setIgCaption("");
     setIgHashtags("");
+    // Reset Instagram Reels fields so previous episode metadata never leaks into a new publish.
+    setIgReelsFirstLine("");
+    setIgReelsCaption("");
+    setIgReelsHashtags("");
+    setIgReelsAudioName("");
+    setIgReelsCoverText("");
     setIgPublishCaption(null);
     setPinnedComment("");
     setSeoDirty(false);
@@ -1397,7 +1682,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       return;
     }
     try {
-      const res = await api.getTtsScript(jid, { refresh });
+      const res = await api.getTtsScript(jid, { refresh, max_speakers: twoSpeakerMode ? 2 : undefined });
       setTtsScript(res);
     } catch {
       setTtsScript(null);
@@ -1634,12 +1919,11 @@ export const StudioWorkspace: React.FC<Props> = ({
     const t0 = performance.now();
     setBusyAction("parse_raw");
     try {
-      const existingIdleId =
-        studioJobId && activeJob && activeJob.status !== "running" && activeJob.status !== "queued"
-          ? studioJobId
-          : undefined;
+      // ensureDraftJob is wrapped inside try/finally with the busy flag so a failed
+      // job creation still clears the busy state.
+      const jid = await ensureDraftJob();
       const res = await api.parseRawScript({
-        job_id: existingIdleId,
+        job_id: jid,
         channel_id: channelId,
         raw_script: rawScript,
         verbal_hook: verbalHook,
@@ -1659,6 +1943,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         setThumbnailText(thumbHeadline);
         setThumbDirty(false);
       }
+      // Mark scenes clean after server persistence.
       setScenesDirty(false);
       onLaunched(res.job);
       onRefreshJobs?.();
@@ -1699,7 +1984,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       const current = prev[idx];
       const next = [...prev];
       const updated = { ...current, ...patch };
-      
+
       // Auto-calculate duration when voiceover changes, unless manually overridden
       if (patch.voiceover !== undefined && patch.voiceover !== current.voiceover) {
         const hasManualOverride = manualDurationOverrides.has(idx);
@@ -1709,19 +1994,18 @@ export const StudioWorkspace: React.FC<Props> = ({
           updated.duration = autoDuration || 3.0;
         }
       }
-      
-      // Track manual duration overrides
-      if (patch.duration !== undefined && patch.duration !== current.duration) {
-        setManualDurationOverrides((prevOverrides) => {
-          const nextOverrides = new Set(prevOverrides);
-          nextOverrides.add(idx);
-          return nextOverrides;
-        });
-      }
-      
+
       next[idx] = updated;
       return next;
     });
+    // Track manual duration overrides (outside the setScenes updater to keep it pure).
+    if (patch.duration !== undefined && patch.duration !== scenes[idx]?.duration) {
+      setManualDurationOverrides((prevOverrides) => {
+        const nextOverrides = new Set(prevOverrides);
+        nextOverrides.add(idx);
+        return nextOverrides;
+      });
+    }
     setScenesDirty(true);
   };
 
@@ -1793,6 +2077,12 @@ export const StudioWorkspace: React.FC<Props> = ({
       next.splice(idx + 1, 0, merged);
       return next.map((s, i) => ({ ...s, chapter: s.chapter || `BEAT ${i + 1}` }));
     });
+    // Remap manual duration overrides: inserting below idx shifts overrides at index > idx up by one.
+    setManualDurationOverrides((prev) => {
+      const next = new Set<number>();
+      for (const i of prev) next.add(i > idx ? i + 1 : i);
+      return next;
+    });
     setScenesDirty(true);
     setTimeout(() => {
       const textarea = document.querySelector(`textarea[data-scene-idx="${idx + 1}"]`) as HTMLTextAreaElement;
@@ -1807,6 +2097,16 @@ export const StudioWorkspace: React.FC<Props> = ({
       [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
       return next.map((s, i) => ({ ...s, chapter: s.chapter || `BEAT ${i + 1}` }));
     });
+    // Move the override along with the scene.
+    setManualDurationOverrides((prev) => {
+      const next = new Set<number>();
+      for (const i of prev) {
+        if (i === idx) next.add(idx - 1);
+        else if (i === idx - 1) next.add(idx);
+        else next.add(i);
+      }
+      return next;
+    });
     setScenesDirty(true);
   };
 
@@ -1817,6 +2117,16 @@ export const StudioWorkspace: React.FC<Props> = ({
       [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
       return next.map((s, i) => ({ ...s, chapter: s.chapter || `BEAT ${i + 1}` }));
     });
+    // Move the override along with the scene.
+    setManualDurationOverrides((prev) => {
+      const next = new Set<number>();
+      for (const i of prev) {
+        if (i === idx) next.add(idx + 1);
+        else if (i === idx + 1) next.add(idx);
+        else next.add(i);
+      }
+      return next;
+    });
     setScenesDirty(true);
   };
 
@@ -1826,271 +2136,16 @@ export const StudioWorkspace: React.FC<Props> = ({
       return;
     }
     setScenes((prev) => prev.filter((_, i) => i !== idx).map((s, i) => ({ ...s, chapter: s.chapter || `BEAT ${i + 1}` })));
-    setScenesDirty(true);
-  };
-
-  const handleImportScript = async () => {
-    if (!importScriptText.trim()) return;
-    const jid = await ensureDraftJob();
-    setImportScriptBusy(true);
-    try {
-      const res = await api.importScript(jid, {
-        raw_script: importScriptText,
-        script_style: scriptStyle,
-        cta_template: ctaTemplate,
-      });
-      if (res.script && res.script.scenes) {
-        setScenes(res.script.scenes);
-        setScriptTitle(res.script.title || "");
-        setThumbnailText(res.script.thumbnail_text || "");
-        setScenesDirty(true);
+    // Remove the deleted scene's override and shift later overrides down by one.
+    setManualDurationOverrides((prev) => {
+      const next = new Set<number>();
+      for (const i of prev) {
+        if (i === idx) continue;
+        next.add(i > idx ? i - 1 : i);
       }
-      notify(`Imported ${res.scenes} scenes into storyboard.`, "ok");
-      setShowImportScriptModal(false);
-      setImportScriptText("");
-    } catch (e) {
-      notify(String(e), "err");
-    } finally {
-      setImportScriptBusy(false);
-    }
-  };
-
-  const SceneCard = ({
-    idx,
-    sc,
-    isCartoon3DActive,
-    catalog,
-    defaultSet,
-    sceneSpeakers,
-    updateScene,
-    insertSceneBelow,
-    moveSceneUp,
-    moveSceneDown,
-    deleteScene,
-    manualDurationOverrides,
-    setManualDurationOverrides,
-    setScenes,
-    setScenesDirty,
-  }: {
-    idx: number;
-    sc: StoryboardScene;
-    isCartoon3DActive: boolean;
-    catalog: AssetCatalog;
-    defaultSet: string;
-    sceneSpeakers: string[];
-    updateScene: (idx: number, patch: Partial<StoryboardScene>) => void;
-    insertSceneBelow: (idx: number) => void;
-    moveSceneUp: (idx: number) => void;
-    moveSceneDown: (idx: number) => void;
-    deleteScene: (idx: number) => void;
-    manualDurationOverrides: Set<number>;
-    setManualDurationOverrides: React.Dispatch<React.SetStateAction<Set<number>>>;
-    setScenes: React.Dispatch<React.SetStateAction<StoryboardScene[]>>;
-    setScenesDirty: (dirty: boolean) => void;
-  }) => {
-    const visualValue = sc.visual || sc.visual_prompt || sc.visual_description || "";
-    const handleVisualChange = (val: string) => {
-      updateScene(idx, { visual: val, visual_description: val, visual_prompt: val } as any);
-    };
-
-    const isCustomChapter = !CHAPTER_PRESETS.includes(sc.chapter as any);
-
-    return (
-      <div style={{ border: "1px solid var(--line)", borderRadius: 10, background: "var(--card)", padding: 12 }}>
-        {/* Row 1: Compact toolbar */}
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 10 }}>
-          <span style={{ fontWeight: 700, fontSize: 13, color: "var(--muted)", minWidth: 28 }}>
-            #{idx + 1}
-          </span>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <select
-              value={isCustomChapter ? "CUSTOM" : sc.chapter}
-              onChange={(e) => {
-                if (e.target.value === "CUSTOM") return;
-                updateScene(idx, { chapter: e.target.value });
-              }}
-              style={{ fontSize: 12, minWidth: 140 }}
-            >
-              {CHAPTER_PRESETS.map((preset) => (
-                <option key={preset} value={preset}>
-                  {preset}
-                </option>
-              ))}
-              <option value="CUSTOM">Custom…</option>
-            </select>
-            {isCustomChapter && (
-              <input
-                value={sc.chapter || ""}
-                onChange={(e) => updateScene(idx, { chapter: e.target.value })}
-                placeholder="Custom beat label…"
-                style={{ fontSize: 12, padding: "4px 6px", minWidth: 140 }}
-              />
-            )}
-          </div>
-
-          {/* ONE Light control: clickable cycle pill only */}
-          <button
-            type="button"
-            onClick={() => {
-              const current = LIGHTING_OPTIONS.indexOf(sc.light as any);
-              const next = LIGHTING_OPTIONS[(current + 1) % LIGHTING_OPTIONS.length];
-              updateScene(idx, { light: next });
-            }}
-            style={{
-              padding: "4px 10px",
-              fontSize: 11,
-              borderRadius: 6,
-              border: "1px solid var(--line)",
-              background: "var(--muted)",
-              cursor: "pointer",
-              minWidth: 70,
-              textTransform: "capitalize",
-            }}
-            title="Click to cycle: day → golden → night"
-          >
-            {sc.light || "day"}
-          </button>
-
-          <select
-            value={sc.speaker || "narrator"}
-            onChange={(e) => updateScene(idx, { speaker: e.target.value })}
-            style={{ fontSize: 12, minWidth: 100 }}
-          >
-            {sceneSpeakers.map((sp) => (
-              <option key={sp} value={sp}>
-                {sp}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={sc.expr || "neutral"}
-            onChange={(e) => updateScene(idx, { expr: e.target.value })}
-            style={{ fontSize: 12, minWidth: 105 }}
-          >
-            {catalog.expressions.map((ex) => (
-              <option key={ex} value={ex}>
-                {ex}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={sc.action || "talk"}
-            onChange={(e) => updateScene(idx, { action: e.target.value })}
-            style={{ fontSize: 12, minWidth: 90 }}
-          >
-            {catalog.actions.map((ac) => (
-              <option key={ac} value={ac}>
-                {ac}
-              </option>
-            ))}
-          </select>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <input
-              type="number"
-              min={0.5}
-              max={30}
-              step={0.5}
-              value={sc.duration ?? 3}
-              onChange={(e) => updateScene(idx, { duration: Number(e.target.value) || 3 })}
-              style={{ width: 70, padding: "4px 6px", fontSize: 12 }}
-            />
-            {manualDurationOverrides.has(idx) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setManualDurationOverrides((prev) => {
-                    const next = new Set(prev);
-                    next.delete(idx);
-                    return next;
-                  });
-                  setScenes((prev) => {
-                    const current = prev[idx];
-                    const wordCount = (current.voiceover || "").trim().split(/\s+/).filter(Boolean).length;
-                    const autoDuration = Math.min(10.0, Math.max(1.8, Number((wordCount / 2.6).toFixed(2))));
-                    const next = [...prev];
-                    next[idx] = { ...current, duration: autoDuration || 3.0 };
-                    return next;
-                  });
-                }}
-                style={{
-                  padding: "2px 6px",
-                  fontSize: 10,
-                  borderRadius: 4,
-                  border: "1px solid var(--line)",
-                  background: "var(--muted)",
-                  cursor: "pointer",
-                  lineHeight: 1,
-                }}
-                title="Reset to auto-duration"
-              >
-                auto
-              </button>
-            )}
-          </div>
-
-          {/* Right-aligned action buttons */}
-          <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
-            <Btn variant="ghost" sm onClick={() => insertSceneBelow(idx)} title="Insert scene below" style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
-              +
-            </Btn>
-            <Btn variant="ghost" sm onClick={() => moveSceneUp(idx)} title="Move scene up" disabled={idx === 0} style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
-              ↑
-            </Btn>
-            <Btn variant="ghost" sm onClick={() => moveSceneDown(idx)} title="Move scene down" disabled={idx === scenes.length - 1} style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
-              ↓
-            </Btn>
-            <Btn variant="danger" sm onClick={() => deleteScene(idx)} title="Delete scene" style={{ padding: "4px 8px", fontSize: 12, lineHeight: 1 }}>
-              ✕
-            </Btn>
-          </div>
-        </div>
-
-        {/* Row 2: Full-width text areas */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <textarea
-            rows={2}
-            value={sc.voiceover || ""}
-            onChange={(e) => updateScene(idx, { voiceover: e.target.value })}
-            placeholder="Spoken dialogue line…"
-            data-scene-idx={idx}
-            style={{
-              width: "100%",
-              fontSize: 13,
-              padding: 10,
-              border: "1px solid var(--line)",
-              borderRadius: 6,
-              background: "var(--bg)",
-              color: "var(--fg)",
-              resize: "vertical",
-              fontFamily: "inherit",
-              minHeight: 56,
-            }}
-          />
-          <textarea
-            rows={2}
-            value={visualValue}
-            onChange={(e) => handleVisualChange(e.target.value)}
-            placeholder="Visual / camera direction (e.g., Boss slams desk, Bunty stays calm)..."
-            style={{
-              width: "100%",
-              fontSize: 13,
-              padding: 10,
-              border: "1px solid var(--line)",
-              borderRadius: 6,
-              background: "var(--bg)",
-              color: "var(--fg)",
-              resize: "vertical",
-              fontFamily: "inherit",
-              minHeight: 56,
-            }}
-          />
-        </div>
-      </div>
-    );
+      return next;
+    });
+    setScenesDirty(true);
   };
 
   // --- Layer 02 handlers
@@ -3211,7 +3266,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       style={{ width: "auto", minWidth: 150 }}
       title="Move this job and its pending uploads to another channel"
     >
-      {(["chupchaap", "deadlock", "clipper"] as ChannelId[]).map((cid) => (
+      {CHANNEL_LIST.map((cid) => (
         <option key={cid} value={cid}>
           {channelPresets[cid]?.label || cid}
         </option>
@@ -3364,7 +3419,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 if (!studioJobId) applyChannelDefaults(next);
               }}
             >
-              {(["chupchaap", "deadlock", "clipper"] as ChannelId[]).map((cid) => (
+              {CHANNEL_LIST.map((cid) => (
                 <option key={cid} value={cid}>
                   Channel: {channelPresets[cid]?.label || cid}
                 </option>
@@ -4286,9 +4341,6 @@ export const StudioWorkspace: React.FC<Props> = ({
                 <Btn variant="ghost" sm onClick={addScene}>
                   + Add Scene
                 </Btn>
-                <Btn variant="ghost" sm onClick={() => { setImportScriptText(""); setShowImportScriptModal(true); }}>
-                  Import Custom Script
-                </Btn>
                 <Btn variant="ok" sm onClick={handleSaveStoryboard} disabled={busyAction !== "" || scenes.length === 0}>
                   {busyAction === "save_script" ? <Spinner /> : "Save Storyboard"}
                 </Btn>
@@ -4343,6 +4395,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                       setManualDurationOverrides={setManualDurationOverrides}
                       setScenes={setScenes}
                       setScenesDirty={setScenesDirty}
+                      sceneCount={sceneCount}
                     />
                   ))}
                 </div>
@@ -4374,88 +4427,7 @@ export const StudioWorkspace: React.FC<Props> = ({
             )}
           </Card>
 
-          {showImportScriptModal && (
-            <div
-              style={{
-                position: "fixed",
-                inset: 0,
-                background: "rgba(0,0,0,0.5)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                zIndex: 1000,
-              }}
-              onClick={() => setShowImportScriptModal(false)}
-            >
-              <div
-                style={{
-                  background: "var(--card)",
-                  border: "1px solid var(--line)",
-                  borderRadius: 12,
-                  padding: 20,
-                  width: "90%",
-                  maxWidth: 700,
-                  maxHeight: "80vh",
-                  overflow: "auto",
-                  boxShadow: "0 20px 40px rgba(0,0,0,0.3)",
-                }}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-                  <h3 style={{ margin: 0 }}>Import Custom Script</h3>
-                  <button
-                    onClick={() => setShowImportScriptModal(false)}
-                    style={{
-                      background: "none",
-                      border: "none",
-                      fontSize: 24,
-                      cursor: "pointer",
-                      color: "var(--muted)",
-                      lineHeight: 1,
-                    }}
-                  >
-                    ✕
-                  </button>
-                </div>
-                <p className="tiny" style={{ marginBottom: 12, color: "var(--muted)" }}>
-                  Paste your script with speaker tags. Each line becomes a scene.
-                </p>
-                <pre className="tiny" style={{ background: "var(--muted)", padding: 8, borderRadius: 6, marginBottom: 12, fontSize: 11, color: "var(--muted)" }}>
-[narrator] Monday subah Bunty ne galat Excel sheet screen-share kar di.
-[boss] Bunty! Pure client call pe meri beizzati karwa raha hai kya?!
-[bunty] Sorry sir, lagta hai Rahul wali file khul gayi.
-[narrator] Boss ko laga Bunty phans gaya... par trap Rahul ke liye tha.
-[narrator] Law 4 ke liye follow karo... chupchaap!
-</pre>
-                <textarea
-                  value={importScriptText}
-                  onChange={(e) => setImportScriptText(e.target.value)}
-                  placeholder="[narrator] Your first line...&#10;[boss] Boss reaction...&#10;[bunty] Bunty's comeback..."
-                  style={{
-                    width: "100%",
-                    minHeight: 200,
-                    padding: 12,
-                    fontSize: 13,
-                    fontFamily: "monospace",
-                    border: "1px solid var(--line)",
-                    borderRadius: 8,
-                    background: "var(--bg)",
-                    color: "var(--fg)",
-                    resize: "vertical",
-                    marginBottom: 16,
-                  }}
-                />
-                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                  <Btn variant="ghost" sm onClick={() => setShowImportScriptModal(false)}>
-                    Cancel
-                  </Btn>
-                  <Btn variant="ok" sm onClick={handleImportScript} disabled={importScriptBusy || !importScriptText.trim()}>
-                    {importScriptBusy ? <Spinner /> : "Import into Storyboard"}
-                  </Btn>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* ============================================================ LAYER 02 */}
         </div>
       )}
 
@@ -4577,6 +4549,24 @@ export const StudioWorkspace: React.FC<Props> = ({
                 <button type="button" className={ttsMode === "multi" ? "active" : ""} onClick={() => setTtsMode("multi")}>
                   Multi-Speaker
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setTwoSpeakerMode((prev) => !prev)}
+                  title="Collapse all speakers into Speaker 1 (narrator/protagonist) and Speaker 2 (antagonist) for Google AI Studio"
+                  style={{
+                    borderRadius: 9999,
+                    marginLeft: 6,
+                    padding: "6px 12px",
+                    background: twoSpeakerMode ? "var(--brand)" : "transparent",
+                    color: twoSpeakerMode ? "var(--brand-ink)" : "var(--dim)",
+                    border: "none",
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  2-Speaker (AI Studio)
+                </button>
               </div>
               <Btn
                 variant="ghost"
@@ -4612,7 +4602,9 @@ export const StudioWorkspace: React.FC<Props> = ({
               >
                 Copy Style Prompt
               </Btn>
-              {ttsScript?.cached && <Pill tone="ok">Cached</Pill>}
+              {ttsScript?.used_fallback ? (
+                <Pill tone="warn">Fallback — {ttsScript.conversion_error}</Pill>
+              ) : ttsScript?.cached && <Pill tone="ok">Cached</Pill>}
               {ttsScript && (
                 <span className="tiny">
                   Style: {ttsScript.script_style} · {ttsScript.scene_count ?? scenes.length} scenes
@@ -4626,7 +4618,13 @@ export const StudioWorkspace: React.FC<Props> = ({
                 <textarea
                   readOnly
                   rows={9}
-                  value={ttsMode === "single" ? ttsScript.single_speaker_text : ttsScript.multi_speaker_text}
+                  value={
+                    twoSpeakerMode
+                      ? ttsScript.two_speaker_text || ""
+                      : ttsMode === "single"
+                        ? ttsScript.single_speaker_text
+                        : ttsScript.multi_speaker_text
+                  }
                   placeholder="Devanagari TTS script…"
                   style={{ width: "100%", fontFamily: "inherit" }}
                   aria-label="TTS Script (Devanagari)"
@@ -5905,15 +5903,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                   </Btn>
                 )}
                 <Btn
-                  variant="ghost"
-                  sm
-                  onClick={handleGenerateSeo}
-                  disabled={busyAction !== "" || isRunning || (scenes.length === 0 && !hasFinalVideo)}
-                >
-                  {busyAction === "seo" ? <Spinner /> : "Regenerate SEO"}
-                </Btn>
-                <Btn
                   variant="primary"
+                  sm
                   onClick={handleGenerateSeo}
                   disabled={busyAction !== "" || isRunning || (scenes.length === 0 && !hasFinalVideo)}
                 >

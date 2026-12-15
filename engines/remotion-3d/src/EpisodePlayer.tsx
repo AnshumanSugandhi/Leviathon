@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AbsoluteFill,
   continueRender,
@@ -22,8 +22,11 @@ import {
   SET_ANCHORS,
   TABLETOP_PROPS,
   VEHICLE_PROPS,
+  SET_INTERIOR_BOUNDS,
+  clampVec3,
   applyLightPreset,
   type Vec3,
+  type InteriorBounds,
 } from "./sets";
 import {
   drawActorTexture,
@@ -168,68 +171,79 @@ function computeCameraRig(
   focus: Vec3,
   t: number,
   kickX: number,
+  bounds?: InteriorBounds,
+  lookAtTarget?: Vec3,
 ): { pos: Vec3; lookAt: Vec3; fov: number } {
   const s = Math.max(-0.04, Math.min(1.04, anticipateEase(t) * 0.65 + smootherstep(t) * 0.35));
   const [fx, fy, fz] = focus;
   const headY = fy + 1.65;
 
+  let pos: Vec3 = [fx, fy, fz];
+  let lookAt: Vec3 = [fx, headY, fz];
+  let fov = 40;
+
   switch (preset) {
     case "closeup_eyes":
-      return {
-        pos: [fx + kickX + (s - 0.5) * 0.25, headY + 0.15, fz + 3.4 - s * 0.35],
-        lookAt: [fx, headY + 0.1, fz],
-        fov: 34,
-      };
+      pos = [fx + kickX + (s - 0.5) * 0.25, headY + 0.15, fz + 3.4 - s * 0.35];
+      lookAt = [fx, headY + 0.1, fz];
+      fov = 34;
+      break;
     case "low_hero":
-      return {
-        pos: [fx + kickX - 0.6 + s * 0.5, fy + 0.85, fz + 5.2 - s * 0.5],
-        lookAt: [fx, headY + 0.35, fz],
-        fov: 40,
-      };
+      pos = [fx + kickX - 0.6 + s * 0.5, fy + 0.85, fz + 5.2 - s * 0.5];
+      lookAt = [fx, headY + 0.35, fz];
+      fov = 40;
+      break;
     case "tracking_side": {
       const panX = Math.max(-0.9, Math.min(0.9, (s - 0.5) * 1.8));
-      return {
-        pos: [fx + panX + kickX, fy + 2.1, fz + 7.4],
-        lookAt: [fx, headY, fz],
-        fov: 40,
-      };
+      pos = [fx + panX + kickX, fy + 2.1, fz + 7.4];
+      lookAt = [fx, headY, fz];
+      fov = 40;
+      break;
     }
     case "over_shoulder": {
       const shoulderPan = Math.max(-1.05, Math.min(-0.45, -1.05 + s * 0.4));
-      return {
-        pos: [fx + shoulderPan + kickX, headY + 0.35, fz + 5.2 - s * 0.3],
-        lookAt: [fx, headY, fz],
-        fov: 40,
-      };
+      pos = [fx + shoulderPan + kickX, headY + 0.35, fz + 5.2 - s * 0.3];
+      lookAt = [fx, headY, fz];
+      fov = 40;
+      break;
     }
     case "aerial_drop":
-      return {
-        pos: [fx + kickX, fy + 12.0 - s * 4.5, fz + 14.0 - s * 3.0],
-        lookAt: [fx, fy + 1.2, fz],
-        fov: 46,
-      };
+      pos = [fx + kickX, fy + 12.0 - s * 4.5, fz + 14.0 - s * 3.0];
+      lookAt = [fx, fy + 1.2, fz];
+      fov = 46;
+      break;
     case "dramatic_push":
-      return {
-        pos: [fx + kickX, headY + 0.2, fz + 7.4 - s * 2.6],
-        lookAt: [fx, headY, fz],
-        fov: 38,
-      };
+      pos = [fx + kickX, headY + 0.2, fz + 7.4 - s * 2.6];
+      lookAt = [fx, headY, fz];
+      fov = 38;
+      break;
     case "establishing_wide": {
       const widePan = Math.max(-1.2, Math.min(1.2, -1.0 + s * 2.0));
-      return {
-        pos: [fx + widePan + kickX, fy + 4.6, fz + 15.5 - s * 1.4],
-        lookAt: [fx, fy + 1.8, fz],
-        fov: 44,
-      };
+      pos = [fx + widePan + kickX, fy + 4.6, fz + 15.5 - s * 1.4];
+      lookAt = [fx, fy + 1.8, fz];
+      fov = 44;
+      break;
     }
     case "medium_two_shot":
     default:
-      return {
-        pos: [fx + kickX + (s - 0.5) * 0.6, fy + 2.2, fz + 7.2 - s * 0.7],
-        lookAt: [fx, headY, fz],
-        fov: 40,
-      };
+      pos = [fx + kickX + (s - 0.5) * 0.6, fy + 2.2, fz + 7.2 - s * 0.7];
+      lookAt = [fx, headY, fz];
+      fov = 40;
+      break;
   }
+
+  // Clamp camera strictly inside the active room's interior bounds so it can never spawn behind
+  // a wall, window, or prop mesh.
+  if (bounds) {
+    pos = clampVec3(pos, bounds);
+  }
+
+  // lookAt targets the active shot.speaker's actual chest/head coordinates with clear line-of-sight.
+  if (lookAtTarget) {
+    lookAt = [lookAtTarget[0], lookAtTarget[1] + 1.6, lookAtTarget[2]];
+  }
+
+  return { pos, lookAt, fov };
 }
 
 interface ActorCardProps {
@@ -422,7 +436,14 @@ export const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config:
   for (let i = 0; i < words.length; i++) {
     const clean = stripQuotes(words[i].w);
     const nextChars = curItems.length === 0 ? clean.length : curChars + 1 + clean.length;
-    if (curItems.length > 0 && (curItems.length >= maxWords || nextChars > 20)) {
+    const prev = curItems.length > 0 ? curItems[curItems.length - 1].w : null;
+    const shotChanged =
+      curItems.length > 0 &&
+      (words[i].shot_index !== undefined || prev?.shot_index !== undefined) &&
+      words[i].shot_index !== prev?.shot_index;
+    const sentenceBreak =
+      curItems.length > 0 && /[.!?]$/.test(stripQuotes(prev!.w).trim());
+    if (curItems.length > 0 && (curItems.length >= maxWords || nextChars > 20 || shotChanged || sentenceBreak)) {
       chunks.push({ start: curStart, items: curItems });
       curStart = i;
       curItems = [];
@@ -482,6 +503,7 @@ export const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config:
         left: 0,
         right: 0,
         ...vertical,
+        zIndex: 40,
         display: "flex",
         justifyContent: "center",
         padding: "0 6%",
@@ -952,8 +974,10 @@ const VisualInsertOverlay: React.FC<{
     config: VISUAL_INSERT_SPRING,
   });
   const fadeOutStart = Math.max(0, localInsertFrame - Math.max(1, Math.round(0.15 * insert.duration_s * fps)));
+  // Feed elapsed frames since fade start (not the absolute frame) so the card stays visible for its
+  // full duration_s and only fades out during the final 15% window.
   const fadeOut = 1 - spring({
-    frame: fadeOutStart,
+    frame: Math.max(0, localInsertFrame - fadeOutStart),
     fps: fps || 30,
     config: VISUAL_INSERT_SPRING,
   });
@@ -1345,6 +1369,7 @@ function computeShotSceneState(
   kickX: number,
   t: number,
   frameAspect: number = 9 / 16,
+  speakerCastId?: string,
 ): {
   actorPlacements: ActorPlacement[];
   focus: Vec3;
@@ -1354,6 +1379,7 @@ function computeShotSceneState(
 } {
   const sceneDir = shot.scene_direction;
   const effectiveSetId = sceneDir?.set || shot.set_id || "office_interior";
+  const bounds = SET_INTERIOR_BOUNDS[effectiveSetId];
   const rawActors =
     shot.actors && shot.actors.length > 0
       ? shot.actors
@@ -1374,10 +1400,9 @@ function computeShotSceneState(
       // Keep only the first (primary) actor
       actorsWithBlocking = [actorsWithBlocking[0]];
     } else if (sceneDir.blocking === "foreground_bg_blur" && actorsWithBlocking.length >= 2) {
-      // Push second actor back and scale down slightly
-      actorsWithBlocking = actorsWithBlocking.map((a, idx) =>
-        idx === 1 ? { ...a, anchor: a.anchor + "_bg" } : a
-      );
+      // foreground_bg_blur: push the second actor back on Z after position resolution (below).
+      // Deliberately do NOT rewrite its anchor to a non-existent "_bg" key, which previously
+      // teleported it to resolveAnchor's fallback (the first anchor).
     }
     // two_shot keeps both actors side by side (default behavior)
   }
@@ -1403,6 +1428,21 @@ function computeShotSceneState(
     position: resolveAnchor(effectiveSetId, actor.anchor, idx, actorsWithBlocking.length),
   }));
 
+  // foreground_bg_blur: offset the background actor's Z cleanly instead of appending "_bg" to an
+  // anchor key that doesn't exist (which teleported the actor to the first anchor).
+  if (sceneDir?.blocking === "foreground_bg_blur" && actorPlacements.length >= 2) {
+    actorPlacements[1].position[2] -= 1.5;
+  }
+
+  // lookAt target: the active shot.speaker's chest/head position (feet-level anchor + head offset).
+  let speakerLookAtTarget: Vec3 | undefined;
+  if (speakerCastId) {
+    const speaker = actorPlacements.find((p) => p.actor.cast_id.toLowerCase() === speakerCastId.toLowerCase());
+    if (speaker) {
+      speakerLookAtTarget = speaker.position as Vec3;
+    }
+  }
+
   const sum = actorPlacements.reduce(
     (acc, p) => [acc[0] + p.position[0], acc[1] + p.position[1], acc[2] + p.position[2]] as Vec3,
     [0, 0, 0] as Vec3,
@@ -1410,7 +1450,7 @@ function computeShotSceneState(
   const n = Math.max(1, actorPlacements.length);
   const focus: Vec3 = [sum[0] / n, sum[1] / n, sum[2] / n];
 
-  const baseRig = computeCameraRig(shot.camera_preset, focus, t, kickX);
+  const baseRig = computeCameraRig(shot.camera_preset, focus, t, kickX, bounds, speakerLookAtTarget);
   let rig = baseRig;
 
   // Apply scene_direction lighting to camera rig
@@ -1636,8 +1676,8 @@ const WorldStage: React.FC<WorldStageProps> = ({
 
   const frameAspect = width / Math.max(1, height);
   const { actorPlacements, focus, rig, sceneDirection, effectiveSetId } = useMemo(
-    () => computeShotSceneState(shot, cast, kickX, t, frameAspect),
-    [shot, cast, kickX, t, frameAspect],
+    () => computeShotSceneState(shot, cast, kickX, t, frameAspect, activeSpeaker),
+    [shot, cast, kickX, t, frameAspect, activeSpeaker],
   );
 
   const RegistrySet = getSetComponent(effectiveSetId);
@@ -1667,11 +1707,15 @@ const WorldStage: React.FC<WorldStageProps> = ({
         scene.remove(spotLight.target);
         spotLight.dispose();
       };
-    } else if (sceneDir?.lighting === "dramatic_dim") {
-      // Reduce ambient light for dramatic effect
-      gl.toneMappingExposure = 0.7;
     }
+    const isDramaticDim = sceneDir?.lighting === "dramatic_dim";
+    // Always restore/expose explicitly so a later shot never stays dimmed after a dramatic_dim shot.
+    gl.toneMappingExposure = isDramaticDim ? 0.7 : 1.0;
   }, [scene, light, shot.scene_direction]);
+
+  // Tracks the previously mounted prop mesh groups so they can be disposed on shot change /
+  // unmount (geometries/materials are unique clones per prop, safe to dispose).
+  const prevPropPlacementsRef = useRef<{ key: string; kind: "mesh"; meshGroup: THREE.Group }[]>([]);
 
   const propPlacements = useMemo(() => {
     type PropPlacement =
@@ -1775,6 +1819,38 @@ const WorldStage: React.FC<WorldStageProps> = ({
     });
   }, [shot.id, effectiveSetId, cast]);
 
+  const disposePropGroup = (group: THREE.Group) => {
+    group.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.geometry.dispose();
+        const mat = mesh.material;
+        if (Array.isArray(mat)) {
+          mat.forEach((m) => m.dispose());
+        } else {
+          mat.dispose();
+        }
+      }
+    });
+  };
+
+  // Dispose outgoing prop mesh groups on shot change so geometries/materials don't leak across cuts.
+  useEffect(() => {
+    for (const placement of prevPropPlacementsRef.current) {
+      disposePropGroup(placement.meshGroup);
+    }
+    prevPropPlacementsRef.current = propPlacements.filter(
+      (p): p is { key: string; kind: "mesh"; meshGroup: THREE.Group } => p.kind === "mesh",
+    );
+  }, [propPlacements]);
+
+  // Dispose any remaining prop mesh groups on unmount.
+  useEffect(() => () => {
+    for (const placement of prevPropPlacementsRef.current) {
+      disposePropGroup(placement.meshGroup);
+    }
+  }, []);
+
   // Apply camera transform immediately (as well as in useEffect) so shot cuts never render a stale-camera frame.
   camera.position.set(rig.pos[0], rig.pos[1], rig.pos[2]);
   if (camera instanceof THREE.PerspectiveCamera && camera.fov !== rig.fov) {
@@ -1864,7 +1940,24 @@ const WorldStage: React.FC<WorldStageProps> = ({
           activeSpeaker !== "narrator" &&
           actor.cast_id.toLowerCase() === activeSpeaker;
         const actorCount = actorPlacements.length;
-        const effectiveActor = actorCount === 1 ? { ...actor, facing: "camera" } : actor;
+        const bossExpr =
+          actorPlacements.find((p) => p.actor.cast_id.toLowerCase() === "boss")?.actor.expression || "";
+        let effectiveExpression = actor.expression;
+        if (!actorSpeaking) {
+          if (
+            actor.cast_id.toLowerCase() === "bunty" &&
+            activeSpeaker === "boss" &&
+            /^(angry|worried|shocked)$/.test(String(bossExpr).toLowerCase())
+          ) {
+            effectiveExpression = "smug";
+          } else {
+            effectiveExpression = "neutral";
+          }
+        }
+        const effectiveActor =
+          actorCount === 1
+            ? { ...actor, expression: effectiveExpression, facing: "camera" }
+            : { ...actor, expression: effectiveExpression };
         if (useRoundfolk) {
           return (
             <RoundfolkActor
@@ -1938,13 +2031,33 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
   }, [blueprint.shots, blueprint.total_frames]);
 
   const activeShot: ShotSpec = useMemo(() => {
+    if (orderedShots.length === 0) {
+      // Guard against an empty blueprint.shots array (previously a hard TypeError at orderedShots[0]).
+      return {
+        id: "empty-shot",
+        a: 0,
+        b: Math.max(1, blueprint.total_frames || 1),
+        set_id: "office_interior",
+        light: "day",
+        camera_preset: "default",
+        camera_roll_deg: 0,
+        dof_blur_px: 0,
+        xfade: false,
+        flash_at_start: false,
+        impact_kick: false,
+        actors: [],
+        props: [],
+        sfx: [],
+        beat_note: "",
+      } as unknown as ShotSpec;
+    }
     const exact = orderedShots.find((s) => frame >= s.a && frame < s.b);
     if (exact) return exact;
     for (let i = orderedShots.length - 1; i >= 0; i--) {
       if (orderedShots[i].a <= frame) return orderedShots[i];
     }
     return orderedShots[0];
-  }, [orderedShots, frame]);
+  }, [orderedShots, frame, blueprint.total_frames]);
 
   const localFrame = Math.max(0, frame - activeShot.a);
   const shotLen = Math.max(1, activeShot.b - activeShot.a);
@@ -1953,10 +2066,12 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
   const nowSec = frame / fpsSafe;
   const shotStartSec = activeShot.a / fpsSafe;
   const shotEndSec = activeShot.b / fpsSafe;
+  // Match words that *overlap* the shot window (cut-straddling words count) instead of requiring
+  // strict containment, so the first word of a shot still drives lip-sync/nod/mouth.
   const activeWord = (words || []).find(
     (w) =>
-      w.s >= shotStartSec &&
-      w.e <= shotEndSec &&
+      w.e > shotStartSec &&
+      w.s < shotEndSec &&
       nowSec >= Math.max(shotStartSec, w.s - 0.04) &&
       nowSec <= Math.min(shotEndSec, w.e + 0.04),
   );

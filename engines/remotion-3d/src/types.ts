@@ -3,6 +3,7 @@ export interface WordTiming {
   s: number;
   e: number;
   speaker?: string;
+  shot_index?: number;
 }
 
 export type OutfitStyle = "tshirt" | "shirt" | "coat" | "hoodie";

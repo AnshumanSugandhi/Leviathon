@@ -541,7 +541,11 @@ export interface RoundfolkActorProps {
 }
 
 /** Build the complete 3D Roundfolk rig and return the root Group + cleanup function. */
-function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; dispose: () => void } {
+function buildRoundfolkRig(props: RoundfolkActorProps): {
+  group: THREE.Group;
+  dispose: () => void;
+  update: (next: { frame: number; localFrame: number; fps: number; isSpeaking: boolean; impactKick: boolean }) => void;
+} {
   const { actor, member, position, frame, localFrame, fps, t, isSpeaking, impactKick, isOpenWalkAnchor, cameraPos } = props;
   const actorCount = props.actorCount ?? 1;
   const actorIndex = props.actorIndex ?? 0;
@@ -669,10 +673,12 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
     rightArmRot = [-1.2 + pump, 0, -0.2];
     leftArmRot = [0.1, 0, 0.2];
   }
+  const gestureSet = new Set(["point", "wave", "shrug", "crossed_arms", "typing", "holding_phone", "fist_pump"]);
+  const hasGesture = actions.some((a) => gestureSet.has(a));
   if (primaryAction === "shock" || expr === "shocked" || expr === "panicked") {
     leftArmRot = [-0.88, 0, 0.44];
     rightArmRot = [-0.88, 0, -0.44];
-  } else if (primaryAction === "talk" || isSpeaking || actions.includes("talk")) {
+  } else if (!hasGesture && (primaryAction === "talk" || isSpeaking || actions.includes("talk"))) {
     const g1 = Math.sin(frame * 0.25 + seed) * 0.24;
     const g2 = Math.cos(frame * 0.22 + seed) * 0.22;
     leftArmRot = [-0.42 + g1, 0, 0.24];
@@ -686,6 +692,11 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
 
   // Materials
   const outfitMat = cachedMaterial(`toon:${outfitHex}`, () => new THREE.MeshToonMaterial({ color: outfitHex, gradientMap: toonGrad }));
+  // Torso body layer pushed slightly behind the outer clothing so overlapping sweater/shirt/coat
+  // meshes never Z-fight (flickering brown/orange triangles on Bunty's torso).
+  const torsoMat = cachedMaterial(`toon:${outfitHex}|torso`, () =>
+    new THREE.MeshToonMaterial({ color: outfitHex, gradientMap: toonGrad, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+  );
   const accentMat = cachedMaterial(`toon:${accentHex}`, () => new THREE.MeshToonMaterial({ color: accentHex, gradientMap: toonGrad }));
   const pantsMat = cachedMaterial("toon:#2a3142", () => new THREE.MeshToonMaterial({ color: "#2a3142", gradientMap: toonGrad }));
   const shoeMat = cachedMaterial(`toon:${INK_HEX}`, () => new THREE.MeshToonMaterial({ color: INK_HEX, gradientMap: toonGrad }));
@@ -701,6 +712,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   // 3D Legs + Rounded Shoes touching y = 0
   const legGeo = cachedGeometry("CapsuleGeometry|0.09, 0.28, 6, 14", () => new THREE.CapsuleGeometry(0.09, 0.28, 6, 14));
   const shoeGeo = cachedGeometry("SphereGeometry|0.11, 16, 12", () => new THREE.SphereGeometry(0.11, 16, 12));
+  const legGroups: Array<{ group: THREE.Group; side: number }> = [];
   for (const [side, swing] of [
     [-1, walkSwing],
     [1, -walkSwing],
@@ -708,6 +720,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
     const legGroup = new THREE.Group();
     legGroup.position.set(side * 0.135, 0.56, 0);
     legGroup.rotation.x = swing * 0.52;
+    legGroups.push({ group: legGroup, side });
 
     const leg = noink(new THREE.Mesh(legGeo, pantsMat));
     leg.position.y = -0.22;
@@ -731,7 +744,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   bodyGroup.add(torsoGroup);
 
   const torsoGeo = cachedGeometry("CapsuleGeometry|0.275, 0.38, 10, 24", () => new THREE.CapsuleGeometry(0.275, 0.38, 10, 24));
-  const torsoMesh = noink(new THREE.Mesh(torsoGeo, outfitMat));
+  const torsoMesh = noink(new THREE.Mesh(torsoGeo, torsoMat));
   torsoMesh.scale.set(1.06, 1.0, 0.86);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
@@ -842,6 +855,8 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
   // 3D Tube Arms + Round Mitten Hands
   const armGeo = cachedGeometry("CapsuleGeometry|0.068, 0.28, 6, 12", () => new THREE.CapsuleGeometry(0.068, 0.28, 6, 12));
   const handGeo = cachedGeometry("SphereGeometry|0.095, 16, 12", () => new THREE.SphereGeometry(0.095, 16, 12));
+  let leftArmGroup: THREE.Group | null = null;
+  let rightArmGroup: THREE.Group | null = null;
   for (const [ax, rot] of [
     [-0.31, leftArmRot],
     [0.31, rightArmRot],
@@ -849,6 +864,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
     const armGroup = new THREE.Group();
     armGroup.position.set(ax, 0.24, 0);
     armGroup.rotation.set(rot[0], rot[1], rot[2]);
+    if (ax < 0) leftArmGroup = armGroup; else rightArmGroup = armGroup;
 
     const arm = noink(new THREE.Mesh(armGeo, outfitMat));
     arm.position.y = -0.19;
@@ -1071,14 +1087,15 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
 
   // Crisp floating 2D emotion pop (!, ?, sweat drop, anger mark, spark)
   const popKind = popKindFor(expr, impactKick);
-  const showPop = popKind !== null && (impactKick || localFrame < Math.round(0.8 * (fps || 30)));
+  const showPop = isSpeaking && popKind !== null && (impactKick || localFrame < Math.round(0.8 * (fps || 30)));
+  let popMesh: THREE.Object3D | null = null;
   if (showPop && popKind) {
     const popTex = emotionPopTexture(popKind);
     const popMat = cachedMaterial(`basicmap:${popTex.uuid}`, () =>
       new THREE.MeshBasicMaterial({ map: popTex, transparent: true, depthWrite: false, toneMapped: false }),
     );
     const popGeo = cachedGeometry("PlaneGeometry|1, 1", () => new THREE.PlaneGeometry(1, 1));
-    const popMesh = noink(new THREE.Mesh(popGeo, popMat));
+    popMesh = noink(new THREE.Mesh(popGeo, popMat));
     const popProgress = Math.min(1, localFrame / 6);
     const popScale = popProgress < 1 ? 0.4 + 0.72 * Math.sin((popProgress * Math.PI) / 2) : 1.0;
     const popFloatY = 2.42 + Math.sin(localFrame * 0.2) * 0.04;
@@ -1089,14 +1106,117 @@ function buildRoundfolkRig(props: RoundfolkActorProps): { group: THREE.Group; di
     root.add(popMesh);
   }
 
+  const update = (next: { frame: number; localFrame: number; fps: number; isSpeaking: boolean; impactKick: boolean } = {} as any) => {
+    const nFrame = next.frame ?? frame;
+    const nLocalFrame = next.localFrame ?? localFrame;
+    const nFps = next.fps ?? fps;
+    const nIsSpeaking = next.isSpeaking ?? isSpeaking;
+    const nImpactKick = next.impactKick ?? impactKick;
+
+    const timeSec = nLocalFrame / Math.max(1, nFps || 30);
+    const breathe = Math.sin(timeSec * 2.4 + seed) * 0.014;
+    const isWalking = primaryAction === "walk" || primaryAction === "march" || primaryAction === "run";
+    const walkSwing = isWalking ? Math.sin(nLocalFrame * 0.28) : 0;
+    const walkBob = isWalking ? Math.abs(Math.sin(nLocalFrame * 0.28)) * 0.055 : 0;
+    const idleTurn = Math.sin(timeSec * 0.7 + seed) * 0.05;
+    const bodyYaw = isSolo
+      ? Math.max(-0.14, Math.min(0.14, idleTurn))
+      : facing === "right" ? 0.28 : facing === "left" ? -0.28 : idleTurn;
+    const headYaw = isSolo
+      ? Math.sin(timeSec * 1.1 + seed) * 0.05
+      : facing === "right" ? 0.06 : facing === "left" ? -0.06 : Math.sin(timeSec * 1.1 + seed) * 0.05;
+    const headNod = (nIsSpeaking || actions.includes("talk") || actions.includes("shout"))
+      ? Math.sin(nFrame * 0.45) * 0.065
+      : expr === "shocked" || expr === "panicked"
+        ? -0.12
+        : (actions.includes("nod") ? Math.sin(nFrame * 0.35) * 0.15 : Math.sin(timeSec * 1.8 + seed) * 0.025);
+    const headTilt = expr === "confused" ? 0.18 : expr === "smug" ? -0.08 : 0;
+
+    bodyGroup.rotation.y = bodyYaw;
+    bodyGroup.position.y = walkBob;
+    torsoGroup.position.y = 0.92 + breathe;
+    neckGroup.rotation.set(headNod, headYaw, headTilt);
+
+    legGroups.forEach(({ group, side }) => {
+      group.rotation.x = walkSwing * (side < 0 ? 0.52 : -0.52);
+    });
+
+    // Arm action priority: explicit gestures (point/wave/shrug/crossed_arms/typing/holding_phone/fist_pump)
+    // take precedence over the default isSpeaking talk wave, so a gesturing character keeps its pose.
+    let lRot: [number, number, number] = [0, 0, 0.14];
+    let rRot: [number, number, number] = [0, 0, -0.14];
+    if (isWalking) { lRot = [walkSwing * 0.55, 0, 0.16]; rRot = [-walkSwing * 0.55, 0, -0.16]; }
+    else { lRot = [0, 0, 0.14]; rRot = [0, 0, -0.14]; }
+    const gestureSet = new Set(["point", "wave", "shrug", "crossed_arms", "typing", "holding_phone", "fist_pump"]);
+    const hasGesture = actions.some((a) => gestureSet.has(a));
+    if (actions.includes("point")) { rRot = [-1.15, 0, -0.22]; lRot = [0.05, 0, 0.18]; }
+    if (actions.includes("wave")) { rRot = [-0.25, 0, -2.25 + Math.sin(nFrame * 0.35) * 0.34]; lRot = [0.05, 0, 0.16]; }
+    if (actions.includes("shrug")) { lRot = [-0.62, 0, 0.82]; rRot = [-0.62, 0, -0.82]; }
+    if (actions.includes("crossed_arms")) { lRot = [-0.8, 0, 0.5]; rRot = [-0.8, 0, -0.5]; }
+    if (actions.includes("holding_phone")) { lRot = [-0.3, -0.2, 0.4]; rRot = [-1.0, 0, -0.1]; }
+    if (actions.includes("typing")) { lRot = [-0.5, 0.3, 0.2]; rRot = [-0.5, -0.3, -0.2]; }
+    if (actions.includes("fist_pump")) { const pump = Math.sin(nFrame * 0.5) * 0.8; rRot = [-1.2 + pump, 0, -0.2]; lRot = [0.1, 0, 0.2]; }
+    if (primaryAction === "shock" || expr === "shocked" || expr === "panicked") { lRot = [-0.88, 0, 0.44]; rRot = [-0.88, 0, -0.44]; }
+    else if (!hasGesture && (primaryAction === "talk" || nIsSpeaking || actions.includes("talk"))) {
+      const g1 = Math.sin(nFrame * 0.25 + seed) * 0.24;
+      const g2 = Math.cos(nFrame * 0.22 + seed) * 0.22;
+      lRot = [-0.42 + g1, 0, 0.24]; rRot = [-0.52 + g2, 0, -0.26];
+    }
+    if (leftArmGroup) leftArmGroup.rotation.set(lRot[0], lRot[1], lRot[2]);
+    if (rightArmGroup) rightArmGroup.rotation.set(rRot[0], rRot[1], rRot[2]);
+
+    // Face: repaint mouth/expression imperatively on the existing rig texture
+    const faceTex = faceTextureFor(actor.cast_id, expr, facing, nFrame, seed, nIsSpeaking, primaryAction);
+    if ((faceMat as THREE.MeshBasicMaterial).map !== faceTex) {
+      (faceMat as THREE.MeshBasicMaterial).map = faceTex;
+      faceTex.needsUpdate = true;
+    }
+
+    // Emotion pop: reposition/rescale each frame on the existing pop mesh
+    const popImpact = popKindFor(expr, nImpactKick);
+    const showPopNow = nIsSpeaking && popImpact !== null && (nImpactKick || nLocalFrame < Math.round(0.8 * (nFps || 30)));
+    if (popMesh) {
+      if (showPopNow && popImpact) {
+        const popProgress = Math.min(1, nLocalFrame / 6);
+        const popScale = popProgress < 1 ? 0.4 + 0.72 * Math.sin((popProgress * Math.PI) / 2) : 1.0;
+        const popFloatY = 2.42 + Math.sin(nLocalFrame * 0.2) * 0.04;
+        popMesh.position.set(0.28, popFloatY, 0.16);
+        popMesh.scale.set(0.42 * popScale, 0.42 * popScale, 1);
+        popMesh.rotation.y = Math.atan2(cameraPos[0] - worldX, cameraPos[2] - position[2]);
+        if (!popMesh.parent) root.add(popMesh);
+      } else if (popMesh.parent) {
+        popMesh.parent.remove(popMesh);
+      }
+    }
+  };
+
+  const dispose = () => {
+    const cachedGeos = new Set(geometryCache.values());
+    const cachedMats = new Set(materialCache.values());
+    const walk = (obj: THREE.Object3D) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh) {
+        if (mesh.geometry && !cachedGeos.has(mesh.geometry)) mesh.geometry.dispose();
+        const mat = mesh.material;
+        if (mat) {
+          if (Array.isArray(mat)) { mat.forEach((m) => { if (!cachedMats.has(m)) m.dispose(); }); }
+          else if (!cachedMats.has(mat)) mat.dispose();
+        }
+      }
+      obj.children.forEach(walk);
+    };
+    walk(root);
+  };
+
   return {
     group: root,
-    dispose: () => undefined,
+    dispose,
+    update,
   };
 }
 
 export const RoundfolkActor: React.FC<RoundfolkActorProps> = (props) => {
-  const { group, dispose } = useMemo(
+  const { group, dispose, update } = useMemo(
     () => buildRoundfolkRig(props),
     [
       props.actor.cast_id,
@@ -1117,8 +1237,6 @@ export const RoundfolkActor: React.FC<RoundfolkActorProps> = (props) => {
       props.position[2],
       props.actorCount,
       props.actorIndex,
-      props.frame,
-      props.localFrame,
       props.fps,
       props.t,
       props.isSpeaking,
@@ -1128,6 +1246,10 @@ export const RoundfolkActor: React.FC<RoundfolkActorProps> = (props) => {
       props.cameraPos[2],
     ],
   );
+
+  // Apply per-frame animation imperatively on the existing rig (pose, nod, mouth, arms)
+  // so ~40 meshes/canvas textures build ONCE per character/style instead of every frame.
+  update(props);
 
   useEffect(() => () => dispose(), [dispose]);
 

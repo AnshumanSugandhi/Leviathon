@@ -181,7 +181,9 @@ def run_pipeline(job: dict[str, Any]) -> None:
             visual_render_mode=job_visual_render_mode(job),
         )
         final_mp4 = Path(vis["final_mp4"])
-        qa_report = qa.check_rendered_animation(final_mp4, vis["blueprint"])
+        qa_report = qa.check_rendered_animation(
+            final_mp4, vis["blueprint"], voice_wav=_qa_voice_wav(jdir, str(vo.get("master_wav") or "")),
+        )
         job["layers"]["visuals"].update(
             status="done",
             engine=vis["engine"],
@@ -247,6 +249,13 @@ def _job_dir(job: dict[str, Any]) -> Path:
     return Path(job["dir"])
 
 
+def _qa_voice_wav(job_dir: Path, master_wav: str = "") -> Path | None:
+    """Narration track the MP4 must not be shorter than (drives the QA duration guard)."""
+    if master_wav and Path(master_wav).is_file():
+        return Path(master_wav)
+    return remotion_renderer.voice_master_path(Path(job_dir))
+
+
 def _rerender_worker(job: dict[str, Any], quality: str, label: str) -> None:
     jdir = _job_dir(job)
     _update = _stage_writer(job)
@@ -255,6 +264,13 @@ def _rerender_worker(job: dict[str, Any], quality: str, label: str) -> None:
         job["layers"]["visuals"]["status"] = "running"
         job["layers"]["visuals"]["quality"] = quality
         _update(status="running", stage=f"{label} · Rendering 3D ({quality.upper()})", progress=LAYER3_START, error=None)
+        # Re-probe voice_master.wav before every Layer-3-only pass (Draft->HD, restyle, AI edit) so a
+        # stale short total_frames baked into episode.json/remotion_props.json can never survive.
+        reprobe = remotion_renderer.reprobe_episode_audio(jdir)
+        if reprobe.get("changed"):
+            _update(
+                stage=f"{label} · Re-synced timeline to {float(reprobe.get('voice_duration') or 0.0):.1f}s voiceover",
+            )
         vis = remotion_renderer.render_from_props(
             job_dir=jdir,
             quality=quality,
@@ -264,7 +280,9 @@ def _rerender_worker(job: dict[str, Any], quality: str, label: str) -> None:
             strict_gpu=o.get("strict_gpu"),
             visual_render_mode=job_visual_render_mode(job),
         )
-        qa_report = qa.check_rendered_animation(Path(vis["final_mp4"]), vis["blueprint"])
+        qa_report = qa.check_rendered_animation(
+            Path(vis["final_mp4"]), vis["blueprint"], voice_wav=_qa_voice_wav(jdir),
+        )
         job["layers"]["visuals"].update(
             status="done",
             render_mode=vis["render_mode"],

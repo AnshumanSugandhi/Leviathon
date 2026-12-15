@@ -583,7 +583,8 @@ def generate_scored_hooks(
         lang_label = "Hinglish spoken lines (natural urban Romanized Hinglish, e.g. 'Bunty ne boss ki galti sudhaar di')" if str(lang).lower() not in ("en", "english") else "English"
         style_block = ""
         if script_style or cta_template:
-            style_block = f"\nScript style: {normalize_script_style(script_style, channel_id=cid)}. CTA template: {resolve_cta_template(cta_template, channel_id=cid)}."
+            cta_info = resolve_series_cta(source, cta_template=cta_template, channel_id=cid)
+            style_block = f"\nScript style: {normalize_script_style(script_style, channel_id=cid)}. CTA template: {cta_info['resolved_cta']}."
         prompt = f"""You are a short-form retention hook writer.
 Generate exactly 5 DISTINCT opening hooks for a vertical short from the topic/draft below.
 Use each formula exactly once, in Hinglish ({lang_label}), <= 15 spoken words per hook, no em-dashes, no AI cliches.
@@ -886,7 +887,20 @@ def resolve_series_cta(
     episode_number = parse_episode_number(topic, title, *(extra_texts or []))
     template = resolve_cta_template(cta_template, channel_id=channel_id)
     next_number = episode_number + 1 if episode_number is not None else None
-    resolved = template.replace("{next_num}", str(next_number)) if next_number is not None else template
+    _BRACE_PLACEHOLDERS = ("{next_num}", "{N}", "{ep}", "{law_no}")
+    if next_number is not None:
+        resolved = template
+        for ph in _BRACE_PLACEHOLDERS:
+            resolved = resolved.replace(ph, str(next_number))
+    else:
+        # No episode number: strip ALL brace placeholders so a literal "{next_num}" never leaks,
+        # and fall back to a clean brace-free Romanized Hinglish CTA.
+        resolved = template
+        for ph in _BRACE_PLACEHOLDERS:
+            resolved = resolved.replace(ph, "")
+        resolved = re.sub(r"\s+", " ", resolved).strip(" ,-:;")
+        if not resolved:
+            resolved = "Agla episode ke liye follow karo!"
     return {
         "cta_template": template,
         "resolved_cta": resolved,

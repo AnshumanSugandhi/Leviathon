@@ -38,3 +38,9 @@ dist/
 *.zip
 
 **/_remotion_still_tmp/
+
+# Local test media & scratch dumps
+scripts/*.wav
+scripts/fix_vo.py
+deadlock_ep/
+

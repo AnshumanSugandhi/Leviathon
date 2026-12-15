@@ -118,8 +118,12 @@ export interface TtsScriptResult {
   speakers?: Array<{ id: string; name: string }>;
   single_speaker_text: string;
   multi_speaker_text: string;
+  two_speaker_text?: string;
+  max_speakers?: number;
   style_prompt: string;
   cached?: boolean;
+  used_fallback?: boolean;
+  conversion_error?: string;
   lines?: Array<{
     index: number;
     scene_index?: number;
@@ -1375,8 +1379,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
-  getTtsScript: (jobId: string, opts?: { refresh?: boolean }) =>
-    req<TtsScriptResult>(`/api/studio/jobs/${jobId}/tts-script${opts?.refresh ? "?refresh=true" : ""}`),
+  getTtsScript: (jobId: string, opts?: { refresh?: boolean; max_speakers?: number }) => {
+    const qs = new URLSearchParams();
+    if (opts?.refresh) qs.set("refresh", "true");
+    if (typeof opts?.max_speakers === "number") qs.set("max_speakers", String(opts.max_speakers));
+    return req<TtsScriptResult>(`/api/studio/jobs/${jobId}/tts-script${qs.toString() ? `?${qs.toString()}` : ""}`);
+  },
   saveBlueprint: (jobId: string, blueprint: EpisodeBlueprint) =>
     req<{ ok: boolean; job: StudioJob; blueprint: EpisodeBlueprint }>(`/api/jobs/${jobId}/blueprint`, {
       method: "PUT",
@@ -1924,17 +1932,6 @@ export const api = {
       `/api/series/${encodeURIComponent(channelId)}/episodes/${encodeURIComponent(episodeId)}/reject`,
       jsonInit(payload),
     ),
-  async uploadJobVideo(jobId: string, file: File): Promise<CustomVideoUploadResponse> {
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("use_as_final", "true");
-    const res = await fetch(`/api/jobs/${jobId}/video/upload`, {
-      method: "POST",
-      body: fd,
-    });
-    if (!res.ok) throw new Error((await res.text()) || `Upload failed (${res.status})`);
-    return res.json();
-  },
 };
 
 export interface SeriesEpisode {

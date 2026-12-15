@@ -8,6 +8,7 @@ Two entry points:
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -38,6 +39,7 @@ from .schema import (
     normalize_shot_props,
     normalize_shot_text_fields,
 )
+from ...layers.story import sanitize_romanized_line
 
 QUALITY_SCALES = {"draft": settings.draft_scale, "hd": settings.hd_scale}
 
@@ -69,6 +71,10 @@ COMPOSITION_2D = "Deadlock2DShort"
 FRAME_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 BED_AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".ogg", ".flac")
 BED_VOLUME_DB = -18
+# The narration owns the timeline: every shot starts ~0.12s before its first spoken word so the
+# lead-in breath/pickup is visible, and the episode keeps a 0.35s tail after the final word.
+SHOT_LEAD_IN_SEC = 0.12
+EPISODE_TAIL_SEC = 0.35
 
 
 def composition_for_visual_mode(visual_render_mode: Any = None, blueprint: dict[str, Any] | None = None) -> str:
@@ -278,6 +284,11 @@ def _mix_audio(
     base_wav = out_wav.with_name(f"{out_wav.stem}.base.wav")
 
     if master_wav and master_wav.is_file():
+        # The frame ceiling may never clip the narration: if the voice master is longer than the
+        # (possibly stale) blueprint length, grow the audio bus instead of `-t`-trimming the voice.
+        master_dur = float(probe(master_wav).get("duration") or 0.0)
+        if master_dur > 0.0:
+            dur = max(dur, round(master_dur + 0.05, 3))
         # Pad voiceover cleanly to full `dur` (with tail padding) so mux `-shortest` never clips final frames.
         r = run_ffmpeg([
             "-i", str(master_wav),
@@ -430,6 +441,7 @@ def _char_weighted_words(
     end: float,
     shot: dict[str, Any] | None = None,
     bases: list[dict[str, Any]] | None = None,
+    shot_index: int | None = None,
 ) -> list[dict[str, Any]]:
     inner_start, inner_end = start + 0.05, end - 0.05
     if inner_end <= inner_start:
@@ -452,6 +464,12 @@ def _char_weighted_words(
                 word["speaker"] = str(shot.get("speaker") or "narrator")
             if word.get("scene_index") is None and shot.get("scene_index") is not None:
                 word["scene_index"] = shot.get("scene_index")
+        if shot_index is not None and word.get("shot_index") is None:
+            word["shot_index"] = shot_index
+        if bases and j < len(bases):
+            b = bases[j]
+            if isinstance(b, dict) and b.get("shot_index") is not None and word.get("shot_index") is None:
+                word["shot_index"] = b.get("shot_index")
         out.append(word)
     return out
 
@@ -546,29 +564,45 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
                         nw["w"] = tok
                         if nw.get("scene_index") is None and shot.get("scene_index") is not None:
                             nw["scene_index"] = shot.get("scene_index")
+                        if nw.get("shot_index") is None:
+                            nw["shot_index"] = idx
                         shot_words.append(nw)
                 else:
                     cand_start = max(start, min(_safe_float(w.get("s"), start) for w in candidates))
                     cand_end = min(end, max(_safe_float(w.get("e"), end) for w in candidates))
                     if cand_end <= cand_start:
                         cand_start, cand_end = start, end
-                    shot_words = _char_weighted_words(tokens, cand_start, cand_end, shot=shot, bases=candidates)
+                    shot_words = _char_weighted_words(tokens, cand_start, cand_end, shot=shot, bases=candidates, shot_index=idx)
             else:
-                shot_words = _char_weighted_words(tokens, start, end, shot=shot)
+                shot_words = _char_weighted_words(tokens, start, end, shot=shot, shot_index=idx)
         elif candidates:
             if inside_expanded:
-                shot_words = [dict(w) for w in candidates]
+                shot_words = []
+                for w in candidates:
+                    nw = dict(w)
+                    nw["w"] = sanitize_romanized_line(str(nw.get("w") or ""))
+                    shot_words.append(nw)
             else:
                 shot_words = _char_weighted_words(
-                    [str(w.get("w") or "") for w in candidates],
+                    [sanitize_romanized_line(str(w.get("w") or "")) for w in candidates],
                     start, end, shot=shot, bases=candidates,
                 )
         else:
             shot_words = []
         out.extend(_clamp_words_to_window(shot_words, start, end))
     if pool and not any_dialogue:
-        out.extend(pool)
+        for w in pool:
+            nw = dict(w)
+            nw["w"] = sanitize_romanized_line(str(nw.get("w") or ""))
+            out.append(nw)
     out.sort(key=lambda w: (_safe_float(w.get("s"), 0.0), _safe_float(w.get("e"), 0.0)))
+    # Every exported caption word must carry the exact index of the shot it renders in, so the
+    # player can break caption chunks and resolve the speaker even for words that straddle a cut.
+    shot_windows = [_shot_window_sec(s, fps) for s in shots]
+    for word in out:
+        idx = _shot_index_at(_safe_float(word.get("s"), 0.0), shot_windows)
+        if idx is not None:
+            word["shot_index"] = idx
     return out
 
 
@@ -649,6 +683,95 @@ def _write_props(
     return props_file
 
 
+def voice_master_path(job_dir: Path) -> Path | None:
+    """The narration track itself (uploaded or synthesized) - never the derived `mix.wav`."""
+    job_dir = Path(job_dir)
+    for cand in (job_dir / "assets" / "voice_master.wav", job_dir / "voice_master.wav"):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def probe_voice_duration(job_dir: Path, master_wav: str = "") -> float:
+    """Re-probe the real narrated length. The voice track wins over any derived mix."""
+    job_dir = Path(job_dir)
+    duration = 0.0
+    explicit = Path(master_wav) if master_wav else None
+    if explicit is not None and explicit.is_file():
+        duration = max(duration, float(probe(explicit).get("duration") or 0.0))
+    found = voice_master_path(job_dir)
+    if found is not None:
+        duration = max(duration, float(probe(found).get("duration") or 0.0))
+    if duration > 0.0:
+        return duration
+    mix = job_dir / "mix.wav"
+    return float(probe(mix).get("duration") or 0.0) if mix.is_file() else 0.0
+
+
+def reprobe_episode_audio(job_dir: Path, master_wav: str = "") -> dict[str, Any]:
+    """Re-probe `voice_master.wav` and re-snap episode.json/remotion_props.json to it.
+
+    Runs on every Layer-3 pass (fresh render, Draft->HD upgrade, restyle, AI edit) so a stale
+    short `total_frames` baked into the props can never be re-applied to a full-length voiceover.
+
+    Returns `{"voice_duration", "total_frames", "changed", "voice_wav"}`.
+    """
+    job_dir = Path(job_dir)
+    info: dict[str, Any] = {"voice_duration": 0.0, "total_frames": 0, "changed": False, "voice_wav": ""}
+    voice_wav = voice_master_path(job_dir)
+    info["voice_wav"] = str(voice_wav or "")
+    audio_dur = probe_voice_duration(job_dir, master_wav)
+    if audio_dur <= 0.0:
+        return info
+    info["voice_duration"] = round(audio_dur, 3)
+
+    props_file = job_dir / "remotion_props.json"
+    ep_file = job_dir / "episode.json"
+    props: dict[str, Any] = {}
+    if props_file.is_file():
+        try:
+            loaded = json.loads(props_file.read_text(encoding="utf-8"))
+            props = loaded if isinstance(loaded, dict) else {}
+        except Exception:
+            props = {}
+
+    blueprint: dict[str, Any] | None = None
+    if ep_file.is_file():
+        try:
+            loaded = json.loads(ep_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and loaded.get("shots"):
+                blueprint = loaded
+        except Exception:
+            blueprint = None
+    if blueprint is None and isinstance(props.get("blueprint"), dict) and props["blueprint"].get("shots"):
+        blueprint = props["blueprint"]
+    if not blueprint:
+        return info
+
+    words = [w for w in (props.get("words") or []) if isinstance(w, dict)]
+    synced = sync_episode_to_voiceovers(blueprint, [], audio_dur, aligner="reprobe", words=words)
+    info["total_frames"] = int(synced.get("total_frames") or 0)
+    changed = (
+        int(blueprint.get("total_frames") or 0) != info["total_frames"]
+        or blueprint.get("shots") != synced.get("shots")
+    )
+    if not changed:
+        return info
+
+    ep_file.write_text(json.dumps(synced, indent=2, ensure_ascii=False), encoding="utf-8")
+    if props:
+        props["blueprint"] = synced
+        if words:
+            props["words"] = _sync_words_to_shots(synced, words)
+        props_file.write_text(json.dumps(props, indent=2, ensure_ascii=False), encoding="utf-8")
+    info["changed"] = True
+    print(
+        f"[reprobe] re-synced episode to {audio_dur:.2f}s narration ({info['total_frames']} frames)",
+        flush=True,
+    )
+    return info
+
+
 def resolve_episode_duration(
     job_dir: Path,
     script: dict[str, Any],
@@ -657,17 +780,8 @@ def resolve_episode_duration(
 ) -> float:
     """Probe the synthesized master WAV and sum voiceover clips so video never cuts off before the final word."""
     job_dir = Path(job_dir)
-    audio_candidates = [
-        Path(master_wav) if master_wav else None,
-        job_dir / "assets" / "voice_master.wav",
-        job_dir / "mix.wav",
-    ]
-    probed_audio_dur = 0.0
-    for cand in audio_candidates:
-        if cand and cand.is_file():
-            probed_audio_dur = max(probed_audio_dur, float(probe(cand).get("duration") or 0.0))
-            if probed_audio_dur > 0.0:
-                break
+    # Take the longest real audio candidate (a stale shorter `mix.wav` must never win over the master).
+    probed_audio_dur = probe_voice_duration(job_dir, master_wav)
 
     sum_voiceovers = sum(float(v.get("duration") or 0.0) for v in (voiceovers or []))
     if sum_voiceovers <= 0.0 and (job_dir / "assets").is_dir():
@@ -702,35 +816,108 @@ def _voiceover_windows(voiceovers: list[dict[str, Any]]) -> list[tuple[float, fl
     return windows
 
 
+def _word_belongs_to_shot(word: dict[str, Any], idx: int, shot: dict[str, Any], window: tuple[float, float]) -> bool:
+    """Ownership of a word: shot_index > scene_index > falling inside the shot's current window."""
+    shot_index = word.get("shot_index")
+    if shot_index is not None:
+        try:
+            return int(shot_index) == idx
+        except (TypeError, ValueError):
+            return False
+    word_scene = word.get("scene_index")
+    shot_scene = shot.get("scene_index")
+    if word_scene is not None and shot_scene is not None:
+        try:
+            return int(word_scene) == int(shot_scene)
+        except (TypeError, ValueError):
+            return False
+    start, end = window
+    return start - 0.05 <= _safe_float(word.get("s"), -1.0) < end
+
+
+def _first_word_sec(words: list[dict[str, Any]], idx: int, shot: dict[str, Any], window: tuple[float, float]) -> float | None:
+    """First aligned word timestamp for a shot, or None when the shot has no transcription."""
+    starts = [
+        _safe_float(w.get("s"), 0.0)
+        for w in words
+        if _word_belongs_to_shot(w, idx, shot, window)
+    ]
+    return min(starts) if starts else None
+
+
+def _shot_index_at(sec: float, windows: list[tuple[float, float]]) -> int | None:
+    """Index of the shot that owns `sec` on a contiguous timeline."""
+    if not windows:
+        return None
+    for idx, (start, end) in enumerate(windows):
+        if start <= sec < end:
+            return idx
+    return len(windows) - 1 if sec >= windows[-1][1] else 0
+
+
 def sync_episode_to_voiceovers(
     blueprint: dict[str, Any],
     voiceovers: list[dict[str, Any]],
     audio_dur: float,
     aligner: str = "voiceovers",
     fps: int | None = None,
+    words: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Re-snap every shot's [a, b] frames directly to the aligned voiceover windows.
+    """Re-snap every shot's [a, b] frames directly to the aligned narration timeline.
 
     The voiceover timeline is authoritative: a shorter/longer custom VO must shrink or grow
     `total_frames` and every shot's cut points instead of staying stuck on stale TTS timings.
+    When `words` are supplied each shot starts ~0.12s before its first spoken word (clamped so the
+    timeline stays ordered and contiguous), and the final shot absorbs the 0.35s episode tail.
     """
     fps = max(1, int(fps or blueprint.get("fps") or 30))
-    total_frames = max(fps, int(round((float(audio_dur) + 0.4) * fps)))
+    audio_dur = max(0.0, float(audio_dur or 0.0))
+    # ceil() so the last narrated word can never fall a fraction of a frame past the video.
+    total_frames = max(fps, int(math.ceil((audio_dur + EPISODE_TAIL_SEC) * fps)))
     ep = dict(blueprint)
     shots = [dict(s) for s in (blueprint.get("shots") or [])]
     windows = _voiceover_windows(voiceovers)
-    if shots and windows:
-        for idx in range(min(len(shots), len(windows))):
-            s, e = windows[idx]
-            shots[idx]["a"] = max(0, min(total_frames - 1, int(round(s * fps))))
-            shots[idx]["b"] = max(shots[idx]["a"] + 1, min(total_frames, int(round(e * fps))))
+    word_list = [w for w in (words or []) if isinstance(w, dict)]
+    if shots and (windows or word_list):
+        starts: list[float] = []
+        cursor = 0.0
+        for idx, shot in enumerate(shots):
+            window = windows[idx] if idx < len(windows) else (cursor, cursor + 1.0)
+            raw = _first_word_sec(word_list, idx, shot, window) if word_list else None
+            if raw is None and idx < len(windows):
+                raw = windows[idx][0]
+            if idx == 0:
+                start = 0.0
+            elif raw is None:
+                # No transcription for this shot: park it right after the previous cut.
+                start = cursor + SHOT_LEAD_IN_SEC
+            else:
+                start = max(cursor + 0.05, raw - SHOT_LEAD_IN_SEC)
+            start = max(0.0, min(start, max(cursor, audio_dur - 0.02)))
+            starts.append(start)
+            cursor = start
+        ends = starts[1:] + [round(audio_dur + EPISODE_TAIL_SEC, 3)]
+        prev_b = 0
+        for idx, shot in enumerate(shots):
+            a = max(0, min(total_frames - 1, int(round(starts[idx] * fps))))
+            a = max(prev_b, a)
+            b = max(a + 1, min(total_frames, int(round(ends[idx] * fps))))
+            shot["a"] = a
+            shot["b"] = b
+            shot["start_sec"] = round(a / fps, 3)
+            shot["end_sec"] = round(b / fps, 3)
+            prev_b = b
         shots[0]["a"] = 0
+        shots[0]["start_sec"] = 0.0
         shots[-1]["b"] = total_frames
+        shots[-1]["end_sec"] = round(audio_dur + EPISODE_TAIL_SEC, 3)
     elif shots:
         # No aligned windows (older jobs): still keep every shot inside the real audio length.
         for shot in shots:
             shot["a"] = max(0, min(int(shot.get("a") or 0), total_frames - 1))
             shot["b"] = max(shot["a"] + 1, min(int(shot.get("b") or total_frames), total_frames))
+        shots[-1]["b"] = total_frames
+        shots[-1]["end_sec"] = round(audio_dur + EPISODE_TAIL_SEC, 3)
     ep["shots"] = shots
     ep["total_frames"] = total_frames
     print(f"[sync] aligned {len(shots)} shots to {float(audio_dur):.2f}s via {aligner}", flush=True)
@@ -788,7 +975,7 @@ def render_blueprint(
     if probed_dur > 0.0:
         # Always re-snap an existing episode.json to the real voiceover length, never only grow it.
         blueprint = sync_episode_to_voiceovers(
-            blueprint, list(voiceovers or []), probed_dur, aligner=aligner,
+            blueprint, list(voiceovers or []), probed_dur, aligner=aligner, words=words,
         )
     blueprint = _with_persisted_cast(blueprint)
     blueprint = lint_and_repair_storyboard(blueprint, visual_render_mode=visual_render_mode)
@@ -840,6 +1027,9 @@ def render_from_props(
     props_file = job_dir / "remotion_props.json"
     if not props_file.is_file():
         raise RuntimeError("remotion_props.json is missing for this job; run Layer 3 once first.")
+    # Re-probe `voice_master.wav` BEFORE reading the props so a stale short total_frames (Draft->HD,
+    # restyle, AI edit, farm) can never survive, then reload whatever the re-sync persisted.
+    reprobe = reprobe_episode_audio(job_dir)
     props = json.loads(props_file.read_text(encoding="utf-8"))
     # `--scale` only changes the output pixel grid; Remotion still reports the composition size, so
     # the player needs the quality label in props to dial shadow-map cost down for draft renders.
@@ -877,15 +1067,31 @@ def render_from_props(
         props_file.write_text(json.dumps(props, indent=2, ensure_ascii=False), encoding="utf-8")
     raw_mp4 = job_dir / "remotion_raw.mp4"
     final_mp4 = clips_dir / "final.mp4"
-    has_mix = (job_dir / "mix.wav").is_file()
-    mix_wav = _mix_audio(
-        job_dir / "mix.wav",
-        blueprint,
-        job_dir / "mix_render.wav",
-        add_sfx=not has_mix,
-        bgm=not has_mix,
-        bed_wav=None if has_mix else detect_bed_audio(job_dir),
-    )
+    mix_file = job_dir / "mix.wav"
+    has_mix = mix_file.is_file()
+    voice_wav = voice_master_path(job_dir)
+    voice_dur = float(reprobe.get("voice_duration") or 0.0)
+    mix_dur = float(probe(mix_file).get("duration") or 0.0) if has_mix else 0.0
+    if voice_wav is not None and voice_dur > mix_dur + 0.05:
+        # The saved mix was cut to a stale (shorter) timeline: rebuild it from the full narration so
+        # the voice track is never shorter than `voice_master.wav`.
+        mix_wav = _mix_audio(
+            voice_wav,
+            blueprint,
+            mix_file,
+            add_sfx=True,
+            bgm=(job_dir / "bgm_track.wav").is_file(),
+            bed_wav=detect_bed_audio(job_dir),
+        )
+    else:
+        mix_wav = _mix_audio(
+            mix_file,
+            blueprint,
+            job_dir / "mix_render.wav",
+            add_sfx=not has_mix,
+            bgm=not has_mix,
+            bed_wav=None if has_mix else detect_bed_audio(job_dir),
+        )
     scale = scale_for(quality)
 
     def _render_on_this_pc() -> dict[str, Any]:
@@ -913,6 +1119,7 @@ def render_from_props(
             "visual_render_mode": resolved_vrm,
             "quality": quality,
             "scale": scale,
+            "voice_duration": voice_dur,
             "blueprint": blueprint,
         }
 
@@ -965,6 +1172,7 @@ def render_from_props(
             "visual_render_mode": resolved_vrm,
             "quality": quality,
             "scale": scale,
+            "voice_duration": voice_dur,
             "blueprint": blueprint,
         }
 
@@ -1029,9 +1237,13 @@ def render_episode(
             model_override=model_override,
             voiceovers=voiceovers,
         )
-    # ALWAYS re-snap shot frames + total_frames to the actual voiceover duration.
+    # ALWAYS re-snap shot frames + total_frames to the actual voiceover duration (never the padded
+    # director budget, so total_frames == ceil((real_vo + 0.35) * fps)).
+    audio_dur = probe_voice_duration(job_dir, master_wav)
+    if audio_dur <= 0.0:
+        audio_dur = max(1.0, total_dur - 0.6)
     blueprint = sync_episode_to_voiceovers(
-        blueprint, list(voiceovers or []), total_dur, aligner=aligner,
+        blueprint, list(voiceovers or []), audio_dur, aligner=aligner, words=words,
     )
     blueprint = lint_and_repair_storyboard(blueprint, visual_render_mode=visual_render_mode)
     blueprint = _with_persisted_cast(blueprint)

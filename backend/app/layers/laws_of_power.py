@@ -1,4 +1,4 @@
-"""Canonical 48 Laws of Power lookup — exact titles + one-line principles."""
+"""Canonical 48 Laws of Power lookup - exact titles + one-line principles."""
 
 LAWS_OF_POWER: dict[int, tuple[str, str]] = {
     1: (
@@ -18,7 +18,7 @@ LAWS_OF_POWER: dict[int, tuple[str, str]] = {
         "Powerful people impress and intimidate by saying less; the more you speak, the more you reveal.",
     ),
     5: (
-        "So Much Depends on Reputation — Guard It with Your Life",
+        "So Much Depends on Reputation: Guard It with Your Life",
         "Reputation is the cornerstone of power; build it carefully, defend it ferociously, never let it slip.",
     ),
     6: (
@@ -30,7 +30,7 @@ LAWS_OF_POWER: dict[int, tuple[str, str]] = {
         "Use the wisdom, knowledge, and labor of others to advance your cause; your helpers remain invisible, you reap the glory.",
     ),
     8: (
-        "Make Other People Come to You — Use Bait if Necessary",
+        "Make Other People Come to You: Use Bait if Necessary",
         "Force the opponent to abandon their plan and come to your terms using irresistible bait instead of chasing them.",
     ),
     9: (
@@ -70,11 +70,11 @@ LAWS_OF_POWER: dict[int, tuple[str, str]] = {
         "Predictability gives others control over you; deliberate unpredictability keeps them off-balance and cautious.",
     ),
     18: (
-        "Do Not Build Fortresses to Protect Yourself — Isolation Is Dangerous",
+        "Do Not Build Fortresses to Protect Yourself: Isolation Is Dangerous",
         "Fortresses cut you off from intelligence and allies; stay in the crowd, circulate, find safety in numbers.",
     ),
     19: (
-        "Know Who You're Dealing With — Do Not Offend the Wrong Person",
+        "Know Who You're Dealing With: Do Not Offend the Wrong Person",
         "Some people are disproportionately dangerous; assess the landscape before you act or speak.",
     ),
     20: (
@@ -82,7 +82,7 @@ LAWS_OF_POWER: dict[int, tuple[str, str]] = {
         "Independence is power; the moment you commit, you lose leverage. Stay above the fray, courted by all sides.",
     ),
     21: (
-        "Play a Sucker to Catch a Sucker — Seem Dumber Than Your Mark",
+        "Play a Sucker to Catch a Sucker: Seem Dumber Than Your Mark",
         "Make your victims feel smart; they will never suspect they are being manipulated.",
     ),
     22: (
@@ -107,7 +107,7 @@ LAWS_OF_POWER: dict[int, tuple[str, str]] = {
     ),
     27: (
         "Play on People's Need to Believe to Create a Cultlike Following",
-        "Offer a cause, a promise of salvation; people crave belief — give them a vague, all-encompassing vision to follow.",
+        "Offer a cause, a promise of salvation; people crave belief: give them a vague, all-encompassing vision to follow.",
     ),
     28: (
         "Enter Action with Boldness",
@@ -131,7 +131,7 @@ LAWS_OF_POWER: dict[int, tuple[str, str]] = {
     ),
     33: (
         "Discover Each Man's Thumbscrew",
-        "Everyone has a weakness — an insecurity, an uncontrollable emotion, a need; find it and you own the lever.",
+        "Everyone has a weakness: an insecurity, an uncontrollable emotion, a need; find it and you own the lever.",
     ),
     34: (
         "Be Royal in Your Own Fashion: Act Like a King to Be Treated Like One",
@@ -167,7 +167,7 @@ LAWS_OF_POWER: dict[int, tuple[str, str]] = {
     ),
     42: (
         "Strike the Shepherd and the Sheep Will Scatter",
-        "Identify the source of trouble — the leader, the instigator — and neutralize them; the group dissolves without its anchor.",
+        "Identify the source of trouble: the leader, the instigator: and neutralize them; the group dissolves without its anchor.",
     ),
     43: (
         "Work on the Hearts and Minds of Others",
@@ -191,7 +191,7 @@ LAWS_OF_POWER: dict[int, tuple[str, str]] = {
     ),
     48: (
         "Assume Formlessness",
-        "Rigidity makes you a fixed target; fluidity lets you adapt, evade, and survive. Be water — shapeless, unpredictable, unstoppable.",
+        "Rigidity makes you a fixed target; fluidity lets you adapt, evade, and survive. Be water: shapeless, unpredictable, unstoppable.",
     ),
 }
 
@@ -220,9 +220,9 @@ def format_law_constraint(law_num: int) -> str:
         return ""
     title, principle = entry
     return (
-        f"48 LAWS ANCHOR — HARD CONSTRAINT:\n"
+        f"48 LAWS ANCHOR - HARD CONSTRAINT:\n"
         f"- This episode is Law {law_num}: \"{title}\".\n"
         f"- Core principle: {principle}\n"
-        f"- The story MUST embody this specific law — do NOT confuse it with any other law.\n"
+        f"- The story MUST embody this specific law - do NOT confuse it with any other law.\n"
         f"- The final payoff MUST explicitly demonstrate this law's mechanism in action."
     )

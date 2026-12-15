@@ -59,6 +59,50 @@ export const SET_ANCHORS: Record<string, Record<string, Vec3>> = {
   },
 };
 
+export type InteriorBounds = { min: Vec3; max: Vec3 };
+
+/** Clamp the Remotion camera strictly inside each room's interior so it can never sit behind a
+ * wall, window, or prop mesh. Bounds are inset from wall/window/ceiling/floor geometry so the
+ * camera keeps clear line-of-sight to the actors. */
+export const SET_INTERIOR_BOUNDS: Record<string, InteriorBounds> = {
+  office_interior: {
+    min: [-10.0, 0.7, -5.6],
+    max: [11.5, 5.9, 15.0],
+  },
+  indian_street_view: {
+    min: [-14.5, 0.4, -16.0],
+    max: [14.5, 6.2, 16.0],
+  },
+  lab_interior: {
+    min: [-9.0, 0.7, -5.6],
+    max: [9.0, 8.6, 5.0],
+  },
+  town_river: {
+    min: [-40.0, -1.0, -40.0],
+    max: [40.0, 10.0, 40.0],
+  },
+  city_street: {
+    min: [-14.0, 0.4, -14.0],
+    max: [14.0, 10.0, 14.0],
+  },
+  park_hill: {
+    min: [-20.0, 0.4, -32.0],
+    max: [20.0, 10.0, 32.0],
+  },
+  stage_plaza: {
+    min: [-20.0, 0.4, -14.0],
+    max: [20.0, 10.0, 6.0],
+  },
+};
+
+export function clampVec3(v: Vec3, bounds: InteriorBounds): Vec3 {
+  return [
+    Math.max(bounds.min[0], Math.min(bounds.max[0], v[0])),
+    Math.max(bounds.min[1], Math.min(bounds.max[1], v[1])),
+    Math.max(bounds.min[2], Math.min(bounds.max[2], v[2])),
+  ];
+}
+
 function lam(map: THREE.Texture | null, color = "#ffffff", liftK = 1): THREE.MeshLambertMaterial {
   const m = new THREE.MeshLambertMaterial({ color, map });
   return twoTone(m, liftK);

@@ -49,6 +49,17 @@ ChannelId = Literal["chupchaap", "deadlock", "chitraverse", "clipper"]
 TtsEngine = Literal["auto", "edge", "edge-tts", "elevenlabs", "sarvam", "google_ai_studio"]
 AspectRatio = Literal["9:16", "16:9", "1:1"]
 
+# Opt-in pause trimming for uploaded voiceovers. Deliberately conservative: only near-silence
+# below -55dB lasting longer than 0.80s is collapsed (to 0.55s), so soft/whispered speech and
+# dramatic beats survive. Never applied unless the caller explicitly asks for it.
+CUSTOM_VO_TRIM_FILTER = (
+    "silenceremove=start_periods=1:start_duration=0.20:start_silence=0.20:start_threshold=-55dB:"
+    "stop_periods=-1:stop_duration=0.80:stop_threshold=-55dB:stop_silence=0.55,"
+    "areverse,"
+    "silenceremove=start_periods=1:start_duration=0.20:start_silence=0.20:start_threshold=-55dB,"
+    "areverse"
+)
+
 
 def _aspect_from(req: Any, fallback: str = "9:16") -> str:
     """Resolve aspect_ratio (new) over legacy aspect, defaulting to 9:16 Shorts."""
@@ -350,6 +361,11 @@ def _normalize_scenes(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         item.setdefault("prompt", "")
         item.setdefault("visual_description", "")
         item.setdefault("setId", "")
+        # Sanitize all free-text fields: strip {..} placeholders, speaker/markup prefixes,
+        # and stray Devanagari so Layer 01 Romanized Hinglish never leaks into downstream renders.
+        item["voiceover"] = story.sanitize_romanized_line(item.get("voiceover") or "")
+        item["chapter"] = story.sanitize_romanized_line(item.get("chapter") or "")
+        item["prompt"] = story.sanitize_romanized_line(item.get("prompt") or "")
         try:
             item["duration"] = max(1.0, float(item.get("duration") or 6.0))
         except (TypeError, ValueError):
@@ -1091,20 +1107,57 @@ def api_import_script(job_id: str, req: RawScriptRequest):
     
     # If raw_script is provided, parse it into scenes
     if req.raw_script and req.raw_script.strip():
-        # Simple parsing: split by lines, each line becomes a scene
         lines = [line.strip() for line in req.raw_script.strip().split("\n") if line.strip()]
         scenes = []
+        total = len(lines)
         for i, line in enumerate(lines):
+            speaker = "narrator"
+            voiceover = line
+            # [Speaker] line format
+            m = re.match(r"^\[([^\]]+)\]\s*(.*)$", line, flags=re.I)
+            if m:
+                sp_id, _disp = story._map_speaker_name(m.group(1))
+                speaker = sp_id
+                voiceover = (m.group(2) or "").strip() or line
+            else:
+                # Speaker: line format
+                m = re.match(r"^([A-Za-z][A-Za-z0-9_ ]{0,24}):\s*(.*)$", line, flags=re.I)
+                if m:
+                    sp_id, _disp = story._map_speaker_name(m.group(1))
+                    speaker = sp_id
+                    voiceover = (m.group(2) or "").strip() or line
+            # Sanitize: strip placeholders, markup prefixes, stray Devanagari
+            voiceover = story.sanitize_romanized_line(voiceover)
+            if not voiceover:
+                voiceover = story.sanitize_romanized_line(line)
+            # Sensible beat label (avoid generic "SCENE N" template)
+            if i == 0:
+                chapter = "Opening Hook"
+            elif i == total - 1:
+                chapter = "Final Payoff"
+            else:
+                chapter = f"Beat {i + 1}"
+            # Smart default expr/action by speaker
+            if speaker == "boss":
+                expr, action = "angry", "point"
+            elif speaker == "bunty":
+                expr, action = "smug", "talk"
+            elif speaker == "coworker":
+                expr, action = "worried", "talk"
+            else:
+                expr, action = "deadpan", "talk"
+            duration = story.estimate_shot_duration(voiceover)
             scenes.append({
-                "chapter": f"SCENE {i+1}",
-                "speaker": "narrator",
-                "voiceover": line,
-                "expr": "neutral",
-                "action": "talk",
+                "chapter": chapter,
+                "speaker": speaker,
+                "voiceover": voiceover,
+                "expr": expr,
+                "action": action,
                 "light": "day",
-                "prompt": "",
-                "duration": 5.0,
+                "prompt": f"{speaker.title()} speaks expressively inside the office set.",
+                "duration": duration,
             })
+        scenes = _normalize_scenes(scenes)
         script = {
             "title": job.get("title") or "Imported Script",
             "description": "",
@@ -1139,7 +1192,7 @@ def api_import_script(job_id: str, req: RawScriptRequest):
 
 @router.get("/studio/jobs/{job_id}/tts-script")
 @router.get("/jobs/{job_id}/tts-script")
-def api_job_tts_script(job_id: str, refresh: bool = False):
+def api_job_tts_script(job_id: str, refresh: bool = False, max_speakers: int | None = None):
     """Layer 02 on-demand Hinglish -> Devanagari+English TTS export (cached in the job folder)."""
     job = job_store.get(job_id)
     if not job:
@@ -1163,6 +1216,7 @@ def api_job_tts_script(job_id: str, refresh: bool = False):
         job_id=job_id,
         job_dir=Path(job["dir"]),
         refresh=refresh,
+        max_speakers=max_speakers,
     )
 
 
@@ -1331,9 +1385,14 @@ async def api_layer2_upload_vo(
     job_id: str,
     request: Request,
     file: UploadFile = File(...),
-    trim_pauses: bool = Form(True),
+    trim_pauses: bool = Form(False),
 ):
-    """Upload a custom master VO (.mp3/.wav/.m4a), optionally trim pauses, transcode to 48kHz voice_master.wav, and align words.json."""
+    """Upload a custom master VO (.mp3/.wav/.m4a), optionally trim pauses, transcode to 48kHz voice_master.wav, and align words.json.
+
+    Pause trimming is OFF by default: a narrated master keeps its dramatic pauses and whispered
+    outros verbatim. When explicitly requested it uses a conservative gate that only collapses
+    near-silence (< -55dB for > 0.80s), so quiet speech is never stripped.
+    """
     q_trim = request.query_params.get("trim_pauses")
     if q_trim is not None:
         trim_pauses = q_trim.strip().lower() not in ("0", "false", "no", "off")
@@ -1365,16 +1424,9 @@ async def api_layer2_upload_vo(
         tmp_raw.write_bytes(raw_bytes)
         did_trim = False
         if trim_pauses:
-            af_trim = (
-                "silenceremove=start_periods=1:start_duration=0.04:start_silence=0.12:start_threshold=-42dB:"
-                "stop_periods=-1:stop_duration=0.30:stop_threshold=-42dB:stop_silence=0.22,"
-                "areverse,"
-                "silenceremove=start_periods=1:start_duration=0.04:start_silence=0.12:start_threshold=-42dB,"
-                "areverse"
-            )
             conv_trim = run_ffmpeg([
                 "-i", str(tmp_raw),
-                "-af", af_trim,
+                "-af", CUSTOM_VO_TRIM_FILTER,
                 "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(master_wav),
             ])
             if conv_trim.returncode == 0 and master_wav.is_file() and float(probe(master_wav).get("duration") or 0.0) >= 0.4:
@@ -1416,7 +1468,7 @@ async def api_layer2_upload_vo(
         try:
             ep = json.loads(ep_file.read_text(encoding="utf-8")) if ep_file.is_file() else dict(job["blueprint"])
             ep = remotion_renderer.sync_episode_to_voiceovers(
-                ep, voiceovers, total_dur, aligner=align_engine,
+                ep, voiceovers, total_dur, aligner=align_engine, words=words,
             )
             remotion_renderer.save_episode_blueprint(
                 ep, words, jdir, master_wav=str(master_wav),
@@ -1487,7 +1539,9 @@ async def api_job_scene_audio_upload(
         if ep_file.is_file() or (isinstance(job.get("blueprint"), dict) and job["blueprint"].get("shots")):
             try:
                 ep = json.loads(ep_file.read_text(encoding="utf-8")) if ep_file.is_file() else dict(job["blueprint"])
-                ep = remotion_renderer.sync_episode_to_voiceovers(ep, result["voiceovers"], float(result["duration"]))
+                ep = remotion_renderer.sync_episode_to_voiceovers(
+                    ep, result["voiceovers"], float(result["duration"]), words=result["words"],
+                )
                 remotion_renderer.save_episode_blueprint(ep, result["words"], jdir, master_wav=str(Path(result["master_wav"])))
                 job["blueprint"] = ep
             except Exception:

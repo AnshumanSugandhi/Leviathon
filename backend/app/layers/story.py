@@ -71,7 +71,7 @@ def script_style_prompt_block(script_style: str | None = None, channel_id: str |
 
 format_script_style_block = script_style_prompt_block
 
-_ANCHOR_LABEL_RE = re.compile(r"\b(law|day|ep|episode)\b\s*#?\s*(\d{1,4})|(लॉ|दिन|एपिसोड)\s*#?\s*(\d{1,4})", flags=re.I)
+_ANCHOR_LABEL_RE = re.compile(r"\b(law|day|ep|episode)\b\s*#?\s*(\d{1,4})", flags=re.I)
 
 
 def _episode_anchor_label(*texts: Any) -> str | None:
@@ -79,12 +79,10 @@ def _episode_anchor_label(*texts: Any) -> str | None:
     m = _ANCHOR_LABEL_RE.search(joined)
     if not m:
         return None
-    if m.group(1):
-        label = m.group(1).title()
-        if label == "Ep":
-            label = "Ep"
-        return f"{label} {m.group(2)}"
-    return f"{m.group(3)} {m.group(4)}"
+    label = m.group(1).title()
+    if label == "Ep":
+        label = "Ep"
+    return f"{label} {m.group(2)}"
 
 
 def _anchor_present(text: str, episode_number: int | None) -> bool:
@@ -175,6 +173,7 @@ def _clean_voiceover(text: str) -> str:
     out = strip_ai_slop(text)
     _, out = _extract_speaker_prefix(out)
     out = strip_ai_slop(out)
+    out = sanitize_romanized_line(out)
     if len(out) >= 2 and out[0] == out[-1] and out[0] in ('"', "'"):
         out = out[1:-1].strip()
     return out
@@ -211,6 +210,40 @@ def strip_ai_slop(text: str) -> str:
         out = re.sub(r"\b" + re.escape(cliche) + r"\b", "", out, flags=re.I)
     out = re.sub(r"\s+([,.!?])", r"\1", out)
     out = re.sub(r",\s*,+", ", ", out)
+    out = re.sub(r"\s+", " ", out).strip(" ,")
+    if len(out) >= 2 and out[0] == out[-1] and out[0] in ('"', "'"):
+        out = out[1:-1].strip()
+    return out
+
+
+_BRACE_PLACEHOLDER_RE = re.compile(r"\{[^}]*\}")
+_SPEAKER_MARKUP_RE = re.compile(
+    r"^(?:\[[^\]]+\]\s*|<[^>]+>\s*|[A-Za-z][A-Za-z0-9_ ]{0,24}:\s*)",
+    flags=re.I,
+)
+_DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+
+
+def sanitize_romanized_line(text: str) -> str:
+    """Strip unresolved ``{...}`` placeholders, speaker/markup prefixes and stray Devanagari.
+
+    The result is safe Romanized-Hinglish (Latin script) text for Layer 01 storyboards and
+    on-screen Romanized captions. Never returns a literal ``{next_num}`` or any brace token.
+    """
+    if not text:
+        return ""
+    out = str(text)
+    # (a) unresolved { ... } placeholders
+    out = _BRACE_PLACEHOLDER_RE.sub("", out)
+    # (b) ALL speaker/markup prefixes: Name:, [Boss], <Speaker1>, <Scene> (repeat to catch nesting)
+    for _ in range(5):
+        m = _SPEAKER_MARKUP_RE.match(out)
+        if not m:
+            break
+        out = out[m.end():]
+    # (c) stray Devanagari characters
+    out = _DEVANAGARI_RE.sub("", out)
+    out = re.sub(r"\s+([,.!?])", r"\1", out)
     out = re.sub(r"\s+", " ", out).strip(" ,")
     if len(out) >= 2 and out[0] == out[-1] and out[0] in ('"', "'"):
         out = out[1:-1].strip()
@@ -296,13 +329,13 @@ def generate_storyboard(
             "SERIES LAW ANCHOR & CTA — HARD CONSTRAINTS:\n"
             f"- Episode anchor parsed from the topic: {anchor_text} (episode_number={cta_info['episode_number']}). "
             f'The final-scene PAYOFF must explicitly name "{anchor_text}" verbatim.\n'
-            f"- The FINAL scene voiceover MUST end with this exact resolved CTA line: \"{cta_info['resolved_cta']}\" ({{next_num}}={cta_info['next_number']})."
+            f"- The FINAL scene voiceover MUST end with this exact resolved CTA line: \"{cta_info['resolved_cta']}\" (next episode {cta_info['next_number']})."
         )
     else:
         series_block = (
             "SERIES LAW ANCHOR & CTA:\n"
-            f"- No Law/Day/Ep number was parsed from the topic. CTA template for this channel: \"{cta_info['cta_template']}\". "
-            "Do NOT print a literal {next_num} placeholder in any spoken line."
+            f"- No Law/Day/Ep number was parsed from the topic. CTA template for this channel: \"{cta_info['resolved_cta']}\". "
+            "Do NOT print any unresolved placeholder in any spoken line."
         )
     skill_block = compose_layer_instructions(skill_ids or ["cartoon_3d_short", "hook_writer", "ig_reel"], layer="story")
     cast_lines = ""
@@ -361,7 +394,6 @@ Return ONE JSON object:
   "thumbnail_prompt": "...",
   "thumbnail_text": "3-5 UPPERCASE PUNCHY WORDS",
   "scenes": [
-    /* REQUIRED: EXACTLY {scenes} scene objects (Scene 1 through Scene {scenes}) — NEVER return only 1 scene */
     {{
       "chapter": "SCENE 1 HOOK",
       "prompt": "15-25 word English visual action naming who is talking to whom",
@@ -384,7 +416,6 @@ Return ONE JSON object:
       "light": "day|golden|night",
       "duration": 5.0
     }}
-    /* ... continue with Scene 3 through Scene {scenes} so scenes[] has ALL {scenes} objects */
   ]
 }}
 """
