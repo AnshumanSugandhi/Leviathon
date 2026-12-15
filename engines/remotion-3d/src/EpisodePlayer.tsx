@@ -42,6 +42,7 @@ import { resolveGradeParams } from "./grade";
 import { TONE, CHAR } from "./shade";
 import { RoundfolkActor } from "./roundfolk";
 import { SpriteProp } from "./SpriteProp";
+import { buildHeroProp } from "./heroProps";
 import type {
   EpisodeProps,
   ShotSpec,
@@ -1503,21 +1504,28 @@ function computeShotSceneState(
     actorPlacements[1].position[2] -= 1.5;
   }
 
-  // lookAt target: the active shot.speaker's chest/head position (feet-level anchor + head offset).
-  let speakerLookAtTarget: Vec3 | undefined;
-  if (speakerCastId) {
-    const speaker = actorPlacements.find((p) => p.actor.cast_id.toLowerCase() === speakerCastId.toLowerCase());
-    if (speaker) {
-      speakerLookAtTarget = speaker.position as Vec3;
-    }
-  }
-
+  // Midpoint of all actors (feet-level anchors). Used to centre the camera on the group so no
+  // actor is sliced at the screen edge, and to keep the camera looking into the room (never at a
+  // blank wall/window or behind the actors).
   const sum = actorPlacements.reduce(
     (acc, p) => [acc[0] + p.position[0], acc[1] + p.position[1], acc[2] + p.position[2]] as Vec3,
     [0, 0, 0] as Vec3,
   );
   const n = Math.max(1, actorPlacements.length);
   const focus: Vec3 = [sum[0] / n, sum[1] / n, sum[2] / n];
+
+  // lookAt target: centre on the midpoint of all actors for two-shots/multi-actor shots so neither
+  // actor is cropped at the left/right edge; for solos, look at the speaking actor.
+  let speakerLookAtTarget: Vec3 | undefined;
+  if (speakerCastId && actorPlacements.length === 1) {
+    const speaker = actorPlacements.find((p) => p.actor.cast_id.toLowerCase() === speakerCastId.toLowerCase());
+    if (speaker) {
+      speakerLookAtTarget = speaker.position as Vec3;
+    }
+  }
+  if (!speakerLookAtTarget && actorPlacements.length > 1) {
+    speakerLookAtTarget = focus as Vec3;
+  }
 
   const baseRig = computeCameraRig(shot.camera_preset, focus, t, kickX, bounds, speakerLookAtTarget, shotIndex, localFrame);
   let rig = baseRig;
@@ -1532,12 +1540,15 @@ function computeShotSceneState(
   }
 
   if (actorPlacements.length > 1) {
+    // Frame the whole group in the middle third: keep the furthest actor within ~45% of the
+    // screen half-width so neither Bunty nor Boss is sliced at the left/right edge. Pull the
+    // camera back (increase dz) when the current distance is too tight.
     const maxDx = Math.max(
-      ...actorPlacements.map((p) => Math.abs(p.position[0] - focus[0]) + 0.55),
+      ...actorPlacements.map((p) => Math.abs(p.position[0] - focus[0]) + 0.85),
     );
     const tanHalfH = Math.tan((baseRig.fov * Math.PI) / 360) * frameAspect;
     const curDz = Math.max(1.0, baseRig.pos[2] - focus[2]);
-    const neededDz = Math.min(15.5, maxDx / Math.max(0.12, 0.78 * tanHalfH));
+    const neededDz = Math.min(15.5, maxDx / Math.max(0.12, 0.50 * tanHalfH));
     if (neededDz > curDz) {
       rig = {
         ...baseRig,
@@ -1900,6 +1911,32 @@ const WorldStage: React.FC<WorldStageProps> = ({
     });
   }, [shot.id, effectiveSetId, cast]);
 
+  // Sprint 2: build the hero prop once per shot — keyed on shot id + serialized spec,
+  // NEVER on frame — so the 3D mesh/textures are built once and animated imperatively.
+  const heroProp = useMemo(() => buildHeroProp(shot.hero_prop ?? undefined), [
+    shot.id,
+    JSON.stringify(shot.hero_prop),
+  ]);
+
+  const prevHeroPropRef = useRef<ReturnType<typeof buildHeroProp> | null>(null);
+
+  // Call update every frame (imperative animation; localFrame changes each tick).
+  useEffect(() => {
+    if (heroProp) heroProp.update(localFrame, fps);
+  }, [localFrame, fps, heroProp]);
+
+  // Dispose the previous hero prop when the shot/spec changes.
+  useEffect(() => {
+    const prev = prevHeroPropRef.current;
+    prevHeroPropRef.current = heroProp ?? null;
+    if (prev) prev.dispose();
+  }, [heroProp]);
+
+  // Dispose any remaining hero prop on unmount.
+  useEffect(() => () => {
+    if (prevHeroPropRef.current) prevHeroPropRef.current.dispose();
+  }, []);
+
   const disposePropGroup = (group: THREE.Group) => {
     group.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
@@ -2003,6 +2040,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
       ) : setGroup ? (
         <primitive object={setGroup} />
       ) : null}
+      {heroProp && <primitive key="hero-prop" object={heroProp.group} />}
       {propPlacements.map((placement) =>
         placement.kind === "sprite" ? (
           <SpriteProp

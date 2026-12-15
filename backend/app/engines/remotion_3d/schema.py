@@ -62,6 +62,21 @@ MAX_CARD_BODY_LEN = 220
 MAX_CARD_BADGE_LEN = 40
 MAX_CARD_ACCENT_LEN = 16
 
+# Sprint 2: parametric 3D hero prop types.
+HERO_PROP_TYPES = ("smartphone", "document_slab", "impact_blocks", "clock_pie", "cash_tube")
+MAX_HERO_PROP_TITLE_LEN = 48
+MAX_HERO_PROP_VALUE_LEN = 48
+MAX_HERO_PROP_SUBTITLE_LEN = 48
+MAX_HERO_PROP_ACCENT_LEN = 16
+HERO_PROP_PROGRESS_MIN = 0.0
+HERO_PROP_PROGRESS_MAX = 1.0
+HERO_PROP_COUNT_MIN = 1
+HERO_PROP_COUNT_MAX = 8
+HERO_PROP_SCALE_MIN = 0.4
+HERO_PROP_SCALE_MAX = 2.5
+DEFAULT_HERO_PROP_COUNT = 4
+DEFAULT_HERO_PROP_SCALE = 1.0
+
 
 def get_available_props() -> list[str]:
     """Return built-in procedural keys plus custom GLBs and 2D sprites in public/props/."""
@@ -151,6 +166,63 @@ def normalize_ui_card(raw: Any) -> dict[str, Any] | None:
     return card
 
 
+def normalize_hero_prop(raw: Any) -> dict[str, Any] | None:
+    """Validate and clamp a Sprint-2 hero prop spec.
+
+    Returns None when absent or invalid so shots without a hero prop stay fully
+    backward compatible. Clamps ``progress`` to [0, 1], ``count`` to [1, 8] and
+    ``scale`` to [0.4, 2.5], and truncates text fields.
+    """
+    if not isinstance(raw, dict):
+        return None
+    prop_type = str(raw.get("type") or "").strip().lower()
+    if prop_type not in HERO_PROP_TYPES:
+        return None
+    title = str(raw.get("title") or "").strip()[:MAX_HERO_PROP_TITLE_LEN]
+    value = str(raw.get("value") or "").strip()[:MAX_HERO_PROP_VALUE_LEN]
+    subtitle = str(raw.get("subtitle") or "").strip()[:MAX_HERO_PROP_SUBTITLE_LEN]
+    accent = str(raw.get("accent") or "").strip()[:MAX_HERO_PROP_ACCENT_LEN]
+    try:
+        progress = float(raw.get("progress", 0.0))
+    except (TypeError, ValueError):
+        progress = 0.0
+    progress = max(HERO_PROP_PROGRESS_MIN, min(HERO_PROP_PROGRESS_MAX, progress))
+    try:
+        count = int(raw.get("count", DEFAULT_HERO_PROP_COUNT))
+    except (TypeError, ValueError):
+        count = DEFAULT_HERO_PROP_COUNT
+    count = max(HERO_PROP_COUNT_MIN, min(HERO_PROP_COUNT_MAX, count))
+    try:
+        scale = float(raw.get("scale", DEFAULT_HERO_PROP_SCALE))
+    except (TypeError, ValueError):
+        scale = DEFAULT_HERO_PROP_SCALE
+    scale = max(HERO_PROP_SCALE_MIN, min(HERO_PROP_SCALE_MAX, scale))
+    position = raw.get("position")
+    pos: list[float] | None = None
+    if isinstance(position, (list, tuple)) and len(position) == 3:
+        try:
+            pos = [float(position[0]), float(position[1]), float(position[2])]
+        except (TypeError, ValueError):
+            pos = None
+    out: dict[str, Any] = {
+        "type": prop_type,
+        "progress": progress,
+        "count": count,
+        "scale": scale,
+    }
+    if title:
+        out["title"] = title
+    if value:
+        out["value"] = value
+    if subtitle:
+        out["subtitle"] = subtitle
+    if accent:
+        out["accent"] = accent
+    if pos is not None:
+        out["position"] = pos
+    return out
+
+
 def normalize_blueprint_shot_text(blueprint: Any) -> dict[str, Any]:
     """Return a blueprint copy with every shot's kinetic text fields normalized."""
     if not isinstance(blueprint, dict):
@@ -223,6 +295,7 @@ ASSET_CATALOG = {
     "text_positions": list(TEXT_POSITIONS),
     "camera_moves": list(CAMERA_MOVES),
     "card_variants": list(CARD_VARIANTS),
+    "hero_prop_types": list(HERO_PROP_TYPES),
     "expressions": [
         "neutral", "smug", "proud", "curious", "worried", "nervous", "scared",
         "shocked", "panicked", "deadpan", "happy", "angry", "stern",
@@ -404,6 +477,22 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
                             "accent": {"type": "STRING"},
                         },
                         "required": ["variant", "title", "body"],
+                    },
+                    "hero_prop": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {
+                            "type": {"type": "STRING", "enum": ["smartphone", "document_slab", "impact_blocks", "clock_pie", "cash_tube"]},
+                            "title": {"type": "STRING"},
+                            "value": {"type": "STRING"},
+                            "subtitle": {"type": "STRING"},
+                            "accent": {"type": "STRING"},
+                            "progress": {"type": "NUMBER"},
+                            "count": {"type": "INTEGER"},
+                            "position": {"type": "ARRAY", "items": {"type": "NUMBER"}, "minItems": 3, "maxItems": 3},
+                            "scale": {"type": "NUMBER"},
+                        },
+                        "required": ["type"],
                     },
                 },
                 "required": ["id", "start_sec", "end_sec", "light", "camera_preset", "actors"],
@@ -1781,6 +1870,9 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         camera_move = normalize_camera_move(s.get("camera_move"))
         ui_card = normalize_ui_card(s.get("ui_card"))
 
+        # Sprint 2: parametric 3D hero prop (optional, backward compatible).
+        hero_prop = normalize_hero_prop(s.get("hero_prop"))
+
         kinetic_text = (
             normalize_shot_text_fields()
             if reused_src
@@ -1815,6 +1907,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "scene_direction": scene_direction,
             "camera_move": camera_move,
             "ui_card": ui_card,
+            "hero_prop": hero_prop,
             **kinetic_text,
             "_win_voiceover": (str(part.get("dialogue") or "") if part is not None else (str(win.get("voiceover") or "").strip() if win is not None else None)),
         })
@@ -1836,7 +1929,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "actors": [{"cast_id": cast[0]["id"], "anchor": ASSET_CATALOG["sets"][default_set]["anchors"][0],
                         "expression": "neutral", "action": "talk", "actions": ["talk"], "facing": "camera"}],
             "sfx": [], "beat_note": "Fallback shot", "hud_badge": None, "visual_insert": None, "scene_direction": None,
-            "camera_move": DEFAULT_CAMERA_MOVE, "ui_card": None,
+            "camera_move": DEFAULT_CAMERA_MOVE, "ui_card": None, "hero_prop": None,
             **normalize_shot_text_fields(),
             "_win_voiceover": None,
         }]

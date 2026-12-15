@@ -1,3 +1,5 @@
+import * as THREE from "three";
+
 export interface WordTiming {
   w: string;
   s: number;
@@ -72,6 +74,32 @@ export interface CardSpec {
   body: string;
   badge?: string;
   accent?: string;
+}
+
+/** Sprint 2: parametric canvas-textured 3D hero props rendered as 3D hero objects in shots. */
+export type HeroPropType =
+  | "smartphone"
+  | "document_slab"
+  | "impact_blocks"
+  | "clock_pie"
+  | "cash_tube";
+
+export interface HeroPropSpec {
+  type: HeroPropType;
+  title?: string;
+  value?: string;
+  subtitle?: string;
+  accent?: string;
+  progress?: number;
+  count?: number;
+  position?: [number, number, number];
+  scale?: number;
+}
+
+export interface HeroProp {
+  group: THREE.Group;
+  update(localFrame: number, fps: number): void;
+  dispose(): void;
 }
 
 export interface HudStatusPill {
@@ -163,6 +191,8 @@ export interface ShotSpec {
   camera_move?: CameraMove | string;
   /** Sprint 1: top-half floating proof card (chat / email / law). Renders in the upper third of 9:16. */
   ui_card?: CardSpec | null;
+  /** Sprint 2: parametric canvas-textured 3D hero prop rendered as a mid-foreground 3D object. */
+  hero_prop?: HeroPropSpec | null;
 }
 
 export type Shot = ShotSpec;
