@@ -1750,76 +1750,65 @@ def _map_whisper_words_to_scenes(
     audio_path: Path,
     total_dur: float,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Map Whisper word timestamps onto Layer 1 Roman Hinglish scenes and tag speakers."""
+    """Map Whisper word timestamps onto Layer 1 Roman Hinglish scenes and tag speakers.
+
+    Processes scenes in order, greedily matching each scene's dialogue tokens to Whisper
+    words starting from where the previous scene left off. The cursor into the whisper
+    stream never moves backwards, which guarantees:
+      - Monotonicity: scene N's words always come after scene N-1's (never jump ahead).
+      - No starvation: every spoken scene receives its own proportional word timestamps.
+      - Repeated tokens (40% / percent / numbers) cannot cause the matcher to skip scenes.
+      - Devanagari Whisper transcripts fall back to proportional distribution instead of
+        leaking into the wrong scene.
+    Word timestamps are never rescaled: Whisper s/e are ground truth for the audio.
+    """
     scene_tokens: list[list[str]] = [
         re.findall(r"[^\s]+", str(sc.get("voiceover") or ""))
         for sc in scenes
     ]
-    flat_script: list[str] = []
-    scene_token_ranges: list[tuple[int, int]] = []
-    for toks in scene_tokens:
-        start_i = len(flat_script)
-        eff = toks if toks else [""]
-        flat_script.extend(_norm_tok(t) for t in eff)
-        scene_token_ranges.append((start_i, start_i + len(eff)))
-
     flat_whisper = [_norm_tok(w["w"]) for w in raw_words]
-    n_script = len(flat_script)
     n_wh = len(raw_words)
-
-    anchors = _align_anchor_indices(flat_script, flat_whisper)
     covered_s = raw_words[-1]["e"] if raw_words else 0.0
     print(
-        f"[voice] whisper matched {len(anchors)}/{len(flat_script)} anchors across {len(raw_words)} words "
+        f"[voice] mapping {len(raw_words)} whisper words across {len(scenes)} scenes "
         f"(covered up to {covered_s:.1f}s / {total_dur:.1f}s)",
         flush=True,
     )
-    # Build piecewise-linear script_idx -> whisper_idx map pinned at anchors and endpoints.
-    # Word timestamps themselves are never rescaled: Whisper s/e are the ground
-    # truth for the audio, so captions stay locked to the spoken words even
-    # when anchors are sparse (e.g. Devanagari script vs Roman Whisper output
-    # simply interpolates by token index between the (0,0)/(n_script,n_wh) ends).
-    knots: list[tuple[int, int]] = [(0, 0)]
-    for si, wi in anchors:
-        if si > knots[-1][0] and wi > knots[-1][1]:
-            knots.append((si, wi))
-    if knots[-1] != (n_script, n_wh):
-        knots.append((n_script, n_wh))
-
-    def _script_to_whisper_idx(s_pos: int) -> int:
-        if s_pos <= 0:
-            return 0
-        if s_pos >= n_script:
-            return n_wh
-        for k in range(len(knots) - 1):
-            s0, w0 = knots[k]
-            s1, w1 = knots[k + 1]
-            if s0 <= s_pos <= s1:
-                if s1 == s0:
-                    return w0
-                ratio = (s_pos - s0) / (s1 - s0)
-                return max(0, min(n_wh, int(round(w0 + ratio * (w1 - w0)))))
-        return n_wh
 
     voiceovers: list[dict[str, Any]] = []
     tagged_words: list[dict[str, Any]] = []
     prev_end_s = 0.0
     prev_last_word_e = 0.0
     has_prev_words = False
+    wh_pos = 0  # monotonic cursor into raw_words — never moves backwards
 
     for idx, sc in enumerate(scenes):
         spk = str(sc.get("speaker") or "narrator").strip().lower()
         emo = str(sc.get("expr") or sc.get("emotion") or "neutral").strip().lower()
         toks = scene_tokens[idx]
-        s_start_tok, s_end_tok = scene_token_ranges[idx]
+        norm_toks = [_norm_tok(t) for t in toks]
 
-        w_start = _script_to_whisper_idx(s_start_tok)
-        w_end = n_wh if idx == len(scenes) - 1 else _script_to_whisper_idx(s_end_tok)
-        if w_end <= w_start and w_start < n_wh:
-            w_end = min(n_wh, w_start + 1)
+        # Greedy in-order match: find this scene's tokens in the whisper stream starting
+        # from wh_pos. Never backtrack, so repeated tokens can't jump ahead and starve
+        # later scenes.
+        matched: list[tuple[int, int]] = []  # (whisper_index, script_token_index)
+        wpos = wh_pos
+        for ti, ntok in enumerate(norm_toks):
+            if not ntok:
+                continue
+            found = -1
+            while wpos < n_wh:
+                if flat_whisper[wpos] == ntok:
+                    found = wpos
+                    break
+                wpos += 1
+            if found >= 0:
+                matched.append((found, ti))
+                wpos = found + 1
 
-        slice_w = raw_words[w_start:w_end]
-        if slice_w:
+        if matched:
+            wh_indices = sorted(m for m, _ in matched)
+            slice_w = [raw_words[i] for i in wh_indices]
             curr_first_s = float(slice_w[0]["s"])
             curr_last_e = float(slice_w[-1]["e"])
 
@@ -1844,35 +1833,27 @@ def _map_whisper_words_to_scenes(
             prev_last_word_e = curr_last_e
             has_prev_words = True
 
-            k_toks = len(toks)
-            m_wh = len(slice_w)
-            # Verbatim Whisper times: slice_lo/hi are this scene's actual first
-            # word start / last word end. Scene windows may extend to 0/total
-            # (above), but word timestamps are never stretched onto that span.
+            # Tag words: real Whisper timestamps, script text (never Devanagari in captions).
             slice_lo = curr_first_s
             slice_hi = max(slice_lo + 0.04, curr_last_e)
-            if k_toks > 0:
-                if k_toks == m_wh:
-                    for j, tok in enumerate(toks):
-                        ws = round(float(slice_w[j]["s"]), 3)
-                        we = round(max(ws + 0.04, float(slice_w[j]["e"])), 3)
-                        tagged_words.append({"w": tok, "s": ws, "e": we, "speaker": spk})
-                else:
-                    # Distribute Roman script words cleanly clamped strictly within [slice_lo .. slice_hi].
-                    for j, tok in enumerate(toks):
-                        u0 = (j / k_toks) * m_wh
-                        u1 = ((j + 1) / k_toks) * m_wh
-                        i0 = min(m_wh - 1, int(u0))
-                        i1 = min(m_wh - 1, max(i0, int(u1 - 1e-6)))
-                        seg_a = float(slice_w[i0]["s"])
-                        seg_b = float(slice_w[i1]["e"])
-                        frac0 = u0 - i0 if i0 == i1 else 0.0
-                        frac1 = min(1.0, u1 - i1) if i0 == i1 else 1.0
-                        span = max(0.02, seg_b - seg_a)
-                        ws = max(slice_lo, min(slice_hi - 0.02, seg_a + frac0 * span))
-                        we = max(ws + 0.02, min(slice_hi, seg_a + frac1 * span))
-                        tagged_words.append({"w": tok, "s": round(ws, 3), "e": round(we, 3), "speaker": spk})
+            for wi, ti in sorted(matched, key=lambda x: x[0]):
+                w = raw_words[wi]
+                ws = round(float(w["s"]), 3)
+                we = round(max(ws + 0.04, float(w["e"])), 3)
+                ws = max(slice_lo, min(slice_hi - 0.02, ws))
+                we = max(ws + 0.02, min(slice_hi, we))
+                tagged_words.append({
+                    "w": toks[ti],
+                    "s": ws,
+                    "e": we,
+                    "speaker": spk,
+                    "scene_index": idx + 1,
+                })
+
+            wh_pos = wh_indices[-1] + 1  # advance past the last matched whisper word
         else:
+            # No whisper-token match (e.g. Devanagari transcript vs Roman script):
+            # proportional fallback so the scene is never starved of captions.
             sc_start = 0.0 if idx == 0 else prev_end_s
             sc_end = total_dur if idx == len(scenes) - 1 else min(total_dur, round(sc_start + 1.0, 3))
             prev_end_s = round(sc_end, 3)

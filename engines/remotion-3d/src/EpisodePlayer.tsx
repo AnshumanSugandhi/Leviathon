@@ -28,6 +28,7 @@ import {
   type Vec3,
   type InteriorBounds,
 } from "./sets";
+import { buildStageArchetype } from "./stageArchetypes";
 import {
   drawActorTexture,
   createActorMaterial,
@@ -57,6 +58,8 @@ import type {
   SceneDirection,
   CameraMove,
   CardSpec,
+  StageConfig,
+  StageArchetypeResult,
 } from "./types";
 import { DEFAULT_CAPTION_CONFIG, DEFAULT_FX_CONFIG } from "./types";
 
@@ -304,6 +307,12 @@ function computeCameraRig(
   // a wall, window, or prop mesh.
   if (bounds) {
     pos = clampVec3(pos, bounds);
+    // Guarantee the camera stays in front of the focus (actors). If the bounds clamp pushed the
+    // camera behind the group, push it back in front so the speaking actor is never occluded by
+    // a wall/desk and the nametag is never projected onto a blank blue window.
+    if (pos[2] < focus[2] + 1.5) {
+      pos[2] = focus[2] + 1.5;
+    }
   }
 
   // lookAt targets the active shot.speaker's actual chest/head coordinates with clear line-of-sight.
@@ -1773,9 +1782,20 @@ const WorldStage: React.FC<WorldStageProps> = ({
   );
 
   const RegistrySet = getSetComponent(effectiveSetId);
+
+  // Sprint 3: build the modular stage once per (shot, stage_config) — keyed on the
+  // serialized config, NEVER on frame — so the geometry/textures are built once and
+  // animated imperatively via update() each frame. When stage_config is absent we
+  // fall back to the legacy set/buildSet path below.
+  const stageConfig: StageConfig | null = shot.stage_config ?? null;
+  const stage = useMemo(() => {
+    if (!stageConfig) return null;
+    return buildStageArchetype(stageConfig);
+  }, [JSON.stringify(stageConfig)]);
+
   const setGroup = useMemo(
-    () => (RegistrySet ? null : buildSet(effectiveSetId, light)),
-    [RegistrySet, effectiveSetId, light],
+    () => (stageConfig || RegistrySet ? null : buildSet(effectiveSetId, light)),
+    [RegistrySet, effectiveSetId, light, stageConfig],
   );
 
   useEffect(() => {
@@ -1808,6 +1828,11 @@ const WorldStage: React.FC<WorldStageProps> = ({
   // Tracks the previously mounted prop mesh groups so they can be disposed on shot change /
   // unmount (geometries/materials are unique clones per prop, safe to dispose).
   const prevPropPlacementsRef = useRef<{ key: string; kind: "mesh"; meshGroup: THREE.Group }[]>([]);
+
+  // Tracks the previously mounted modular stage (or legacy set clone) so it can be disposed
+  // when the shot/stage config changes or the component unmounts — no GPU memory creep across cuts.
+  const prevStageRef = useRef<StageArchetypeResult | null>(null);
+  const prevSetGroupRef = useRef<THREE.Group | null>(null);
 
   const propPlacements = useMemo(() => {
     type PropPlacement =
@@ -1925,6 +1950,11 @@ const WorldStage: React.FC<WorldStageProps> = ({
     if (heroProp) heroProp.update(localFrame, fps);
   }, [localFrame, fps, heroProp]);
 
+  // Sprint 3: drive the modular stage's imperative per-frame animation (localFrame changes each tick).
+  useEffect(() => {
+    if (stage) stage.update(localFrame, fps);
+  }, [localFrame, fps, stage]);
+
   // Dispose the previous hero prop when the shot/spec changes.
   useEffect(() => {
     const prev = prevHeroPropRef.current;
@@ -1967,6 +1997,27 @@ const WorldStage: React.FC<WorldStageProps> = ({
     for (const placement of prevPropPlacementsRef.current) {
       disposePropGroup(placement.meshGroup);
     }
+  }, []);
+
+  // Sprint 3: dispose the outgoing modular stage (or legacy set clone) when the
+  // shot/stage config changes, so geometries/materials/CanvasTextures don't leak
+  // across cuts. Also disposes previous buildSet clones when falling back to legacy sets.
+  useEffect(() => {
+    const prevStage = prevStageRef.current;
+    if (prevStage) prevStage.dispose();
+    prevStageRef.current = stage ?? null;
+
+    const prevSet = prevSetGroupRef.current;
+    if (prevSet) disposePropGroup(prevSet);
+    prevSetGroupRef.current = setGroup ?? null;
+  }, [stage, setGroup]);
+
+  // Dispose any remaining stage / set clone on unmount.
+  useEffect(() => () => {
+    const prevStage = prevStageRef.current;
+    if (prevStage) prevStage.dispose();
+    const prevSet = prevSetGroupRef.current;
+    if (prevSet) disposePropGroup(prevSet);
   }, []);
 
   // Apply camera transform immediately (as well as in useEffect) so shot cuts never render a stale-camera frame.
@@ -2035,7 +2086,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
         intensity={light === "golden" ? 1.1 : light === "night" ? 0.5 : 0.7}
         color={light === "golden" ? "#a5b4fc" : light === "night" ? "#93c5fd" : "#bae6fd"}
       />
-      {RegistrySet ? (
+      {stage ? (
+        <primitive key="modular-stage" object={stage.group} />
+      ) : RegistrySet ? (
         <RegistrySet />
       ) : setGroup ? (
         <primitive object={setGroup} />

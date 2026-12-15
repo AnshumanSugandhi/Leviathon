@@ -84,6 +84,30 @@ export type HeroPropType =
   | "clock_pie"
   | "cash_tube";
 
+/** Sprint 3: modular stage archetypes driven by `stage_config` on a shot. */
+export type StageArchetype =
+  | "reskinnable_room"
+  | "transit_strip"
+  | "iso_minimap"
+  | "metaphor_void";
+
+export type StagePalette = "office" | "courtroom" | "cafe" | "home" | "dark_thriller" | "golden";
+
+export interface StageConfig {
+  archetype: StageArchetype;
+  palette?: StagePalette;
+  accent?: string;
+  wall_text?: string;
+  speed?: number;
+}
+
+/** Result of building a modular stage: the group plus an imperative per-frame update and full dispose. */
+export interface StageArchetypeResult {
+  group: THREE.Group;
+  update(localFrame: number, fps: number): void;
+  dispose(): void;
+}
+
 export interface HeroPropSpec {
   type: HeroPropType;
   title?: string;
@@ -193,6 +217,8 @@ export interface ShotSpec {
   ui_card?: CardSpec | null;
   /** Sprint 2: parametric canvas-textured 3D hero prop rendered as a mid-foreground 3D object. */
   hero_prop?: HeroPropSpec | null;
+  /** Sprint 3: optional modular stage archetype config (reskinnable room, transit strip, iso minimap, metaphor void). */
+  stage_config?: StageConfig | null;
 }
 
 export type Shot = ShotSpec;

@@ -738,14 +738,17 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
     bodyGroup.add(legGroup);
   }
 
-  // 3D Sculpted Torso
+  // 3D Sculpted Torso (inner body layer). Radius shrunk by 0.03 and pulled back in Z so it can
+  // never coplanar-intersect / Z-fight with the outer sweater/shirt/coat detail meshes (which sit
+  // at z = 0.205..0.248). polygonOffset alone did not stop the brown/orange triangle clipping, so
+  // the separation is now geometric.
   const torsoGroup = new THREE.Group();
   torsoGroup.position.y = 0.92 + breathe;
   bodyGroup.add(torsoGroup);
 
-  const torsoGeo = cachedGeometry("CapsuleGeometry|0.275, 0.38, 10, 24", () => new THREE.CapsuleGeometry(0.275, 0.38, 10, 24));
+  const torsoGeo = cachedGeometry("CapsuleGeometry|0.245, 0.38, 10, 24", () => new THREE.CapsuleGeometry(0.245, 0.38, 10, 24));
   const torsoMesh = noink(new THREE.Mesh(torsoGeo, torsoMat));
-  torsoMesh.scale.set(1.06, 1.0, 0.86);
+  torsoMesh.scale.set(1.06, 1.0, 0.72);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   torsoGroup.add(torsoMesh);

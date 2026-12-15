@@ -77,6 +77,21 @@ HERO_PROP_SCALE_MAX = 2.5
 DEFAULT_HERO_PROP_COUNT = 4
 DEFAULT_HERO_PROP_SCALE = 1.0
 
+# Sprint 3: modular stage archetypes driven by `stage_config` on a shot.
+STAGE_ARCHETYPES = (
+    "reskinnable_room",
+    "transit_strip",
+    "iso_minimap",
+    "metaphor_void",
+)
+STAGE_PALETTES = ("office", "courtroom", "cafe", "home", "dark_thriller", "golden")
+DEFAULT_STAGE_PALETTE = "office"
+MAX_STAGE_WALL_TEXT_LEN = 64
+STAGE_SPEED_MIN = 0.0
+STAGE_SPEED_MAX = 3.0
+DEFAULT_STAGE_SPEED = 1.0
+MAX_STAGE_ACCENT_LEN = 16
+
 
 def get_available_props() -> list[str]:
     """Return built-in procedural keys plus custom GLBs and 2D sprites in public/props/."""
@@ -223,6 +238,40 @@ def normalize_hero_prop(raw: Any) -> dict[str, Any] | None:
     return out
 
 
+def normalize_stage_config(raw: Any) -> dict[str, Any] | None:
+    """Validate and clamp a Sprint-3 stage config.
+
+    Returns None when absent or invalid so shots without a stage config stay fully
+    backward compatible. Validates the archetype/palette against the catalog,
+    clamps ``speed`` to [0.0, 3.0], and truncates ``wall_text`` cleanly.
+    """
+    if not isinstance(raw, dict):
+        return None
+    archetype = str(raw.get("archetype") or "").strip().lower()
+    if archetype not in STAGE_ARCHETYPES:
+        return None
+    palette = str(raw.get("palette") or DEFAULT_STAGE_PALETTE).strip().lower()
+    if palette not in STAGE_PALETTES:
+        palette = DEFAULT_STAGE_PALETTE
+    accent = str(raw.get("accent") or "").strip()[:MAX_STAGE_ACCENT_LEN]
+    wall_text = str(raw.get("wall_text") or "").strip()[:MAX_STAGE_WALL_TEXT_LEN]
+    try:
+        speed = float(raw.get("speed", DEFAULT_STAGE_SPEED))
+    except (TypeError, ValueError):
+        speed = DEFAULT_STAGE_SPEED
+    speed = max(STAGE_SPEED_MIN, min(STAGE_SPEED_MAX, speed))
+    out: dict[str, Any] = {
+        "archetype": archetype,
+        "palette": palette,
+        "speed": speed,
+    }
+    if accent:
+        out["accent"] = accent
+    if wall_text:
+        out["wall_text"] = wall_text
+    return out
+
+
 def normalize_blueprint_shot_text(blueprint: Any) -> dict[str, Any]:
     """Return a blueprint copy with every shot's kinetic text fields normalized."""
     if not isinstance(blueprint, dict):
@@ -296,6 +345,8 @@ ASSET_CATALOG = {
     "camera_moves": list(CAMERA_MOVES),
     "card_variants": list(CARD_VARIANTS),
     "hero_prop_types": list(HERO_PROP_TYPES),
+    "stage_archetypes": list(STAGE_ARCHETYPES),
+    "stage_palettes": list(STAGE_PALETTES),
     "expressions": [
         "neutral", "smug", "proud", "curious", "worried", "nervous", "scared",
         "shocked", "panicked", "deadpan", "happy", "angry", "stern",
@@ -493,6 +544,18 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
                             "scale": {"type": "NUMBER"},
                         },
                         "required": ["type"],
+                    },
+                    "stage_config": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {
+                            "archetype": {"type": "STRING", "enum": ["reskinnable_room", "transit_strip", "iso_minimap", "metaphor_void"]},
+                            "palette": {"type": "STRING", "enum": ["office", "courtroom", "cafe", "home", "dark_thriller", "golden"]},
+                            "accent": {"type": "STRING"},
+                            "wall_text": {"type": "STRING"},
+                            "speed": {"type": "NUMBER"},
+                        },
+                        "required": ["archetype"],
                     },
                 },
                 "required": ["id", "start_sec", "end_sec", "light", "camera_preset", "actors"],
@@ -1873,6 +1936,9 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         # Sprint 2: parametric 3D hero prop (optional, backward compatible).
         hero_prop = normalize_hero_prop(s.get("hero_prop"))
 
+        # Sprint 3: modular stage archetype config (optional, backward compatible).
+        stage_config = normalize_stage_config(s.get("stage_config"))
+
         kinetic_text = (
             normalize_shot_text_fields()
             if reused_src
@@ -1908,6 +1974,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "camera_move": camera_move,
             "ui_card": ui_card,
             "hero_prop": hero_prop,
+            "stage_config": stage_config,
             **kinetic_text,
             "_win_voiceover": (str(part.get("dialogue") or "") if part is not None else (str(win.get("voiceover") or "").strip() if win is not None else None)),
         })
@@ -1929,7 +1996,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "actors": [{"cast_id": cast[0]["id"], "anchor": ASSET_CATALOG["sets"][default_set]["anchors"][0],
                         "expression": "neutral", "action": "talk", "actions": ["talk"], "facing": "camera"}],
             "sfx": [], "beat_note": "Fallback shot", "hud_badge": None, "visual_insert": None, "scene_direction": None,
-            "camera_move": DEFAULT_CAMERA_MOVE, "ui_card": None, "hero_prop": None,
+            "camera_move": DEFAULT_CAMERA_MOVE, "ui_card": None, "hero_prop": None, "stage_config": None,
             **normalize_shot_text_fields(),
             "_win_voiceover": None,
         }]

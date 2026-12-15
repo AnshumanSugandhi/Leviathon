@@ -93,6 +93,24 @@ export const SET_INTERIOR_BOUNDS: Record<string, InteriorBounds> = {
     min: [-20.0, 0.4, -14.0],
     max: [20.0, 10.0, 6.0],
   },
+  // Sprint 3: modular stage archetype bounds so computeCameraRig never places
+  // the camera behind walls or floor.
+  reskinnable_room: {
+    min: [-12.0, 0.9, -12.0],
+    max: [12.0, 6.0, 12.0],
+  },
+  transit_strip: {
+    min: [-10.0, 0.1, -40.0],
+    max: [10.0, 8.0, 40.0],
+  },
+  iso_minimap: {
+    min: [-16.0, 0.6, -16.0],
+    max: [16.0, 6.0, 16.0],
+  },
+  metaphor_void: {
+    min: [-18.0, 0.2, -18.0],
+    max: [18.0, 10.0, 18.0],
+  },
 };
 
 export function clampVec3(v: Vec3, bounds: InteriorBounds): Vec3 {

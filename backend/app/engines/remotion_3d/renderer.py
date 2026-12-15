@@ -543,22 +543,22 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
                     or (is_last and start <= _safe_float(w.get("s"), -1.0) <= end)
                 )
             ]
-        candidate_ids = {id(w) for w in candidates}
-        pool = [w for w in pool if id(w) not in candidate_ids]
         inside_expanded = bool(candidates) and all(
             start - 0.15 <= _safe_float(w.get("s"), start) and _safe_float(w.get("e"), start) <= end + 0.15
             for w in candidates
         )
         tokens = str(shot.get("dialogue") or shot.get("voiceover") or "").split()
+        use_candidates = False
+        shot_words: list[dict[str, Any]] = []
         if tokens:
             count_ok = abs(len(candidates) - len(tokens)) <= 0.35 * len(tokens)
             if inside_expanded and count_ok and candidates:
+                use_candidates = True
                 # Subtitles ALWAYS show the Layer 01 Romanized Hinglish wording from the
                 # storyboard shot — Whisper may transcribe Hindi audio in Devanagari, and
                 # its word TEXT must never leak into captions. Keep Whisper timestamps,
                 # replace the text with the shot's own dialogue tokens.
                 if len(candidates) == len(tokens):
-                    shot_words = []
                     for w, tok in zip(candidates, tokens):
                         nw = dict(w)
                         nw["w"] = tok
@@ -577,7 +577,7 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
                 shot_words = _char_weighted_words(tokens, start, end, shot=shot, shot_index=idx)
         elif candidates:
             if inside_expanded:
-                shot_words = []
+                use_candidates = True
                 for w in candidates:
                     nw = dict(w)
                     nw["w"] = sanitize_romanized_line(str(nw.get("w") or ""))
@@ -589,6 +589,12 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
                 )
         else:
             shot_words = []
+
+        # Only drop candidate words from the pool when they are actually consumed,
+        # so a failed count/window check never starves later shots of their words.
+        if use_candidates:
+            candidate_ids = {id(w) for w in candidates}
+            pool = [w for w in pool if id(w) not in candidate_ids]
         out.extend(_clamp_words_to_window(shot_words, start, end))
     if pool and not any_dialogue:
         for w in pool:
