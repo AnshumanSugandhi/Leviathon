@@ -53,6 +53,27 @@ export type PovAction =
   | "reach_out";
 export type SpeakerRole = "partner" | "protagonist" | "radio" | "narrator";
 
+/** Sprint 1: named camera keyframe rigs, interpolated start->end across the shot's [a, b] progress. */
+export type CameraMove =
+  | "static"
+  | "prop_pullback"
+  | "ots_sparring"
+  | "punch_in"
+  | "parallax_track"
+  | "iso_sweep";
+
+/** Sprint 1: top-half floating dark-glass proof cards rendered in the upper third of 9:16. */
+export type CardVariant = "chat" | "email" | "law";
+
+export interface CardSpec {
+  variant: CardVariant;
+  title: string;
+  subtitle?: string;
+  body: string;
+  badge?: string;
+  accent?: string;
+}
+
 export interface HudStatusPill {
   text: string;
   tone: "red" | "amber" | "cyan";
@@ -138,6 +159,10 @@ export interface ShotSpec {
   set_sign_text?: string;
   visual_insert?: VisualInsert;
   scene_direction?: SceneDirection;
+  /** Sprint 1: camera keyframe rig preset; defaults to "static" when omitted. */
+  camera_move?: CameraMove | string;
+  /** Sprint 1: top-half floating proof card (chat / email / law). Renders in the upper third of 9:16. */
+  ui_card?: CardSpec | null;
 }
 
 export type Shot = ShotSpec;

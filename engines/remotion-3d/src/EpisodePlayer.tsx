@@ -54,6 +54,8 @@ import type {
   DirectorScore,
   VisualInsert,
   SceneDirection,
+  CameraMove,
+  CardSpec,
 } from "./types";
 import { DEFAULT_CAPTION_CONFIG, DEFAULT_FX_CONFIG } from "./types";
 
@@ -71,6 +73,18 @@ function anticipateEase(t: number): number {
   }
   const u = (x - 0.08) / 0.92;
   return 1 - Math.pow(1 - u, 3);
+}
+
+/** Cubic ease-in-out: slow start, fast middle, slow settle (used for the camera keyframe rig). */
+function cubicEaseInOut(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+/** Ease-out: fast start, gentle settle. Used for the punch_in 10-frame zoom. */
+function easeOut(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - x, 3);
 }
 
 function hashSeed(str: string): number {
@@ -173,8 +187,11 @@ function computeCameraRig(
   kickX: number,
   bounds?: InteriorBounds,
   lookAtTarget?: Vec3,
+  shotIndex: number = 0,
+  localFrame?: number,
 ): { pos: Vec3; lookAt: Vec3; fov: number } {
   const s = Math.max(-0.04, Math.min(1.04, anticipateEase(t) * 0.65 + smootherstep(t) * 0.35));
+  const ease = cubicEaseInOut(t);
   const [fx, fy, fz] = focus;
   const headY = fy + 1.65;
 
@@ -222,6 +239,56 @@ function computeCameraRig(
       pos = [fx + widePan + kickX, fy + 4.6, fz + 15.5 - s * 1.4];
       lookAt = [fx, fy + 1.8, fz];
       fov = 44;
+      break;
+    }
+    case "prop_pullback": {
+      // Start zoomed tight (z - 2.4, slight pitch down) and dolly back to standard medium framing.
+      const start: Vec3 = [fx, fy + 1.1, fz - 2.4];
+      const end: Vec3 = [fx + kickX * 0.25, fy + 2.2, fz + 7.2];
+      pos = [
+        start[0] + (end[0] - start[0]) * ease,
+        start[1] + (end[1] - start[1]) * ease,
+        start[2] + (end[2] - start[2]) * ease,
+      ];
+      // Slight pitch down at the start (looking just below head height), settling on the head.
+      lookAt = [fx, headY - 0.35 * (1 - ease), fz];
+      fov = 30;
+      break;
+    }
+    case "ots_sparring": {
+      // Over-the-shoulder shot-reverse-shot: alternate +/- 1.15 X angle by shot index so
+      // back-and-forth dialogue cuts between the two shoulders.
+      const side = (shotIndex % 2 === 0 ? -1.15 : 1.15) + kickX * 0.2;
+      pos = [fx + side, headY + 0.35, fz + 5.2 - ease * 0.3];
+      lookAt = [fx, headY, fz];
+      fov = 40;
+      break;
+    }
+    case "punch_in": {
+      // Fast ease-out zoom (z - 1.6) over the first 10 frames onto the speaker's chest/head,
+      // then settling into standard medium framing.
+      const punchFrames = 10;
+      const frames = localFrame !== undefined ? Math.max(0, localFrame) : t * 1000;
+      const zDolly = 1.6 * (1 - easeOut(Math.min(frames, punchFrames) / punchFrames));
+      pos = [fx + kickX, headY + 0.2, fz + 7.2 - zDolly];
+      // Tight FOV while zoomed in, relaxing back to medium as the dolly settles.
+      fov = 34 + 6 * easeOut(Math.min(frames, punchFrames) / punchFrames);
+      break;
+    }
+    case "parallax_track": {
+      // Smooth lateral glide (x from -1.4 to +1.4) across the shot duration.
+      const glideX = -1.4 + 2.8 * ease;
+      pos = [fx + glideX + kickX, fy + 2.2, fz + 7.2];
+      lookAt = [fx, headY, fz];
+      fov = 40;
+      break;
+    }
+    case "iso_sweep": {
+      // Elevated 45-degree diagonal pan (y + 2.2, x sweep) for overview beats.
+      const sweepX = -1.4 + 2.8 * ease;
+      pos = [fx + sweepX + kickX, fy + 2.2 + 2.2, fz + 10.0];
+      lookAt = [fx, fy + 1.0, fz];
+      fov = 46;
       break;
     }
     case "medium_two_shot":
@@ -1370,6 +1437,8 @@ function computeShotSceneState(
   t: number,
   frameAspect: number = 9 / 16,
   speakerCastId?: string,
+  shotIndex: number = 0,
+  localFrame?: number,
 ): {
   actorPlacements: ActorPlacement[];
   focus: Vec3;
@@ -1450,7 +1519,7 @@ function computeShotSceneState(
   const n = Math.max(1, actorPlacements.length);
   const focus: Vec3 = [sum[0] / n, sum[1] / n, sum[2] / n];
 
-  const baseRig = computeCameraRig(shot.camera_preset, focus, t, kickX, bounds, speakerLookAtTarget);
+  const baseRig = computeCameraRig(shot.camera_preset, focus, t, kickX, bounds, speakerLookAtTarget, shotIndex, localFrame);
   let rig = baseRig;
 
   // Apply scene_direction lighting to camera rig
@@ -1499,11 +1568,21 @@ const CharacterLabelsLayer: React.FC<{
   width: number;
   height: number;
   hasTopCard?: boolean;
-}> = ({ shot, cast, t, kickX, localFrame, width, height, hasTopCard = false }) => {
-  // When a top KPI / style overlay card is present, clamp tags below y = 22% so pill never collides.
+  shotIndex?: number;
+}> = ({ shot, cast, t, kickX, localFrame, width, height, hasTopCard = false, shotIndex = 0 }) => {
+  // When a top card (HUD badge, style card, or proof card) is present, clamp tags below y = 22% so it never collides.
   const minTagY = hasTopCard ? Math.round(height * 0.22) + 56 : 76;
   const projected = useMemo(() => {
-    const { actorPlacements, rig } = computeShotSceneState(shot, cast, kickX, t, width / Math.max(1, height));
+    const { actorPlacements, rig } = computeShotSceneState(
+      shot,
+      cast,
+      kickX,
+      t,
+      width / Math.max(1, height),
+      undefined,
+      shotIndex,
+      localFrame,
+    );
     const cam = labelCamera;
     cam.fov = rig.fov;
     cam.aspect = width / Math.max(1, height);
@@ -1645,6 +1724,7 @@ interface WorldStageProps {
   draft: boolean;
   width?: number;
   height?: number;
+  shotIndex?: number;
 }
 
 const WorldStage: React.FC<WorldStageProps> = ({
@@ -1661,6 +1741,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
   draft,
   width = 1080,
   height = 1920,
+  shotIndex = 0,
 }) => {
   const { scene, camera, gl } = useThree();
   const light = shot.light === "night" ? "night" : shot.light === "golden" ? "golden" : "day";
@@ -1676,8 +1757,8 @@ const WorldStage: React.FC<WorldStageProps> = ({
 
   const frameAspect = width / Math.max(1, height);
   const { actorPlacements, focus, rig, sceneDirection, effectiveSetId } = useMemo(
-    () => computeShotSceneState(shot, cast, kickX, t, frameAspect, activeSpeaker),
-    [shot, cast, kickX, t, frameAspect, activeSpeaker],
+    () => computeShotSceneState(shot, cast, kickX, t, frameAspect, activeSpeaker, shotIndex, localFrame),
+    [shot, cast, kickX, t, frameAspect, activeSpeaker, shotIndex, localFrame],
   );
 
   const RegistrySet = getSetComponent(effectiveSetId);
@@ -2059,6 +2140,12 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
     return orderedShots[0];
   }, [orderedShots, frame, blueprint.total_frames]);
 
+  // Index of the active shot inside orderedShots (used for ots_sparring shot-reverse-shot parity).
+  const activeShotIndex = useMemo(() => orderedShots.findIndex((s) => s === activeShot), [
+    orderedShots,
+    activeShot,
+  ]);
+
   const localFrame = Math.max(0, frame - activeShot.a);
   const shotLen = Math.max(1, activeShot.b - activeShot.a);
   const t = Math.max(0, Math.min(1, localFrame / shotLen));
@@ -2106,7 +2193,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
   const hasTopStyleCard = ["chat_story", "versus_split", "evidence_board", "creator_motion"].includes(
     activeVisualStyle,
   );
-  const hasTopCard = hasHudBadge || hasTopStyleCard;
+  const hasTopCard = hasHudBadge || hasTopStyleCard || Boolean(activeShot.ui_card);
   const gradeTone = resolveGradeParams(
     activeShot.light === "night" ? "night" : activeShot.light === "golden" ? "golden" : "day",
     activeVisualStyle,
@@ -2151,6 +2238,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
             draft={draft}
             width={width}
             height={height}
+            shotIndex={activeShotIndex}
           />
         </ThreeCanvas>
       </AbsoluteFill>
@@ -2183,6 +2271,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
           width={width}
           height={height}
           hasTopCard={hasTopCard}
+          shotIndex={activeShotIndex}
         />
       )}
       <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} height={height} />
@@ -2196,8 +2285,170 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
         width={width}
         height={height}
       />
+      {activeShot.ui_card && (
+        <TopCard
+          card={activeShot.ui_card}
+          width={width}
+          height={height}
+          localFrame={localFrame}
+          fps={fpsSafe}
+          shotLen={shotLen}
+        />
+      )}
       {cap.enabled && <CaptionBar words={words} nowSec={nowSec} config={cap} height={height} />}
     </AbsoluteFill>
+  );
+};
+
+/** Sprint 1: top-half floating dark-glass proof card (chat / email / law).
+ *
+ * Renders in the upper third of the 9:16 frame (top: 9%, zIndex: 28 — safely below
+ * CaptionBar at zIndex: 40 and clear of the bottom subtitle band) with a smooth
+ * spring entrance at shot start and fade-out exit over the last frames of the shot.
+ */
+const TopCard: React.FC<{
+  card: CardSpec;
+  width: number;
+  height: number;
+  localFrame: number;
+  fps: number;
+  shotLen: number;
+}> = ({ card, width, height, localFrame, fps, shotLen }) => {
+  // Spring entrance over the first frames of the shot; fade out over the last ~8 frames.
+  const entry = spring({
+    frame: Math.max(0, localFrame),
+    fps,
+    config: { damping: 16, stiffness: 240, mass: 0.45 },
+  });
+  const p = interpolate(entry, [0, 1], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const exit = Math.max(0, Math.min(1, (shotLen - localFrame) / 8));
+  const opacity = p * exit;
+  const accent = card.accent || "#3B82F6";
+  const cardW = Math.min(width * 0.92, 760);
+
+  const sheet: React.CSSProperties = {
+    background: `linear-gradient(180deg, rgba(15, 18, 26, 0.84), rgba(11, 13, 19, 0.74))`,
+    backdropFilter: "blur(16px) saturate(1.1)",
+    WebkitBackdropFilter: "blur(16px) saturate(1.1)",
+    border: `1px solid rgba(255, 255, 255, 0.14)`,
+    borderRadius: 16,
+    boxShadow: "0 20px 44px rgba(0, 0, 0, 0.55)",
+    padding: "14px 16px 12px",
+    color: "#E8EDF5",
+  };
+
+  const head: React.CSSProperties = {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 8,
+  };
+  const title: React.CSSProperties = {
+    fontFamily: '"Poppins ExtraBold", "Poppins", Inter, system-ui, sans-serif',
+    fontWeight: 800,
+    fontSize: 17,
+    lineHeight: 1.2,
+    letterSpacing: "0.2px",
+    color: "#FFFFFF",
+  };
+  const subtitle: React.CSSProperties = {
+    fontSize: 12.5,
+    color: "#9FB0C8",
+    marginTop: 2,
+  };
+  const body: React.CSSProperties = {
+    fontSize: 14,
+    lineHeight: 1.5,
+    color: "#E8EDF5",
+    whiteSpace: "pre-wrap",
+  };
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: "50%",
+        top: "9%",
+        width: cardW,
+        transform: `translate(-50%, 0) translateY(${20 * (1 - p)}px) scale(${0.94 + 0.06 * p})`,
+        transformOrigin: "50% 0",
+        opacity,
+        zIndex: 28,
+        pointerEvents: "none",
+      }}
+    >
+      <div style={sheet}>
+        <div style={head}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {card.variant === "law" && (
+              <span
+                style={{
+                  fontFamily: '"Poppins ExtraBold", "Poppins", Inter, system-ui, sans-serif',
+                  fontWeight: 800,
+                  fontSize: 11,
+                  letterSpacing: "1px",
+                  textTransform: "uppercase",
+                  color: accent,
+                  border: `1px solid ${accent}`,
+                  borderRadius: 6,
+                  padding: "1px 8px",
+                  boxShadow: `0 0 10px ${accent}`,
+                }}
+              >
+                {card.badge || "LAW"}
+              </span>
+            )}
+            <span style={title}>{card.title}</span>
+          </div>
+          {card.variant === "chat" && card.badge && (
+            <span style={{ fontSize: 11, color: "#9FB0C8", fontFamily: "Inter, system-ui, sans-serif" }}>
+              {card.badge}
+            </span>
+          )}
+        </div>
+        {card.subtitle && (
+          <div
+            style={{
+              ...subtitle,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              background: "rgba(255, 255, 255, 0.05)",
+              borderRadius: 8,
+              padding: "2px 10px",
+              marginBottom: 8,
+              maxWidth: "84%",
+            }}
+          >
+            {card.variant === "email" ? (
+              <>
+                <span style={{ fontSize: 10.5, color: accent, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                  from
+                </span>
+                <span style={{ color: "#C7D2E0" }}>{card.subtitle}</span>
+              </>
+            ) : (
+              card.subtitle
+            )}
+          </div>
+        )}
+        {card.variant === "chat" ? (
+          <div style={{ background: "rgba(255, 255, 255, 0.07)", borderRadius: 12, padding: "10px 14px", borderLeft: `3px solid ${accent}` }}>
+            <div style={{ fontSize: 12.5, color: "#9FB0C8", marginBottom: 4, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.6px" }}>
+              Message
+            </div>
+            <div style={body}>{card.body}</div>
+          </div>
+        ) : card.variant === "email" ? (
+          <div style={{ background: "rgba(255, 255, 255, 0.06)", borderRadius: 12, padding: "10px 14px" }}>
+            <div style={{ fontSize: 12.5, color: "#C7D2E0", marginBottom: 5, fontWeight: 600 }}>Snippet</div>
+            <div style={body}>{card.body}</div>
+          </div>
+        ) : (
+          <div style={{ fontSize: 14.5, lineHeight: 1.55, color: "#E8EDF5" }}>{card.body}</div>
+        )}
+      </div>
+    </div>
   );
 };
 

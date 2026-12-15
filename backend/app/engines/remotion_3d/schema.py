@@ -43,6 +43,25 @@ DEFAULT_TEXT_ANIMATION = "bold_bounce"
 DEFAULT_TEXT_POSITION = "top"
 MAX_ON_SCREEN_TEXT_LEN = 120
 
+# Sprint 1: camera keyframe rig presets (start->end interpolation across the shot's [a, b]).
+CAMERA_MOVES = (
+    "static",
+    "prop_pullback",
+    "ots_sparring",
+    "punch_in",
+    "parallax_track",
+    "iso_sweep",
+)
+DEFAULT_CAMERA_MOVE = "static"
+
+# Sprint 1: top-half floating proof card variants.
+CARD_VARIANTS = ("chat", "email", "law")
+MAX_CARD_TITLE_LEN = 96
+MAX_CARD_SUBTITLE_LEN = 96
+MAX_CARD_BODY_LEN = 220
+MAX_CARD_BADGE_LEN = 40
+MAX_CARD_ACCENT_LEN = 16
+
 
 def get_available_props() -> list[str]:
     """Return built-in procedural keys plus custom GLBs and 2D sprites in public/props/."""
@@ -96,6 +115,40 @@ def normalize_shot_text_fields(shot: Any = None) -> dict[str, str]:
         "text_animation": animation,
         "text_position": position,
     }
+
+
+def normalize_camera_move(raw: Any) -> str:
+    """Validate a Sprint-1 camera move preset; fall back to ``static`` for anything unknown."""
+    mv = str(raw or "").strip().lower()
+    return mv if mv in CAMERA_MOVES else DEFAULT_CAMERA_MOVE
+
+
+def normalize_ui_card(raw: Any) -> dict[str, Any] | None:
+    """Validate a Sprint-1 top-half proof card (chat / email / law).
+
+    Returns None when absent or invalid so shots without a card stay fully
+    backward compatible.
+    """
+    if not isinstance(raw, dict):
+        return None
+    variant = str(raw.get("variant") or "").strip().lower()
+    if variant not in CARD_VARIANTS:
+        return None
+    title = str(raw.get("title") or "").strip()[:MAX_CARD_TITLE_LEN]
+    if not title:
+        return None
+    subtitle = str(raw.get("subtitle") or "").strip()[:MAX_CARD_SUBTITLE_LEN]
+    body = str(raw.get("body") or title).strip()[:MAX_CARD_BODY_LEN] or title
+    badge = str(raw.get("badge") or "").strip()[:MAX_CARD_BADGE_LEN]
+    accent = str(raw.get("accent") or "").strip()[:MAX_CARD_ACCENT_LEN]
+    card: dict[str, Any] = {"variant": variant, "title": title, "body": body}
+    if subtitle:
+        card["subtitle"] = subtitle
+    if badge:
+        card["badge"] = badge
+    if accent:
+        card["accent"] = accent
+    return card
 
 
 def normalize_blueprint_shot_text(blueprint: Any) -> dict[str, Any]:
@@ -168,6 +221,8 @@ ASSET_CATALOG = {
     "hud_tones": list(HUD_TONES),
     "text_animations": list(TEXT_ANIMATIONS),
     "text_positions": list(TEXT_POSITIONS),
+    "camera_moves": list(CAMERA_MOVES),
+    "card_variants": list(CARD_VARIANTS),
     "expressions": [
         "neutral", "smug", "proud", "curious", "worried", "nervous", "scared",
         "shocked", "panicked", "deadpan", "happy", "angry", "stern",
@@ -335,6 +390,20 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
                                 },
                             },
                         },
+                    },
+                    "camera_move": {"type": "STRING", "enum": ["static", "prop_pullback", "ots_sparring", "punch_in", "parallax_track", "iso_sweep"]},
+                    "ui_card": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {
+                            "variant": {"type": "STRING", "enum": ["chat", "email", "law"]},
+                            "title": {"type": "STRING"},
+                            "subtitle": {"type": "STRING"},
+                            "body": {"type": "STRING"},
+                            "badge": {"type": "STRING"},
+                            "accent": {"type": "STRING"},
+                        },
+                        "required": ["variant", "title", "body"],
                     },
                 },
                 "required": ["id", "start_sec", "end_sec", "light", "camera_preset", "actors"],
@@ -1708,6 +1777,10 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         else:
             scene_direction = None
 
+        # Sprint 1: camera keyframe rig + top-half proof card (both optional, backward compatible).
+        camera_move = normalize_camera_move(s.get("camera_move"))
+        ui_card = normalize_ui_card(s.get("ui_card"))
+
         kinetic_text = (
             normalize_shot_text_fields()
             if reused_src
@@ -1740,6 +1813,8 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "hud_badge": raw_badge,
             "visual_insert": visual_insert,
             "scene_direction": scene_direction,
+            "camera_move": camera_move,
+            "ui_card": ui_card,
             **kinetic_text,
             "_win_voiceover": (str(part.get("dialogue") or "") if part is not None else (str(win.get("voiceover") or "").strip() if win is not None else None)),
         })
@@ -1761,6 +1836,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "actors": [{"cast_id": cast[0]["id"], "anchor": ASSET_CATALOG["sets"][default_set]["anchors"][0],
                         "expression": "neutral", "action": "talk", "actions": ["talk"], "facing": "camera"}],
             "sfx": [], "beat_note": "Fallback shot", "hud_badge": None, "visual_insert": None, "scene_direction": None,
+            "camera_move": DEFAULT_CAMERA_MOVE, "ui_card": None,
             **normalize_shot_text_fields(),
             "_win_voiceover": None,
         }]
