@@ -363,14 +363,13 @@ ACTIVE SKILLS:
 STRICT CRAFT RULES:
 1. REAL CHARACTER BANTER (NOT PURE SUMMARY): At least 50% of scenes MUST be direct spoken dialogue between `bunty`, `boss`, and `coworker` (first/second person banter like "Sir, woh Excel sheet maine..." or "Bunty, ye kya bakwaas hai?!"), NOT third-person narration summarizing what happened.
 2. CONCRETE SPECIFICS: NEVER use vague placeholders like "secret cards", "magic trick", "data", or "things". Ground every beat in relatable Indian office/street details (Excel sheet, appraisal mail, 11 PM Slack ping, credit-stealing colleague, chai tapri, client call, PPT deck, CC'd HR email).
-3. STRICT 8-BEAT DRAMATIC ARC (for ~40-55s Shorts; scale seamlessly if {scenes} differs):
-   - Scene 1 (0-4s): MID-ACTION HOOK — drop straight into an absurd, risky, or tense office/street move.
-   - Scenes 2-3: PUBLIC ESCALATION — Boss or Coworker reacts publicly with anger, ego, or panic.
-   - Scene 4: DEADPAN BAIT — Bunty stays ice-calm and drops a subtle verbal trap.
-   - Scene 5: THE EXPOSE / SHOCK — The rival or boss gets caught off-guard in front of everyone.
-   - Scene 6: THE RECEIPT / PROOF — Concrete proof (a timestamped mail, Excel formula, or client CC) flips the room.
-   - Scene 7: WHY IT WORKED — 1 crisp psychological line from `narrator` explaining the power dynamic.
-   - Scene 8: SAVAGE LAW PAYOFF — 1-sentence twist reframing Scene 1 with fresh wording. NEVER copy-paste or repeat Scene 1's voiceover verbatim.
+3. STRICT 6-BEAT CINEMATIC ARC (scale seamlessly if {scenes} differs):
+   - Beat 1 — `sensory_cold_open`: Immediate hook + planted visual/prop. Drop straight into a tense office/street moment with a concrete object (Excel sheet, appraisal mail, phone).
+   - Beat 2 — `personal_cost`: Stakes / squeeze. Show why it matters — fear of firing, rent, EMI, deadline, lost credit.
+   - Beat 3 — `sparring`: 1–3 escalating dialogue rounds between bunty and boss/coworker. Banter that raises tension.
+   - Beat 4 — `planted_receipt`: Turning-point proof — email, chat, offer letter, appraisal record, timestamped mail flips the room.
+   - Beat 5 — `payoff_law`: Principle / twist reveal. 1 crisp line from narrator citing a 48 Laws of Power law.
+   - Beat 6 — `closed_loop_cta`: Callback to Beat 1's object/phrase with flipped meaning + follow CTA. Close the loop.
 4. TIGHT PACING: Every scene's `voiceover` MUST be 8-14 words max (~3.5-5.5s), natural Mumbai/Delhi corporate Hinglish in Romanized Latin script (no stiff textbook Hindi, never translated-English phrasing like "koi cheat nahi", no AI clichés, no em-dashes).
 5. CAST & ACTING ALIGNMENT: Every scene MUST pick the exact `speaker` (`narrator` | `bunty` | `boss` | `coworker`), matching `expr` (`smug`, `angry`, `worried`, `deadpan`, `shocked`, `proud`), and `action` (`talk`, `point`, `idle`, `wave`), plus a concrete English `prompt` stating who is talking to whom and where. NEVER start `voiceover` with `Boss:` or `Bunty:` — the `speaker` field already tracks who speaks.
 6. IRONIC REVERSAL / TRAP: The story MUST have a genuine ironic reversal or trap (never a mundane "I already sent the email" resolution).
@@ -479,6 +478,10 @@ Return ONE JSON object:
     )
     _attach_director_warnings(out)
     if isinstance(out, dict):
+        # Assign deterministic 6-beat roles to every scene (legacy / LLM scripts
+        # may not carry explicit beat_role metadata).
+        scenes_out = out.get("scenes") if isinstance(out.get("scenes"), list) else []
+        infer_beat_roles(scenes_out)
         out["script_style"] = enforced["script_style"]
         out["cta_template"] = enforced["cta_template"]
         out["resolved_cta"] = enforced["resolved_cta"]
@@ -571,6 +574,73 @@ def estimate_shot_duration(text: Any = "", word_count: int | None = None) -> flo
 
 # Private alias kept for internal callers.
 _estimate_duration = estimate_duration_sec
+
+
+_BEAT_ROLE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "sensory_cold_open": ("hook", "opening", "cold", "screen-share", "screen share", "monday", "first", "beat 1"),
+    "personal_cost": ("salary", "hike", "fired", "rent", "emi", "deadline", "stakes", "squeeze", "fear", "credit", "lost", "promotion", "bonus", "appraisal", "fire", "job"),
+    "sparring": ("bunty", "boss", "coworker", "reply", "sorry sir", "reply", "argument", "banter", "trap", "deadpan"),
+    "planted_receipt": ("email", "mail", "chat", "whatsapp", "message", "offer", "letter", "receipt", "appraisal", "record", "proof", "timestamp", "cc'd", "cc", "shared drive", "excel"),
+    "payoff_law": ("law", "principle", "twist", "reveal", "power", "conceal", "intentions", "respect", "lesson", "48 laws", "why it worked"),
+    "closed_loop_cta": ("follow", "subscribe", "comment", "share", "save", "part 2", "callback", "loop", "cta"),
+}
+
+_RECEIPT_WORDS = ("email", "mail", "chat", "whatsapp", "message", "offer", "letter", "receipt", "appraisal", "record", "proof", "timestamp", "cc'd", "cc", "shared drive", "excel", "sheet")
+_LAW_WORDS = ("law", "principle", "twist", "reveal", "power", "conceal", "intentions", "respect", "lesson", "48 laws", "why it worked")
+
+
+def infer_beat_roles(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deterministically assign ``beat_role`` tags to scenes lacking explicit metadata.
+
+    Uses a hybrid of positional anchors (first scene = cold open, last scene =
+    closed loop CTA) and content keyword matching so even pasted / legacy
+    scripts without explicit ``beat_role`` get clean 6-beat cinematic tags:
+
+    1. ``sensory_cold_open`` — immediate hook + planted visual/prop
+    2. ``personal_cost`` — stakes / squeeze
+    3. ``sparring`` — 1–3 escalating dialogue rounds
+    4. ``planted_receipt`` — turning-point proof (email/chat/offer letter/record)
+    5. ``payoff_law`` — principle / twist reveal
+    6. ``closed_loop_cta`` — callback to opening beat + follow CTA
+
+    Scenes that already carry a ``beat_role`` are left untouched. The list is
+    mutated in place and also returned for convenience.
+    """
+    n = len(scenes)
+    if n == 0:
+        return scenes
+    last_idx = n - 1
+
+    for i, sc in enumerate(scenes):
+        if not isinstance(sc, dict):
+            continue
+        existing = str(sc.get("beat_role") or "").strip()
+        if existing:
+            continue
+
+        text = " ".join(
+            str(sc.get(k) or "") for k in ("chapter", "voiceover", "prompt", "image_prompt", "beat_note")
+        ).strip().lower()
+
+        # Positional anchors: first and last scenes are fixed.
+        if i == 0:
+            role = "sensory_cold_open"
+        elif i == last_idx:
+            role = "closed_loop_cta"
+        # Content-driven classification for middle scenes.
+        # Law/payoff checked first (specific), then personal cost (stakes), then receipt.
+        elif any(k in text for k in _LAW_WORDS):
+            role = "payoff_law"
+        elif any(k in text for k in ("salary", "hike", "fired", "rent", "emi", "deadline", "stakes", "squeeze", "fear", "credit", "lost", "promotion", "bonus", "fire", "job")):
+            role = "personal_cost"
+        elif any(k in text for k in _RECEIPT_WORDS):
+            role = "planted_receipt"
+        else:
+            role = "sparring"
+
+        sc["beat_role"] = role
+
+    return scenes
 
 
 def _split_sentences(text: str) -> list[str]:
@@ -1027,6 +1097,10 @@ Return ONE JSON object:
         if vis.get("scene_direction"):
             scene["scene_direction"] = vis["scene_direction"]
         merged_scenes.append(scene)
+
+    # Assign deterministic 6-beat roles to pasted / legacy scripts that lack
+    # explicit beat_role metadata.
+    infer_beat_roles(merged_scenes)
 
     default_cast_specs = [
         {"id": "bunty", "name": speaker_names.get("bunty") or "Bunty", "role": "protagonist", "outfit_color": "#E05A36", "hat": "curly", "scale": 1.0},

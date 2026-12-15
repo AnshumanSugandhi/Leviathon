@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.llm import call_json_llm
+from ...layers.story import infer_beat_roles
 from ...skills.registry import compose_layer_instructions
 from .schema import (
     ASSET_CATALOG,
@@ -14,8 +15,12 @@ from .schema import (
     build_scene_windows,
     get_available_props,
     lint_and_repair_storyboard,
+    normalize_camera_move,
     normalize_director_score,
+    normalize_hero_prop,
     normalize_shot_props,
+    normalize_stage_config,
+    normalize_ui_card,
     validate_blueprint,
 )
 
@@ -250,6 +255,199 @@ def _apply_director_variety(
         sh["props"] = cur_props
 
 
+# Sprint 4: deterministic post-pass cinematography enrichment.
+# Runs on every directed episode (AI, offline/fallback, and re-directed pasted
+# scripts) so shots receive valid Sprint 1-3 directives normalized via schema.py.
+
+_DYNAMIC_CAMERA_MOVES = ("prop_pullback", "ots_sparring", "punch_in", "parallax_track", "iso_sweep")
+_SET_PALETTE = {
+    "office_interior": "office",
+    "indian_street_view": "golden",
+    "town_river": "office",
+    "city_street": "office",
+    "park_hill": "home",
+    "lab_interior": "office",
+    "bunker_room": "dark_thriller",
+    "dark_apartment": "dark_thriller",
+    "stage_plaza": "courtroom",
+}
+_RECEIPT_WORDS = ("email", "mail", "chat", "whatsapp", "ping", "text", "message", "offer", "letter",
+                  "receipt", "appraisal", "record", "proof", "timestamp", "cc'd", "cc", "shared drive", "excel")
+_LAW_WORDS = ("law", "principle", "twist", "reveal", "power", "conceal", "intentions", "respect",
+              "lesson", "48 laws", "why it worked")
+_MONEY_WORDS = ("%", "salary", "money", "hike", "discount", "rupee", "₹", "lakh", "bonus", "pay", "paid")
+_TIME_WORDS = ("second", "seconds", "hour", "hours", "deadline", "time", "timestamp", "clock", "am", "pm")
+_PROP_WORDS = ("letter", "contract", "appraisal", "document", "offer letter", "agreement", "paper")
+_OFFICE_WORDS = ("office", "desk", "cubicle", "cabin", "meeting", "conference", "boardroom", "workspace")
+_TRANSIT_WORDS = ("commute", "road", "train", "transit", "street", "travel", "bus", "auto", "rickshaw")
+_CITY_WORDS = ("city", "overview", "skyline", "aerial", "town", "map", "minimap")
+
+
+def _camera_move_for_beat(beat_role: str, scene_text: str) -> str:
+    """Pick a camera move by beat role, with transitions/establishing overrides."""
+    if beat_role == "sensory_cold_open":
+        return "prop_pullback"
+    if beat_role == "sparring":
+        return "ots_sparring"
+    if beat_role == "planted_receipt":
+        return "punch_in"
+    if beat_role in ("payoff_law", "personal_cost", "closed_loop_cta"):
+        return "static"
+    # Unmapped beat: use scene text to pick a transition/establishing move.
+    low = (scene_text or "").lower()
+    if any(k in low for k in _TRANSIT_WORDS + _CITY_WORDS):
+        return "parallax_track"
+    return "iso_sweep"
+
+
+def _ui_card_for_beat(beat_role: str, scene_text: str) -> dict[str, Any] | None:
+    """Build a ui_card for email/offer/letter, chat/message, or law/payoff beats."""
+    low = (scene_text or "").lower()
+    if any(k in low for k in ("email", "mail", "offer", "letter", "appraisal")):
+        return {
+            "variant": "email",
+            "title": "Appraisal Mail",
+            "badge": "INBOX",
+            "body": "Your numbers are in the shared drive. Sign off by EOD.",
+        }
+    if any(k in low for k in ("chat", "whatsapp", "ping", "text", "message")):
+        return {
+            "variant": "chat",
+            "title": "Work Group",
+            "badge": "14:12",
+            "body": "Can you share the deck before the 4 PM review?",
+        }
+    if beat_role == "payoff_law" or any(k in low for k in _LAW_WORDS):
+        return {
+            "variant": "law",
+            "title": "Law 8",
+            "badge": "48 LAWS",
+            "body": "Conceal your intentions. Always keep receipts ready.",
+        }
+    return None
+
+
+def _hero_prop_for_beat(beat_role: str, scene_text: str) -> dict[str, Any] | None:
+    """Build a hero_prop for visual-cue beats (document, money, phone, time)."""
+    low = (scene_text or "").lower()
+    if any(k in low for k in _PROP_WORDS):
+        return {"type": "document_slab", "title": "Appraisal Letter", "value": ""}
+    if any(k in low for k in _MONEY_WORDS):
+        return {"type": "cash_tube", "title": "Salary Hike", "value": ""}
+    if any(k in low for k in ("phone", "email", "chat", "whatsapp", "ping", "text", "message", "mobile")):
+        return {"type": "smartphone", "title": "Work Phone", "value": ""}
+    if any(k in low for k in _TIME_WORDS):
+        return {"type": "clock_pie", "title": "Deadline", "value": ""}
+    return None
+
+
+def _stage_config_for_beat(beat_role: str, scene_text: str, shot: dict[str, Any]) -> dict[str, Any] | None:
+    """Build a stage_config when it elevates the scene."""
+    low = (scene_text or "").lower()
+    set_id = str(shot.get("set_id") or "").strip().lower()
+    palette = _SET_PALETTE.get(set_id, "office")
+
+    if beat_role == "payoff_law" or any(k in low for k in ("psychology", "abstract", "reveal", "twist", "principle")):
+        return {"archetype": "metaphor_void", "palette": "dark_thriller", "speed": 0.5}
+    if any(k in low for k in _OFFICE_WORDS):
+        stage = {"archetype": "reskinnable_room", "palette": palette, "speed": 1.0}
+        if "wall" in low:
+            stage["wall_text"] = "OFFICE FLOOR"
+        return stage
+    if any(k in low for k in _TRANSIT_WORDS):
+        return {"archetype": "transit_strip", "palette": palette, "speed": 1.5}
+    if any(k in low for k in _CITY_WORDS):
+        return {"archetype": "iso_minimap", "palette": palette, "speed": 1.0}
+    if beat_role == "sensory_cold_open":
+        return {"archetype": "reskinnable_room", "palette": "office", "speed": 1.0}
+    return None
+
+
+def enrich_cinematography(blueprint: dict[str, Any], scenes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Deterministic post-pass: assign camera_move, ui_card, hero_prop, stage_config per shot.
+
+    Runs on every directed episode. Caps ui_card and hero_prop at 3 each per
+    episode to prevent clutter. Avoids overlapping ui_card and hero_prop on the
+    exact same shot unless it is a climax receipt beat. Never repeats the same
+    dynamic camera move 3+ shots in a row unless it is ots_sparring dialogue.
+
+    All directives are normalized via schema.py (normalize_camera_move,
+    normalize_ui_card, normalize_hero_prop, normalize_stage_config) so invalid
+    values are safely dropped while valid ones survive validate_blueprint.
+    """
+    shots = blueprint.get("shots")
+    if not isinstance(shots, list) or not shots:
+        return blueprint
+
+    scenes_work = list(scenes) if isinstance(scenes, list) else []
+    infer_beat_roles(scenes_work)
+
+    ui_card_count = 0
+    hero_prop_count = 0
+    prev_dynamic_move: str | None = None
+    dynamic_streak = 0
+
+    for i, shot in enumerate(shots):
+        if not isinstance(shot, dict):
+            continue
+
+        beat_role = "sparring"
+        scene_text = ""
+        if i < len(scenes_work) and isinstance(scenes_work[i], dict):
+            beat_role = str(scenes_work[i].get("beat_role") or "sparring").strip()
+            scene_text = " ".join(
+                str(scenes_work[i].get(k) or "")
+                for k in ("chapter", "voiceover", "prompt", "image_prompt")
+            ).strip().lower()
+
+        # --- camera_move ---
+        move = _camera_move_for_beat(beat_role, scene_text)
+        if move in _DYNAMIC_CAMERA_MOVES and move != "ots_sparring":
+            if prev_dynamic_move == move and dynamic_streak >= 3:
+                # Break the run: switch to a different dynamic move.
+                for alt in _DYNAMIC_CAMERA_MOVES:
+                    if alt != move:
+                        move = alt
+                        break
+                dynamic_streak = 1
+            else:
+                dynamic_streak = dynamic_streak + 1 if prev_dynamic_move == move else 1
+        else:
+            # ots_sparring is exempt from the repetition guard; static resets the streak.
+            dynamic_streak = dynamic_streak + 1 if (prev_dynamic_move == move and move in _DYNAMIC_CAMERA_MOVES) else (1 if move in _DYNAMIC_CAMERA_MOVES else 0)
+        prev_dynamic_move = move
+        shot["camera_move"] = normalize_camera_move(move)
+
+        # --- ui_card (max 3 per episode) ---
+        if ui_card_count < 3:
+            card = _ui_card_for_beat(beat_role, scene_text)
+            if card:
+                has_prop = bool(shot.get("hero_prop"))
+                is_climax_receipt = beat_role == "planted_receipt"
+                if not has_prop or is_climax_receipt:
+                    shot["ui_card"] = normalize_ui_card(card)
+                    if shot["ui_card"] is not None:
+                        ui_card_count += 1
+
+        # --- hero_prop (max 3 per episode) ---
+        if hero_prop_count < 3:
+            prop = _hero_prop_for_beat(beat_role, scene_text)
+            if prop:
+                has_card = bool(shot.get("ui_card"))
+                is_climax_receipt = beat_role == "planted_receipt"
+                if not has_card or is_climax_receipt:
+                    shot["hero_prop"] = normalize_hero_prop(prop)
+                    if shot["hero_prop"] is not None:
+                        hero_prop_count += 1
+
+        # --- stage_config ---
+        stage = _stage_config_for_beat(beat_role, scene_text, shot)
+        if stage:
+            shot["stage_config"] = normalize_stage_config(stage)
+
+    return blueprint
+
+
 def direct_episode(
     script: dict[str, Any],
     words: list[dict[str, Any]],
@@ -368,6 +566,29 @@ MOTION HUD BADGES (hud_badge):
     - `indian_street_view` beats: e.g. `["scooter", "auto_rickshaw", "chai_cup"]`
     - `office_interior` beats: e.g. `["laptop", "coffee_mug", "stack_of_files"]` or `["briefcase"]`
 
+SCRIPT BEAT STRUCTURE (6-BEAT CINEMATIC ARC):
+14b. Every scene carries a `beat_role` from Layer 1: `sensory_cold_open`, `personal_cost`,
+    `sparring`, `planted_receipt`, `payoff_law`, `closed_loop_cta`. Honor the arc:
+    cold open hook -> personal stakes -> sparring dialogue rounds -> planted receipt
+    turning point -> law/power twist payoff -> closed-loop callback CTA.
+
+CINEMATOGRAPHY DIRECTIVES (Sprint 1-3, optional per shot):
+14c. `camera_move`: one of `static`, `prop_pullback`, `ots_sparring`, `punch_in`,
+    `parallax_track`, `iso_sweep`. Match beat role: `sensory_cold_open` -> `prop_pullback`,
+    `sparring` -> `ots_sparring`, `planted_receipt` / shock twist -> `punch_in`,
+    transitions/establishing -> `parallax_track` or `iso_sweep`, calm beats -> `static`.
+14d. `ui_card`: max 3 per episode. `email` on email/offer/appraisal/letter beats,
+    `chat` on message/WhatsApp/ping/text beats, `law` on Law N / principle payoff beats.
+    Populate `title`, `badge`, `body` in concise Romanized Hinglish.
+14e. `hero_prop`: max 3 per episode. `document_slab` on letter/contract/appraisal beats,
+    `cash_tube` or `impact_blocks` on %/salary/money/hike beats, `smartphone` on phone/email/chat beats,
+    `clock_pie` on seconds/hours/deadline/time beats. Do not overlap `ui_card` on the same shot
+    unless it is a climax `planted_receipt` beat.
+14f. `stage_config`: `metaphor_void` for `payoff_law` / psychology / abstract reveals,
+    `reskinnable_room` (palette matched to office/courtroom/cafe/home/dark_thriller) for
+    office/courtroom/cafe/home beats, `transit_strip` for commute/road/train beats,
+    `iso_minimap` for city/overview beats.
+
 SPEAKER-IN-FRAME, STACKING & CAMERA-VARIETY GUARDS (v2):
 15. SPEAKER-IN-FRAME GUARD: The speaking character (that scene's exact `speaker`) MUST be present in that shot's `actors` AND framed by the camera. Never leave the speaker off-camera or behind a `closeup_eyes` aimed at another actor. If an actor list would miss the speaker, put the speaker in the active (lead) slot instead and use a `medium_two_shot` (two actors) or a medium framing (solo) that visibly includes them.
 16. NO STACKED ACTORS / NAMETAGS: Never repeat the same character twice in one shot's `actors`, and never stack two actors on the same screen slot. Keep at least a clear horizontal gap between actor slots (use distinct anchors / left-right slots) so nametags never sit on the same head.
@@ -407,6 +628,9 @@ SPEAKER-IN-FRAME, STACKING & CAMERA-VARIETY GUARDS (v2):
         fps=fps,
         scene_windows=scene_windows,
     )
+    # Sprint 4: deterministic cinematography enrichment on every directed
+    # episode (AI, offline/fallback, and re-directed pasted scripts).
+    enrich_cinematography(blueprint, scenes)
     blueprint["_meta"] = {"model": model, "provider": provider, "tokens": tokens, "skills": skill_ids or []}
 
     (Path(job_dir) / "episode.json").write_text(json.dumps(blueprint, indent=2), encoding="utf-8")
