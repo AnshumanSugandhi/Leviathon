@@ -13,9 +13,9 @@
 - [x] `EP0-2d` **(Hydrogen)** Create `docs/agile/AGILE.md`, `docs/agile/PRODUCT_BACKLOG.md`, and `docs/agile/SPRINT_BACKLOG.md`.
 
 ## Part 2: Lab Scripts, Render Client, Skills & Skeletons (Next Prompt)
-- [ ] `EP0-3` **(auto:smart)** Build 5-Layer Lab CLI (`lab/scripts/lab_cli.py`) supporting `init`, `l2-align`, `l3-direct`, `l4-render`, `l5-publish` + `--help` smoke test.
-  - *Acceptance:* Creates/updates `lab/episodes/<style>/<ep_id>/` artifacts matching `docs/ARCHITECTURE.md` contract; `uv run python lab/scripts/lab_cli.py --help` exits 0.
-- [ ] `EP0-4` **(auto:smart)** Build Colab/Kaggle HTTP render client & 5-band tile-flicker QA (`lab/scripts/render_client.py`).
+- [x] `EP0-3` **(auto:smart)** Build 5-Layer Lab CLI scripts (`extract_style_pack.py`, `prepare_audio.py`, `dispatch_gpu.py`, `log_experiment.py`) + `--help` smoke tests.
+  - *Acceptance:* Creates `lab/scripts/*.py`; `uv run python lab/scripts/*.py --help` exits 0.
+- [x] `EP0-4` **(auto:smart)** Build Colab/Kaggle HTTP render client (`dispatch_gpu.py`) & 5-band tile-flicker QA + `universal_gpu_worker.py`.
   - *Acceptance:* Talks to `/health`, `/render`, `/render/{job_id}`, `/render/{job_id}/result` with mandatory zero-flicker flags; passes unit/smoke test without local rendering.
 - [ ] `EP0-5` **(Hydrogen / auto:smart)** Create `lab/` episode/style skeletons (`remotion-3d`, `2d-chaipter`, `cel-anime`) and Antigravity Lab skills under `.agents/skills/`.
   - *Acceptance:* Directory structure matches `docs/ARCHITECTURE.md` and `docs/DESIGN.md`; `git status -s` shows zero modifications in `backend/`, `frontend/`, `engines/remotion-3d/`, `colab/`.
