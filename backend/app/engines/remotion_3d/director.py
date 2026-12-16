@@ -393,6 +393,18 @@ _RECEIPT_KEYWORDS = (
 )
 _RECEIPT_HEADER_MAX_WORDS = 6
 
+# MP4.6: production/engine jargon that must NEVER surface on an on-screen receipt card.
+# Day 8 Shot 8 rendered "APPRAISAL: 40% 3D LETTER" because the scene's VISUAL prompt
+# ("3D letter ... camera push-in") fed tokens into the header, and "3D" even qualified as
+# a numeric "fact" in _receipt_facts. Receipt copy is spoken-text only, and engine terms
+# are stripped from the card source before tokenization.
+_RECEIPT_JARGON_TOKENS = frozenset(
+    "3D 2D CGI CG HD FPS SFX VO REMOTION SHOT CAMERA SCENE".split()
+)
+_RECEIPT_JARGON_RE = re.compile(
+    r"\b(?:CGI|CG|3D|2D|HD|FPS|SFX|VO|REMOTION|SHOT|CAMERA|SCENE)\b", re.I
+)
+
 # MP4.5: "40 percent" must format as "40%" — never as a bare "40" that later duplicates
 # into "APPRAISAL: 40 40 LETTER" (Day 8 shipped exactly that: the voiceover and the scene
 # text each carried "40 percent", and the bare number never picked up its "%" sign).
@@ -408,6 +420,11 @@ def _receipt_facts(tokens: list[str]) -> list[str]:
     i = 0
     while i < len(tokens):
         token = tokens[i]
+        # MP4.6: engine jargon is never a receipt fact — "3D" contains a digit and used to
+        # sneak into headers as "APPRAISAL: 40% 3D LETTER" (Day 8 Shot 8).
+        if token.strip(".:#'-").upper() in _RECEIPT_JARGON_TOKENS:
+            i += 1
+            continue
         if (
             _BARE_NUMBER_RE.fullmatch(token)
             and i + 1 < len(tokens)
@@ -436,6 +453,10 @@ def _receipt_header(text: str, max_words: int = _RECEIPT_HEADER_MAX_WORDS) -> st
     pasting the full spoken dialogue, so the on-screen card never spoils the twist.
     """
     raw = _card_clean(str(text or ""))
+    # MP4.6: strip engine jargon from the card source BEFORE tokenizing, so production
+    # terms (3D/2D/CGI/CG/HD/FPS/SFX/VO/REMOTION/SHOT/CAMERA/SCENE) can never reach the
+    # header — spoken "APPRAISAL: 40% LETTER" stays clean even if jargon rides along.
+    raw = _RECEIPT_JARGON_RE.sub(" ", raw)
     low = raw.lower()
     tokens = re.findall(r"[A-Za-z0-9+%₹:.#'-]+", raw)
     facts = _receipt_facts(tokens)
@@ -503,22 +524,37 @@ def _ui_card_for_beat(
     (proof) or ``payoff_law`` (Law reveal) beats, and its copy is a short punchy <=6-word
     receipt header (e.g. ``OFFER: +40% HIKE RIVAL`` / ``LAW #8 · MAKE OTHER PEOPLE``)
     derived from the beat's concrete facts — never the full spoken line.
+
+    MP4.6: header tokens come STRICTLY from the spoken voiceover/dialogue + clean chapter,
+    never from visual/prompt/action descriptions, and engine jargon (3D/CGI/CAMERA/...) is
+    filtered out so Day 8 Shot 8's "APPRAISAL: 40% 3D LETTER" can never ship again.
     """
     low = (scene_text or "").lower()
     is_receipt_beat = beat_role == "planted_receipt"
     is_law_beat = beat_role == "payoff_law"
     if not (is_receipt_beat or is_law_beat):
         return None
+    # MP4.6: receipt copy is built STRICTLY from the scene's SPOKEN text (voiceover /
+    # dialogue / narration) plus the clean chapter title — NEVER from the visual
+    # prompt / image_prompt / action descriptions baked into ``scene_text``. Day 8 Shot 8
+    # leaked "3D" from the visual description into the TopCard header
+    # ("APPRAISAL: 40% 3D LETTER"); visual metadata must never reach the card.
+    spoken_scene = scene if isinstance(scene, dict) else {}
     header_source = " ".join(
         str(part or "")
         for part in (
-            (scene or {}).get("voiceover") if isinstance(scene, dict) else "",
-            (scene or {}).get("chapter") if isinstance(scene, dict) else "",
-            scene_text,
+            spoken_scene.get("voiceover"),
+            spoken_scene.get("dialogue"),
+            spoken_scene.get("narration"),
+            spoken_scene.get("chapter"),
         )
-    )
+    ).strip()
     if is_law_beat:
-        law_no_m = re.search(r"\blaw\s*(\d{1,2})\b", low)
+        # The Law number is a story fact (badge/title), so spoken text is searched first
+        # with the scene text kept only as a fallback for empty-voiceover beats.
+        law_no_m = re.search(r"\blaw\s*(\d{1,2})\b", header_source.lower()) or re.search(
+            r"\blaw\s*(\d{1,2})\b", low
+        )
         law_no = int(law_no_m.group(1)) if law_no_m else None
         header = _law_receipt_header(law_no, header_source)
         return {

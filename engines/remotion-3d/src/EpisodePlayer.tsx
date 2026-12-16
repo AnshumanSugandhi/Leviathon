@@ -757,7 +757,10 @@ export const CaptionBar: React.FC<{ words: WordTiming[]; nowSec: number; config:
           flexWrap: "wrap",
           justifyContent: "center",
           alignItems: "center",
-          columnGap: "12px",
+          // The active word springs to 1.12x with up to 10px of text stroke, so at a 12px
+          // column gap the pop visually merged adjacent words ("UNKO DISCOUNT NAHI",
+          // "PREMIUM TALENT"). +5px of breathing room keeps every word cleanly separated.
+          columnGap: "17px",
           rowGap: "6px",
           maxWidth: "84%",
           width: "fit-content",

@@ -9,6 +9,8 @@ Covers:
 3. Density caps: max 3 ui_card and max 3 hero_prop per episode.
 4. Full round-trip passing validate_blueprint with zero errors.
 5. MP4 canonical KABIR narrator / outro identity (never RAHUL).
+6. MP4.6 non-spoiler receipts: "3D" / visual-prompt metadata and engine jargon
+   never leak into _receipt_header / ui_card copy (Day 8 Shot 8 hotfix).
 
 Run from the repo root:
     $env:PYTHONUTF8="1"; python -m pytest backend/tests/test_sprint4_director_v3.py -q
@@ -450,3 +452,80 @@ def test_kabir_narrator_and_outro_identity_offline_director(tmp_path: Path) -> N
     opening = bp["shots"][0]
     opening_ids = {str(a.get("cast_id") or "").strip().lower() for a in opening["actors"]}
     assert opening_ids & {"bunty", "boss", "coworker"}, f"omniscient narration beat must keep scene characters on-screen, got {opening_ids}"
+
+
+# ------------------------------------------------------------------
+# 6. MP4.6: visual metadata ("3D" / engine jargon) never leaks into TopCard copy
+# ------------------------------------------------------------------
+
+_JARGON_WORDS = frozenset(
+    "3D 2D CGI CG HD FPS SFX VO REMOTION SHOT CAMERA SCENE".split()
+)
+
+
+def test_ui_card_never_leaks_3d_visual_metadata_from_scene_prompt() -> None:
+    """Day 8 Shot 8 hotfix: the scene VISUAL prompt ("3D letter ... camera push-in") used to
+    be pasted into the receipt header, rendering "APPRAISAL: 40% 3D LETTER" on the TopCard
+    ("3D" even qualified as a numeric fact). Receipt tokens must come STRICTLY from the
+    spoken voiceover/chapter, and engine jargon is filtered even from spoken text."""
+    scenes: list[dict[str, Any]] = [
+        {
+            "chapter": "Appraisal Receipt",
+            "voiceover": "Sir, 40 percent appraisal letter mil gayi.",
+            "speaker": "bunty",
+            "expr": "proud",
+            "action": "talk",
+            "beat_role": "planted_receipt",
+            "prompt": "3D appraisal letter glowing over the desk, CGI particles, camera push-in on shot 8",
+            "image_prompt": "cinematic 3D render, HD close-up of the letter, scene lit by rim light",
+        },
+        {
+            "chapter": "Law 8 Payoff",
+            "voiceover": "Law 8: Conceal intentions, keep receipts ready.",
+            "speaker": "narrator",
+            "expr": "proud",
+            "action": "point",
+            "beat_role": "payoff_law",
+            "prompt": "3D kabir on the street, golden CGI haze, camera low_hero shot",
+        },
+    ]
+    shots = [
+        _shot(
+            i,
+            voiceover=scenes[i].get("voiceover", ""),
+            chapter=scenes[i].get("chapter", ""),
+            speaker=scenes[i]["speaker"],
+        )
+        for i in range(2)
+    ]
+    bp = enrich_cinematography(_bp(shots), scenes)
+    cards = [s.get("ui_card") for s in bp["shots"] if s.get("ui_card")]
+    assert cards, "expected receipt + law cards for planted_receipt / payoff_law beats"
+    for card in cards:
+        assert card is not None
+        for field in ("title", "body"):
+            words = [w.strip(".:#'-").upper() for w in str(card.get(field) or "").split()]
+            leaked = sorted(w for w in words if w in _JARGON_WORDS)
+            assert not leaked, f"ui_card {field} leaked visual/engine jargon {leaked}: {card}"
+    receipt_cards = [c for c in cards if c is not None and c.get("variant") != "law"]
+    assert receipt_cards, "expected an email/chat receipt card on the planted_receipt beat"
+    for c in receipt_cards:
+        title = str(c.get("title") or "")
+        assert "APPRAISAL:" in title, f"receipt header must lead with the APPRAISAL keyword: {c}"
+        assert "40%" in title, f"receipt header must carry the spoken 40% fact: {c}"
+        assert "3D" not in title, f"3D leaked into the receipt header: {c}"
+
+
+def test_receipt_header_and_facts_filter_engine_jargon() -> None:
+    """Unit-level guard: _receipt_header / _receipt_facts strip engine jargon tokens
+    (3D/2D/CGI/CG/HD/FPS/SFX/VO/REMOTION/SHOT/CAMERA/SCENE) even when they ride along in
+    the input text, so "APPRAISAL: 40% 3D LETTER" can never be emitted."""
+    from backend.app.engines.remotion_3d.director import _receipt_facts, _receipt_header
+
+    header = _receipt_header("3D appraisal letter with 40% hike, CGI camera shot")
+    header_words = [w.strip(".:#'-").upper() for w in header.split()]
+    assert not (set(header_words) & _JARGON_WORDS), f"jargon token survived in header: {header}"
+    assert "40%" in header, f"numeric fact lost while filtering jargon: {header}"
+
+    facts = _receipt_facts(["40", "percent", "3D", "LETTER"])
+    assert facts == ["40%"], f"_receipt_facts must drop jargon tokens: {facts}"
