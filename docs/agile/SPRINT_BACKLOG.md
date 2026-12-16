@@ -17,7 +17,9 @@
   - *Acceptance:* Creates `lab/scripts/*.py`; `uv run python lab/scripts/*.py --help` exits 0.
 - [x] `EP0-4` **(auto:smart)** Build Colab/Kaggle HTTP render client (`dispatch_gpu.py`) & 5-band tile-flicker QA + `universal_gpu_worker.py`.
   - *Acceptance:* Talks to `/health`, `/render`, `/render/{job_id}`, `/render/{job_id}/result` with mandatory zero-flicker flags; passes unit/smoke test without local rendering.
-- [ ] `EP0-5` **(Hydrogen / auto:smart)** Create `lab/` episode/style skeletons (`remotion-3d`, `2d-chaipter`, `cel-anime`) and Antigravity Lab skills under `.agents/skills/`.
+- [x] `EP0-5` **(Hydrogen / auto:smart)** Create `lab/` episode/style skeletons (`remotion-3d`, `2d-chaipter`, `cel-anime`) and Antigravity Lab skills under `.agents/skills/`.
   - *Acceptance:* Directory structure matches `docs/ARCHITECTURE.md` and `docs/DESIGN.md`; `git status -s` shows zero modifications in `backend/`, `frontend/`, `engines/remotion-3d/`, `colab/`.
+
+**Sprint 0 Status: COMPLETE**
 - [ ] `EP1-1` **(Human + Hydrogen)** Kick off Control Proof Day 9 (`remotion-3d` omniscient Kabir) L1 script + `tts_devanagari.txt`.
   - *Acceptance:* `script.json` (clean Romanized Hinglish) and `tts_devanagari.txt` (pure Devanagari) generated and paused for human VO.
