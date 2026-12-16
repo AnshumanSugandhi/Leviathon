@@ -91,7 +91,20 @@ export type StageArchetype =
   | "iso_minimap"
   | "metaphor_void";
 
-export type StagePalette = "office" | "courtroom" | "cafe" | "home" | "dark_thriller" | "golden";
+/**
+ * MP3: office dressing mood. "day" = bright daytime dressing (sunlit window, crisp key + soft fill),
+ * "evening" = moody lamp-lit dressing (slate walls, night skyline, warm desk-lamp pool).
+ */
+export type OfficeMood = "day" | "evening";
+
+export type StagePalette =
+  | "office"
+  | "office_evening"
+  | "courtroom"
+  | "cafe"
+  | "home"
+  | "dark_thriller"
+  | "golden";
 
 export interface StageConfig {
   archetype: StageArchetype;
@@ -99,6 +112,8 @@ export interface StageConfig {
   accent?: string;
   wall_text?: string;
   speed?: number;
+  /** MP3: office day/evening mood. Wins over `palette` when both name an office palette. */
+  mood?: OfficeMood;
 }
 
 /** Result of building a modular stage: the group plus an imperative per-frame update and full dispose. */
@@ -118,6 +133,11 @@ export interface HeroPropSpec {
   count?: number;
   position?: [number, number, number];
   scale?: number;
+  /**
+   * MP3 (renderer-only, never persisted): yaw in radians that points the prop's face at the shot
+   * camera. EpisodePlayer resolves it from the camera rig; a blueprint never carries it.
+   */
+  yaw?: number;
 }
 
 export interface HeroProp {
@@ -261,11 +281,29 @@ export function dimensionsForAspect(value?: string | null): { width: number; hei
   return ASPECT_DIMENSIONS["9:16"];
 }
 
+/** MP3: ChupChaap's dressed office is lamp-lit at night by default. */
+export const DEFAULT_OFFICE_MOOD: OfficeMood = "evening";
+
+/** Clamp any incoming value to a supported office mood ("day" | "evening"). */
+export function normalizeOfficeMood(
+  value?: string | null,
+  fallback: OfficeMood = DEFAULT_OFFICE_MOOD,
+): OfficeMood {
+  const v = String(value || "").trim().toLowerCase();
+  return v === "day" || v === "evening" ? v : fallback;
+}
+
 export interface EpisodeBlueprint {
   title: string;
   set_id: string;
   style?: string;
   visual_style?: VisualStyle | string;
+  /**
+   * MP3: office Day/Evening dressing for every office set in the episode. Persisted on the
+   * blueprint so re-directing or re-rendering keeps the chosen palette. Defaults to "evening"
+   * (ChupChaap's lamp-lit look); non-office sets ignore it.
+   */
+  office_mood?: OfficeMood;
   show_character_labels?: boolean;
   fps: number;
   total_frames: number;

@@ -4,6 +4,7 @@ import { twoTone, untone } from "./shade";
 import { NOINK } from "./ink";
 import { LIGHTS, LOOK } from "./lights";
 import { grassHD, cobbleHD, stoneHD, planksHD, roofHD, facadeHD, cloudHD, CLOUD_DAY, CLOUD_GOLD, rep } from "./paint";
+import { DEFAULT_OFFICE_MOOD, normalizeOfficeMood, type OfficeMood } from "./types";
 
 export type Vec3 = [number, number, number];
 
@@ -336,8 +337,286 @@ function addClouds(root: THREE.Group, light: "day" | "golden" | "night") {
   });
 }
 
+/* -------------------------------------------------------------------------- */
+/* MP3: dressed office (Day / Evening)                                        */
+/* -------------------------------------------------------------------------- */
+/*
+ * Every mesh below is built ONCE per (set, light, mood) and cloned by buildSet; nothing is
+ * allocated per frame. Geometries and materials are freed by the player's disposePropGroup,
+ * and — deliberately — no CanvasTexture is created here: the skyline, blinds and glow dots are
+ * geometry, so there is no texture ownership to track outside the shared paint.ts cache.
+ *
+ * Desk / anchor Z-X audit (standing spots from SET_ANCHORS.office_interior, actor half-width ~0.4):
+ *   bunty_desk       (-3.2,  2.55) -> cubicle desk z=1.15 spans [0.625, 1.675]   => 0.88 m clear, desk BEHIND
+ *   conference_table ( 0.0,  0.35) -> conference top z=-1.45 spans [-2.20, -0.70] => 1.05 m clear, desk BEHIND
+ *   boss_cabin       ( 4.5, -2.50) -> boss desk z=-3.9  spans [-4.50, -3.30]      => 0.80 m clear, desk BEHIND
+ *   cubicle_aisle    ( 0.2,  3.40) -> nearest desk x=-3.2 spans [-4.25, -2.15]    => clear in X, no desk ahead
+ *   watercooler      (-6.2, -2.60) -> cooler at x=-7.2, z=-3.2                    => 1.0 m clear diagonally
+ *   whiteboard_front (-4.2, -4.60) -> open floor, only wall-mounted props behind
+ * Every chair added here sits on the FAR side of its desk from the standing spot, so no actor
+ * can ever clip horizontally through a desk top or a chair back at waist height.
+ */
+
+function officeBox(
+  root: THREE.Object3D,
+  mat: THREE.Material,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  castShadow = false,
+  receiveShadow = false,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = receiveShadow;
+  root.add(mesh);
+  return mesh;
+}
+
+/** One InstancedMesh of lit office windows: a single draw call for the whole night skyline. */
+function officeGlowDots(root: THREE.Object3D, positions: Array<[number, number, number]>, color: string): void {
+  if (positions.length === 0) return;
+  const geo = new THREE.PlaneGeometry(0.07, 0.09);
+  const mat = new THREE.MeshBasicMaterial({ color: untone(color), toneMapped: false });
+  const inst = new THREE.InstancedMesh(geo, mat, positions.length);
+  const m = new THREE.Matrix4();
+  positions.forEach((p, i) => {
+    m.makeTranslation(p[0], p[1], p[2]);
+    inst.setMatrixAt(i, m);
+  });
+  inst.instanceMatrix.needsUpdate = true;
+  inst.frustumCulled = false;
+  inst.layers.set(NOINK);
+  root.add(inst);
+}
+
+/** Desk chair: seat + back + post + foot, placed behind a desk (never at a standing anchor). */
+function addOfficeChair(root: THREE.Group, x: number, z: number, rotY: number, seatMat: THREE.Material, frameMat: THREE.Material): void {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = rotY;
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.09, 0.54), seatMat);
+  seat.position.set(0, 0.47, 0);
+  seat.castShadow = true;
+  seat.receiveShadow = true;
+  g.add(seat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.62, 0.08), seatMat);
+  back.position.set(0, 0.82, -0.25);
+  back.castShadow = true;
+  g.add(back);
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.42, 8), frameMat);
+  post.position.set(0, 0.22, 0);
+  g.add(post);
+  const foot = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.05, 0.48), frameMat);
+  foot.position.set(0, 0.03, 0);
+  g.add(foot);
+  root.add(g);
+}
+
+/**
+ * Dressed office layer shared by the Day and Evening moods: baseboards, framed multi-pane
+ * window with Venetian blinds + skyline, bookshelf, filing cabinet, wall clock, minimalist
+ * wall art and desk chairs. `evening` swaps in the slate/charcoal palette, the night skyline
+ * with glowing window dots, and the warm desk-lamp pool + rim light.
+ */
+function dressOfficeInterior(root: THREE.Group, evening: boolean): void {
+  const trimMat = lam(null, evening ? "#141a24" : "#8f7b5c");
+  const woodMat = lam(null, evening ? "#4b3a2e" : "#a8763f");
+  const darkMat = lam(null, evening ? "#151a22" : "#2e3545");
+  const frameMat = lam(null, evening ? "#131922" : "#e6dfd1");
+  const seatMat = lam(null, evening ? "#1d2531" : "#3b4453");
+
+  // --- Baseboards hugging the wall line (outside every actor standing cylinder). ---
+  officeBox(root, trimMat, 32, 0.22, 0.08, 0, 0.11, -6.16);
+  officeBox(root, trimMat, 0.08, 0.22, 32, -10.16, 0.11, 1.5);
+  officeBox(root, trimMat, 0.08, 0.22, 32, 12.16, 0.11, 1.5);
+
+  // --- Window: sky + skyline silhouettes sit in front of the old glass plane, then the
+  // --- multi-pane frame, mullions and Venetian blinds in front of those. ---
+  const winX = 5.2;
+  const winY = 3.6;
+  const sky = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.2, 3.0),
+    new THREE.MeshBasicMaterial({ color: untone(evening ? "#0a1020" : "#cfe8ff") }),
+  );
+  sky.position.set(winX, winY, -6.055);
+  sky.layers.set(NOINK);
+  root.add(sky);
+  const towerMat = new THREE.MeshBasicMaterial({ color: untone(evening ? "#05080f" : "#8fa8c4") });
+  const towers: Array<[number, number, number]> = [
+    [-2.15, 0.62, 1.15],
+    [-1.25, 0.72, 1.75],
+    [-0.3, 0.66, 1.3],
+    [0.62, 0.78, 2.05],
+    [1.62, 0.6, 1.45],
+    [2.32, 0.5, 0.95],
+  ];
+  const towerBase = winY - 1.5 + 0.06;
+  const dots: Array<[number, number, number]> = [];
+  for (const [ox, tw, th] of towers) {
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(tw, th, 0.02), towerMat);
+    tower.position.set(winX + ox, towerBase + th / 2, -6.04);
+    tower.layers.set(NOINK);
+    root.add(tower);
+    if (evening) {
+      for (let wy = 0; wy < 3; wy++) {
+        for (let wx = 0; wx < 2; wx++) {
+          dots.push([winX + ox - tw * 0.22 + wx * tw * 0.44, towerBase + 0.26 + wy * 0.4, -6.02]);
+        }
+      }
+    }
+  }
+  if (evening) officeGlowDots(root, dots, "#ffc46b");
+  // Frame rails + stiles, mullions, blinds, sill.
+  officeBox(root, frameMat, 5.6, 0.14, 0.12, winX, winY + 1.66, -6.0);
+  officeBox(root, frameMat, 5.6, 0.14, 0.12, winX, winY - 1.66, -6.0);
+  officeBox(root, frameMat, 0.14, 3.44, 0.12, winX - 2.74, winY, -6.0);
+  officeBox(root, frameMat, 0.14, 3.44, 0.12, winX + 2.74, winY, -6.0);
+  officeBox(root, frameMat, 0.06, 3.0, 0.08, winX - 0.87, winY, -5.99);
+  officeBox(root, frameMat, 0.06, 3.0, 0.08, winX + 0.87, winY, -5.99);
+  officeBox(root, frameMat, 5.2, 0.06, 0.08, winX, winY + 0.42, -5.99);
+  const slatMat = lam(null, evening ? "#252c39" : "#f2ead9");
+  for (let i = 0; i < 6; i++) {
+    officeBox(root, slatMat, 5.18, 0.09, 0.05, winX, winY + 0.66 + i * 0.17, -5.96);
+  }
+  officeBox(root, frameMat, 5.8, 0.1, 0.3, winX, winY - 1.78, -5.98);
+
+  // --- Bookshelf (back-left, clear of the whiteboard and its standing anchor). ---
+  const shelfX = -9.35;
+  officeBox(root, woodMat, 1.6, 2.4, 0.06, shelfX, 1.2, -6.1, false, true);
+  officeBox(root, woodMat, 0.07, 2.4, 0.4, shelfX - 0.78, 1.2, -5.9, true, true);
+  officeBox(root, woodMat, 0.07, 2.4, 0.4, shelfX + 0.78, 1.2, -5.9, true, true);
+  officeBox(root, woodMat, 1.64, 0.08, 0.42, shelfX, 2.42, -5.9, true);
+  for (let s = 0; s < 4; s++) {
+    officeBox(root, woodMat, 1.5, 0.06, 0.38, shelfX, 0.36 + s * 0.58, -5.9);
+  }
+  const bookCols = evening
+    ? ["#8c4a3a", "#3f5d7a", "#7a6a3f", "#4a6a52", "#6a4a6a"]
+    : ["#c85a3a", "#3b6fa8", "#c9a227", "#3f8f5f", "#8a5aa8"];
+  for (let s = 0; s < 3; s++) {
+    for (let b = 0; b < 5; b++) {
+      const bh = 0.28 + ((b + s) % 3) * 0.06;
+      officeBox(
+        root,
+        lam(null, bookCols[(b + s) % bookCols.length]),
+        0.11,
+        bh,
+        0.24,
+        shelfX - 0.6 + b * 0.2,
+        0.39 + s * 0.58 + bh / 2,
+        -5.88,
+      );
+    }
+  }
+
+  // --- Filing cabinet (back-right, clear of the boss-cabin standing spot). ---
+  officeBox(root, lam(null, evening ? "#2a3140" : "#b8c2cf"), 0.92, 1.3, 0.55, 9.6, 0.65, -5.9, true, true);
+  for (let d = 0; d < 3; d++) {
+    officeBox(root, darkMat, 0.72, 0.04, 0.04, 9.6, 0.32 + d * 0.34, -5.61);
+    officeBox(root, lam(null, evening ? "#f5a04a" : "#64748b"), 0.16, 0.05, 0.03, 9.6, 0.26 + d * 0.34, -5.6);
+  }
+
+  // --- Wall clock (self-lit face so it stays readable in the evening dressing). ---
+  const clockBody = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 20), darkMat);
+  clockBody.rotation.x = Math.PI / 2;
+  clockBody.position.set(-0.6, 4.6, -6.14);
+  root.add(clockBody);
+  const clockFace = new THREE.Mesh(
+    new THREE.CircleGeometry(0.34, 20),
+    new THREE.MeshBasicMaterial({ color: untone("#f6efe2") }),
+  );
+  clockFace.position.set(-0.6, 4.6, -6.09);
+  clockFace.layers.set(NOINK);
+  root.add(clockFace);
+  officeBox(root, darkMat, 0.03, 0.22, 0.01, -0.6, 4.68, -6.08);
+  officeBox(root, darkMat, 0.15, 0.03, 0.01, -0.53, 4.57, -6.08);
+
+  // --- Framed minimalist wall art (back wall + right side wall). ---
+  const artSpecs: Array<[number, number, number, number, string]> = [
+    [-6.9, 4.3, 0.82, 1.04, evening ? "#c9a227" : "#3b82f6"],
+    [-8.3, 4.2, 0.6, 0.78, evening ? "#e0a04a" : "#22c55e"],
+  ];
+  for (const [ax, ay, aw, ah, col] of artSpecs) {
+    officeBox(root, frameMat, aw, ah, 0.07, ax, ay, -6.15);
+    const artFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(aw - 0.18, ah - 0.18),
+      new THREE.MeshBasicMaterial({ color: untone(col) }),
+    );
+    artFace.position.set(ax, ay, -6.1);
+    artFace.layers.set(NOINK);
+    root.add(artFace);
+  }
+  const sideArt = officeBox(root, frameMat, 0.07, 1.1, 0.9, 12.16, 3.9, 1.6);
+  sideArt.receiveShadow = false;
+  const sideArtFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.72, 0.92),
+    new THREE.MeshBasicMaterial({ color: untone(evening ? "#3f6f8a" : "#f97316") }),
+  );
+  sideArtFace.rotation.y = -Math.PI / 2;
+  sideArtFace.position.set(12.11, 3.9, 1.6);
+  sideArtFace.layers.set(NOINK);
+  root.add(sideArtFace);
+
+  // --- Desk chairs on the FAR side of each desk from its standing anchor. ---
+  addOfficeChair(root, -3.2, 0.22, 0, seatMat, darkMat); // bunty_desk actor stands at z=2.55
+  addOfficeChair(root, -6.2, 0.22, 0, seatMat, darkMat);
+  addOfficeChair(root, 7.8, 3.75, Math.PI, seatMat, darkMat); // desk is rotated PI
+  addOfficeChair(root, 4.5, -4.75, 0, seatMat, darkMat); // boss_cabin actor stands at z=-2.5
+  addOfficeChair(root, -1.05, -2.85, 0, seatMat, darkMat); // conference_table actor stands at z=0.35
+  addOfficeChair(root, 1.05, -2.85, 0, seatMat, darkMat);
+
+  if (evening) {
+    // --- Warm desk lamp on the conference table: emissive shade + amber pool + warm rim. ---
+    const lampX = 1.15;
+    const lampZ = -1.55;
+    officeBox(root, darkMat, 0.2, 0.04, 0.2, lampX, 0.91, lampZ);
+    officeBox(root, darkMat, 0.045, 0.4, 0.045, lampX, 1.12, lampZ);
+    const shade = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.22, 0.2, 14),
+      new THREE.MeshBasicMaterial({ color: untone("#ffcf8a"), toneMapped: false }),
+    );
+    shade.position.set(lampX, 1.4, lampZ);
+    shade.layers.set(NOINK);
+    root.add(shade);
+    const pool = new THREE.Mesh(
+      new THREE.CircleGeometry(0.72, 24),
+      new THREE.MeshBasicMaterial({
+        color: untone("#ffb066"),
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(lampX, 0.895, lampZ);
+    pool.layers.set(NOINK);
+    root.add(pool);
+    const lampLight = new THREE.PointLight(0xffb066, 7.0, 13, 2);
+    lampLight.position.set(lampX, 1.62, lampZ + 0.15);
+    root.add(lampLight);
+    // Warm rim from behind the blocking so characters separate from the slate walls.
+    const rim = new THREE.PointLight(0xff9d4d, 2.4, 16, 2);
+    rim.position.set(-1.6, 3.0, 3.6);
+    root.add(rim);
+  } else {
+    // --- Crisp daylight key comes from the shot light rig; this is the soft interior fill. ---
+    const fill = new THREE.HemisphereLight(0xeaf4ff, 0xcbb79a, 0.4);
+    fill.position.set(0, 5.6, 0);
+    root.add(fill);
+  }
+}
+
 /** Build one of the 7 modular Cartoon 3D sets with painted textures and two-tone shading. */
-function buildSetUncached(setId: string, light: "day" | "golden" | "night"): THREE.Group {
+function buildSetUncached(
+  setId: string,
+  light: "day" | "golden" | "night",
+  officeMood: OfficeMood = DEFAULT_OFFICE_MOOD,
+): THREE.Group {
   const root = new THREE.Group();
   root.add(buildSkyDome(light));
   addClouds(root, light);
@@ -348,14 +627,20 @@ function buildSetUncached(setId: string, light: "day" | "golden" | "night"): THR
   const plankMat = lam(rep(planksHD(), 6, 2));
 
   if (setId === "office_interior") {
-    // Corporate / Startup Office Interior (ChupChaap & Bunty episodes)
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(36, 32), lam(rep(planksHD(), 10, 8), "#d6c3a5"));
+    // Corporate / Startup Office Interior (ChupChaap & Bunty episodes).
+    // MP3: `officeMood` picks the dressing — "day" is the bright sunlit office, "evening"
+    // (ChupChaap default) is the slate/charcoal lamp-lit room.
+    const evening = normalizeOfficeMood(officeMood) === "evening";
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(36, 32),
+      lam(rep(planksHD(), 10, 8), evening ? "#6b4f3a" : "#d6c3a5"),
+    );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     root.add(floor);
 
     // Back wall + left/right walls (oversized so wide/low-hero angles never leak sky corners)
-    const wallMat = lam(null, "#e8e3d8");
+    const wallMat = lam(null, evening ? "#232a36" : "#e8e3d8");
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(32, 8.0, 0.6), wallMat);
     backWall.position.set(0, 4.0, -6.5);
     backWall.receiveShadow = true;
@@ -375,14 +660,14 @@ function buildSetUncached(setId: string, light: "day" | "golden" | "night"): THR
     // Self-lit (MeshBasic) because a downward-facing Lambert face would render as a dark slab.
     const ceiling = new THREE.Mesh(
       new THREE.BoxGeometry(36, 0.4, 32),
-      new THREE.MeshBasicMaterial({ color: untone("#d9d3c7") }),
+      new THREE.MeshBasicMaterial({ color: untone(evening ? "#171c25" : "#d9d3c7") }),
     );
     ceiling.position.set(0, 6.2, 1.5);
     ceiling.layers.set(NOINK);
     root.add(ceiling);
 
-    // Three warm recessed LED ceiling panels
-    const ledMat = new THREE.MeshBasicMaterial({ color: untone("#fff1cc") });
+    // Three recessed ceiling panels (warm white by day, dim amber strips after dark)
+    const ledMat = new THREE.MeshBasicMaterial({ color: untone(evening ? "#4a3a28" : "#fff1cc") });
     for (const lx of [-5.4, 0, 5.4]) {
       const panel = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.08, 1.15), ledMat);
       panel.position.set(lx, 6.03, 1.2);
@@ -390,44 +675,49 @@ function buildSetUncached(setId: string, light: "day" | "golden" | "night"): THR
       root.add(panel);
     }
 
-    // Panoramic window pane on the boss-cabin wall showing sky + distant office towers
-    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.4, 0.25), lam(null, "#2e3646"));
+    // Panoramic window opening on the boss-cabin wall. The frame slab is the reveal; the sky,
+    // skyline silhouettes, mullions, Venetian blinds and sill are layered in front of it by
+    // dressOfficeInterior() so the day/evening dressing stays in one place.
+    const winFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(5.6, 3.4, 0.25),
+      lam(null, evening ? "#131922" : "#2e3646"),
+    );
     winFrame.position.set(5.2, 3.6, -6.2);
     root.add(winFrame);
-    const winGlass = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.2, 3.0),
-      new THREE.MeshBasicMaterial({ color: light === "golden" ? "#ffb978" : "#9fd0f5" }),
-    );
-    winGlass.position.set(5.2, 3.6, -6.06);
-    root.add(winGlass);
 
     // Glass-walled Boss Cabin on back-right
-    const glassMat = new THREE.MeshLambertMaterial({ color: "#b6dce8", transparent: true, opacity: 0.32 });
+    const glassMat = new THREE.MeshLambertMaterial({
+      color: evening ? "#43607a" : "#b6dce8",
+      transparent: true,
+      opacity: evening ? 0.24 : 0.32,
+    });
     const cabinFront = new THREE.Mesh(new THREE.BoxGeometry(6.2, 4.4, 0.12), glassMat);
     cabinFront.position.set(4.5, 2.2, -1.6);
     root.add(cabinFront);
     const cabinFrameTop = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.18, 0.22), lam(null, "#2c3442"));
     cabinFrameTop.position.set(4.5, 4.4, -1.6);
     root.add(cabinFrameTop);
-    const bossDesk = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 1.2), lam(null, "#5e3d2a"));
+    const bossDesk = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 1.2), lam(null, evening ? "#3a2a20" : "#5e3d2a"));
     bossDesk.position.set(4.5, 0.425, -3.9);
     bossDesk.castShadow = true;
     bossDesk.receiveShadow = true;
     root.add(bossDesk);
 
-    // Conference table center
-    const confTop = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, 1.5), lam(null, "#7c5439"));
-    confTop.position.set(0, 0.82, -1.2);
+    // Conference table center — pulled back to z=-1.45 so the 0.35 standing anchor has >1 m
+    // of clear floor between the actor's waist and the table edge (no desk clipping).
+    const confTop = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, 1.5), lam(null, evening ? "#4b3527" : "#7c5439"));
+    confTop.position.set(0, 0.82, -1.45);
     confTop.castShadow = true;
     confTop.receiveShadow = true;
     root.add(confTop);
-    const confBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.76, 0.55), lam(null, "#2f3645"));
-    confBase.position.set(0, 0.38, -1.2);
+    const confBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.76, 0.55), lam(null, evening ? "#1b212c" : "#2f3645"));
+    confBase.position.set(0, 0.38, -1.45);
     root.add(confBase);
 
-    // Cubicle desks (Bunty + coworkers)
-    addOfficeDesk(root, -3.2, 1.4, 0, plankMat);
-    addOfficeDesk(root, -6.2, 1.4, 0, plankMat);
+    // Cubicle desks (Bunty + coworkers) — z=1.15 keeps >=0.75 m of clear floor in front of the
+    // bunty_desk / cubicle_aisle standing spots.
+    addOfficeDesk(root, -3.2, 1.15, 0, plankMat);
+    addOfficeDesk(root, -6.2, 1.15, 0, plankMat);
     addOfficeDesk(root, 7.8, 2.8, Math.PI, plankMat);
 
     // Whiteboard moved to the back-left wall (no overlap with the boss-cabin window)
@@ -476,6 +766,10 @@ function buildSetUncached(setId: string, light: "day" | "golden" | "night"): THR
     addPottedPlant(root, -8.5, -5.0, 1.1);
     addPottedPlant(root, 8.2, -5.0, 1.15);
     addPottedPlant(root, 1.2, -5.5, 0.9);
+
+    // MP3: the dressing layer (baseboards, framed window + skyline, bookshelf, filing cabinet,
+    // wall clock, wall art, desk chairs, and the evening lamp / daylight fill).
+    dressOfficeInterior(root, evening);
   } else if (setId === "indian_street_view") {
     // Rich Multi-Layered Street View (foreground/midground asphalt road + cross-lane, lane dashes, crosswalk, aligned raised sidewalks, shops, chai stall)
     const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(9.6, 140), lam(null, "#333844"));
@@ -674,11 +968,23 @@ function buildSetUncached(setId: string, light: "day" | "golden" | "night"): THR
 }
 
 const setGroupCache = new Map<string, THREE.Group>();
-export function buildSet(setId: string, light: "day" | "golden" | "night"): THREE.Group {
-  const key = `${setId}|${light}`;
+
+/**
+ * Build (and cache) one set group.
+ *
+ * MP3: `officeMood` only affects `office_interior`; the mood is folded into the cache key so a
+ * Day -> Evening flip rebuilds the room instead of returning the stale daylight clone.
+ */
+export function buildSet(
+  setId: string,
+  light: "day" | "golden" | "night",
+  officeMood: OfficeMood = DEFAULT_OFFICE_MOOD,
+): THREE.Group {
+  const mood = setId === "office_interior" ? normalizeOfficeMood(officeMood) : "na";
+  const key = `${setId}|${light}|${mood}`;
   let base = setGroupCache.get(key);
   if (!base) {
-    base = buildSetUncached(setId, light);
+    base = buildSetUncached(setId, light, officeMood);
     setGroupCache.set(key, base);
   }
   return base.clone(true);

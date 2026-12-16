@@ -437,8 +437,18 @@ export interface EpisodeBlueprint {
   cast: BlueprintCastMember[];
   shots: BlueprintShot[];
   director_score?: DirectorScore;
+  /**
+   * MP3: office Day/Evening dressing for the episode ("day" = sunlit office,
+   * "evening" = slate walls + warm desk lamp). Defaults to "evening" (ChupChaap).
+   */
+  office_mood?: OfficeMood;
   _meta?: Record<string, unknown>;
 }
+
+/** MP3: office dressing moods. */
+export type OfficeMood = "day" | "evening";
+export const OFFICE_MOODS: OfficeMood[] = ["day", "evening"];
+export const DEFAULT_OFFICE_MOOD: OfficeMood = "evening";
 
 export interface AssetCatalog {
   sets: Record<string, { desc: string; anchors: string[]; default_light?: string }>;
@@ -860,6 +870,8 @@ export interface StudioJob {
     notes?: string;
     script_style?: string;
     cta_template?: string;
+    /** MP3: persisted office Day/Evening dressing for this job. */
+    office_mood?: OfficeMood;
     caption_config?: Partial<CaptionConfig>;
   };
   script?: ScriptData | null;

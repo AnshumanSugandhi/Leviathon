@@ -33,6 +33,7 @@ import {
   type VisualRenderMode,
   type VoiceoverScene,
 } from "../api/client";
+import { DEFAULT_OFFICE_MOOD, type OfficeMood } from "../api/client";
 import { Bar, Btn, Card, Dot, Empty, Field, LayerRail, Pill, Spinner, fmtTime, statusClass } from "./ui";
 import { PublishModal } from "./PublishModal";
 import { AssetPreviewPicker, type ShotComposition } from "./AssetPreviewPicker";
@@ -847,6 +848,9 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [defaultLight, setDefaultLight] = useState<string>("");
   const [bulkSet, setBulkSet] = useState<string>("office_interior");
   const [bulkLight, setBulkLight] = useState<string>("day");
+  // MP3: office Day/Evening dressing. Defaults to the lamp-lit evening room (ChupChaap look).
+  const [officeMood, setOfficeMood] = useState<OfficeMood>(DEFAULT_OFFICE_MOOD);
+  const [officeMoodBusy, setOfficeMoodBusy] = useState(false);
   const [quality, setQuality] = useState<"draft" | "hd">("draft");
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [renderMode, setRenderMode] = useState<"auto" | "local" | "kaggle" | "colab">("auto");
@@ -1489,6 +1493,14 @@ export const StudioWorkspace: React.FC<Props> = ({
     setDirectorScore({ ...DEFAULT_SCORE, ...(job.director_score || job.blueprint?.director_score || {}) });
     setScoreDirty(false);
     setQuality((job.options?.quality as "draft" | "hd") || "draft");
+    // MP3: restore the persisted office Day/Evening mood for this job.
+    setOfficeMood(
+      job.blueprint?.office_mood === "day" || job.blueprint?.office_mood === "evening"
+        ? job.blueprint.office_mood
+        : (job.options?.office_mood === "day" || job.options?.office_mood === "evening"
+            ? job.options.office_mood
+            : DEFAULT_OFFICE_MOOD),
+    );
     setAspectRatio(normalizeAspectRatio(job.options?.aspect_ratio || job.options?.aspect || job.blueprint?.aspect));
     setRenderMode((job.options?.render_mode as typeof renderMode) || "auto");
     const jobVrm = job.render_mode || job.options?.visual_render_mode || job.blueprint?.visual_render_mode;
@@ -2304,6 +2316,33 @@ export const StudioWorkspace: React.FC<Props> = ({
   };
 
   // --- Layer 03 handlers
+  /**
+   * MP3: 1-click Office Mood switch. Updates the local blueprint, persists it to the job
+   * (saveBlueprint writes episode.json verbatim) and is re-sent on every re-direct, so the
+   * Day / Evening dressing survives reloads, re-directs and renders.
+   */
+  const applyOfficeMood = async (next: OfficeMood) => {
+    setOfficeMood(next);
+    if (!blueprint) return;
+    const nextBp: EpisodeBlueprint = { ...blueprint, office_mood: next };
+    setBlueprint(nextBp);
+    setBlueprintDirty(true);
+    const jid = activeJob?.id || studioJobId;
+    if (!jid) return;
+    setOfficeMoodBusy(true);
+    try {
+      const res = await api.saveBlueprint(jid, nextBp);
+      setBlueprint(res.blueprint || nextBp);
+      setBlueprintDirty(false);
+      onRefreshJobs?.();
+      notify(`Office mood set to ${next === "evening" ? "Evening (lamp-lit)" : "Day (sunlit)"}.`, "ok");
+    } catch (e) {
+      notify(`Office mood kept locally; server save failed: ${String(e)}`, "err");
+    } finally {
+      setOfficeMoodBusy(false);
+    }
+  };
+
   const handleDirectBlueprint = async () => {
     if (scenes.length === 0) {
       notify("Write a storyboard in Layer 01 first.", "err");
@@ -2322,8 +2361,15 @@ export const StudioWorkspace: React.FC<Props> = ({
         default_set: defaultSet,
         default_light: defaultLight,
         director_score: directorScore,
+        // MP3: carry the chosen office mood through the re-direct.
+        office_mood: officeMood,
       });
       if (res.catalog) setCatalog(res.catalog);
+      setOfficeMood(
+        res.blueprint?.office_mood === "day" || res.blueprint?.office_mood === "evening"
+          ? res.blueprint.office_mood
+          : officeMood,
+      );
       setBlueprint(res.blueprint);
       if (res.blueprint?.director_score) {
         setDirectorScore({ ...DEFAULT_SCORE, ...res.blueprint.director_score });
@@ -4960,6 +5006,30 @@ export const StudioWorkspace: React.FC<Props> = ({
                         </option>
                       ))}
                     </select>
+                  </div>
+                  {/* MP3: 1-click office Day / Evening dressing (persisted to the job). */}
+                  <div style={{ display: is2dMode ? "none" : undefined }}>
+                    <label className="tiny">Office Mood{officeMoodBusy ? " · saving…" : ""}</label>
+                    <div className="toggle" role="group" aria-label="Office mood">
+                      <button
+                        type="button"
+                        className={officeMood === "day" ? "active" : ""}
+                        onClick={() => applyOfficeMood("day")}
+                        aria-pressed={officeMood === "day"}
+                        disabled={officeMoodBusy}
+                      >
+                        ☀ Day
+                      </button>
+                      <button
+                        type="button"
+                        className={officeMood === "evening" ? "active" : ""}
+                        onClick={() => applyOfficeMood("evening")}
+                        aria-pressed={officeMood === "evening"}
+                        disabled={officeMoodBusy}
+                      >
+                        ☾ Evening
+                      </button>
+                    </div>
                   </div>
                   <Btn
                     variant="primary"

@@ -65,54 +65,94 @@ type PaletteEntry = {
   floor: string;
   trim: string;
   accent: string;
+  ceiling: string;
 };
 
 const PALETTES: Record<StagePalette, PaletteEntry> = {
+  // Bright daytime office: warm wood planks, cream walls, sunlit window.
   office: {
     wall: "#e8e3d8",
-    floor: "#d6c3a5",
+    floor: "#c79a63",
     trim: "#8f7b5c",
     accent: "#3b82f6",
+    ceiling: "#f2ede2",
+  },
+  // Moody lamp-lit office: deeper slate/charcoal walls, dark wood, amber accents.
+  office_evening: {
+    wall: "#232a36",
+    floor: "#43332a",
+    trim: "#141a24",
+    accent: "#f5a04a",
+    ceiling: "#171c25",
   },
   courtroom: {
     wall: "#f2f0e8",
     floor: "#c9b18a",
     trim: "#5b4a3a",
     accent: "#1e293b",
+    ceiling: "#f7f3ea",
   },
   cafe: {
     wall: "#d9cbb5",
     floor: "#a8743f",
     trim: "#4a2f1c",
     accent: "#f97316",
+    ceiling: "#eadcc6",
   },
   home: {
     wall: "#eef2f7",
     floor: "#c6b8a6",
     trim: "#6e7a87",
     accent: "#22c55e",
+    ceiling: "#f6f9fc",
   },
   dark_thriller: {
     wall: "#2a2633",
     floor: "#1b1823",
     trim: "#4a4552",
     accent: "#facc15",
+    ceiling: "#1d1a24",
   },
   golden: {
     wall: "#e9d8b5",
     floor: "#c9a866",
     trim: "#7a5a33",
     accent: "#f59e0b",
+    ceiling: "#f4e6c8",
   },
 };
 
+/**
+ * Resolve the effective palette id for a stage config.
+ *
+ * The office palette carries a Day / Evening mood: `palette: "office"` + `mood: "evening"`
+ * (or `palette: "office_evening"`) resolves to the lamp-lit dressing, so a single 1-click
+ * toggle on the job can flip the whole look without rewriting every shot.
+ */
+function resolvePaletteId(cfg: StageConfig): StagePalette {
+  const declared = String(cfg.palette || "").trim().toLowerCase();
+  const mood = String(cfg.mood || "").trim().toLowerCase();
+  if (declared === "office" || declared === "") {
+    return mood === "evening" ? "office_evening" : "office";
+  }
+  if (declared === "office_evening") {
+    return mood === "day" ? "office" : "office_evening";
+  }
+  return (declared in PALETTES ? declared : "office") as StagePalette;
+}
+
+function isEveningOffice(cfg: StageConfig): boolean {
+  return resolvePaletteId(cfg) === "office_evening";
+}
+
 function paletteFor(cfg: StageConfig): PaletteEntry {
-  const base = PALETTES[cfg.palette || "office"];
+  const base = PALETTES[resolvePaletteId(cfg)] || PALETTES.office;
   return {
     wall: base.wall,
     floor: base.floor,
     trim: cfg.accent ? cfg.accent : base.trim,
     accent: cfg.accent || base.accent,
+    ceiling: base.ceiling,
   };
 }
 
@@ -159,8 +199,321 @@ function signTexture(text: string, width = 512, height = 256): THREE.CanvasTextu
 /* reskinnable_room                                                           */
 /* -------------------------------------------------------------------------- */
 
+/** Axis-aligned box helper: every geometry it creates is owned by `parent` and freed by disposeGroup. */
+function addBox(
+  parent: THREE.Object3D,
+  mat: THREE.Material,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  castShadow = false,
+  receiveShadow = false,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = receiveShadow;
+  parent.add(mesh);
+  return mesh;
+}
+
+/**
+ * One InstancedMesh of tiny emissive quads (lit office windows / ceiling pips).
+ * A single draw call keeps the night skyline cheap on the SwiftShader renderer, and the
+ * instance matrices are baked once at build time (zero per-frame allocation).
+ */
+function addGlowDots(
+  parent: THREE.Object3D,
+  positions: Array<[number, number, number]>,
+  color: string,
+  size = 0.07,
+): void {
+  if (positions.length === 0) return;
+  const geo = new THREE.PlaneGeometry(size, size);
+  const mat = new THREE.MeshBasicMaterial({ color, toneMapped: false });
+  const inst = new THREE.InstancedMesh(geo, mat, positions.length);
+  const m = new THREE.Matrix4();
+  positions.forEach((p, i) => {
+    m.makeTranslation(p[0], p[1], p[2]);
+    inst.setMatrixAt(i, m);
+  });
+  inst.instanceMatrix.needsUpdate = true;
+  inst.frustumCulled = false;
+  inst.layers.set(1);
+  parent.add(inst);
+}
+
+/**
+ * Dressed office dressing shared by the reskinnable room (day + evening).
+ *
+ * Z/X audit against the office standing anchors (bunty_desk z=2.55, conference_table z=0.35,
+ * boss_cabin z=-2.5, watercooler z=-2.6, whiteboard_front z=-4.6): every desk/table is placed
+ * at least 1.1 m BEHIND the standing spot, and every chair sits on the far side of its desk, so
+ * an actor can never clip horizontally through a desk top at the waist.
+ */
+function dressOfficeRoom(group: THREE.Group, pal: PaletteEntry, evening: boolean): void {
+  const wallMat = lam(pal.wall);
+  const trimMat = lam(pal.trim);
+  const woodMat = lam(evening ? "#4b3a2e" : "#b98a55");
+  const woodAltMat = lam(evening ? "#43332a" : "#c79a63");
+  const darkMat = lam(evening ? "#151a22" : "#2e3545");
+  const accentMat = basic(pal.accent);
+  const frameMat = lam(evening ? "#131922" : "#e6dfd1");
+
+  // --- Warm wood plank floor: alternating strips read as planks without a texture map. ---
+  const plankCount = 12;
+  const plankW = 18.6 / plankCount;
+  for (let i = 0; i < plankCount; i++) {
+    const strip = new THREE.Mesh(
+      new THREE.PlaneGeometry(plankW - 0.02, 24.4),
+      i % 2 === 0 ? woodMat : woodAltMat,
+    );
+    strip.rotation.x = -Math.PI / 2;
+    strip.position.set(-9.2 + plankW * (i + 0.5), 0.004, 0);
+    strip.receiveShadow = true;
+    group.add(strip);
+  }
+
+  // --- Baseboards hugging the wall line (never in an actor's standing cylinder). ---
+  addBox(group, trimMat, 26, 0.26, 0.1, 0, 0.13, -6.14);
+  addBox(group, trimMat, 0.1, 0.26, 24, -9.34, 0.13, 0);
+  addBox(group, trimMat, 0.1, 0.26, 24, 9.34, 0.13, 0);
+
+  // --- Framed multi-pane window with Venetian blinds + skyline silhouettes. ---
+  const winX = 3.6;
+  const winY = 3.7;
+  const winW = 5.6;
+  const winH = 3.2;
+  // Sky + distant towers sit behind the glass; blinds and mullions sit in front of it.
+  addBox(group, basic(evening ? "#0a1020" : "#cfe8ff"), winW - 0.1, winH - 0.1, 0.02, winX, winY, -6.16);
+  const towers: Array<[number, number, number, number]> = [
+    [-2.35, 0.55, 1.15, 1.15],
+    [-1.35, 0.78, 0.95, 1.9],
+    [-0.35, 0.62, 1.25, 1.35],
+    [0.75, 0.85, 1.0, 2.2],
+    [1.85, 0.6, 1.35, 1.55],
+    [2.7, 0.5, 0.9, 0.95],
+  ];
+  const towerBase = winY - winH / 2 + 0.12;
+  const glowDots: Array<[number, number, number]> = [];
+  for (const [ox, tw, td, th] of towers) {
+    addBox(
+      group,
+      basic(evening ? "#070b14" : "#9db4cc"),
+      tw,
+      th,
+      td,
+      winX + ox,
+      towerBase + th / 2,
+      -6.12,
+    );
+    if (evening) {
+      // Tiny glowing windows on the night towers.
+      for (let wy = 0; wy < 3; wy++) {
+        for (let wx = 0; wx < 2; wx++) {
+          glowDots.push([
+            winX + ox - tw * 0.22 + wx * tw * 0.44,
+            towerBase + 0.28 + wy * 0.42,
+            -6.1,
+          ]);
+        }
+      }
+    }
+  }
+  if (evening) addGlowDots(group, glowDots, "#ffc46b", 0.075);
+
+  // Glass tint panes (kept translucent so the skyline reads through them).
+  const glassMat = new THREE.MeshBasicMaterial({
+    color: evening ? "#2b3f63" : "#a9d4f5",
+    transparent: true,
+    opacity: evening ? 0.22 : 0.16,
+    depthWrite: false,
+  });
+  addBox(group, glassMat, winW - 0.12, winH - 0.12, 0.01, winX, winY, -6.09);
+  // Frame + mullions.
+  addBox(group, frameMat, winW, 0.14, 0.14, winX, winY + winH / 2, -6.02);
+  addBox(group, frameMat, winW, 0.14, 0.14, winX, winY - winH / 2, -6.02);
+  addBox(group, frameMat, 0.14, winH, 0.14, winX - winW / 2, winY, -6.02);
+  addBox(group, frameMat, 0.14, winH, 0.14, winX + winW / 2, winY, -6.02);
+  addBox(group, frameMat, 0.07, winH, 0.1, winX - winW / 6, winY, -6.03);
+  addBox(group, frameMat, 0.07, winH, 0.1, winX + winW / 6, winY, -6.03);
+  addBox(group, frameMat, winW, 0.07, 0.1, winX, winY + 0.35, -6.03);
+  // Venetian blinds across the upper half of the window.
+  const slatMat = lam(evening ? "#252c39" : "#f2ead9");
+  for (let i = 0; i < 6; i++) {
+    addBox(group, slatMat, winW - 0.16, 0.11, 0.05, winX, winY + 0.62 + i * 0.24, -6.0);
+  }
+  // Windowsill.
+  addBox(group, frameMat, winW + 0.2, 0.09, 0.3, winX, winY - winH / 2 - 0.06, -6.02);
+
+  // --- Bookshelf with books (back-left, clear of the whiteboard anchor). ---
+  const shelfX = -8.3;
+  addBox(group, woodMat, 1.8, 2.6, 0.06, shelfX, 1.3, -6.04, false, true); // back panel
+  addBox(group, woodMat, 0.07, 2.6, 0.42, shelfX - 0.86, 1.3, -5.85, true, true); // left post
+  addBox(group, woodMat, 0.07, 2.6, 0.42, shelfX + 0.86, 1.3, -5.85, true, true); // right post
+  addBox(group, woodMat, 1.8, 0.09, 0.44, shelfX, 2.6, -5.85, true); // top
+  for (let s = 0; s < 4; s++) {
+    addBox(group, woodMat, 1.66, 0.06, 0.4, shelfX, 0.42 + s * 0.62, -5.85);
+  }
+  const bookCols = evening
+    ? ["#8c4a3a", "#3f5d7a", "#7a6a3f", "#4a6a52", "#6a4a6a"]
+    : ["#c85a3a", "#3b6fa8", "#c9a227", "#3f8f5f", "#8a5aa8"];
+  for (let s = 0; s < 3; s++) {
+    for (let b = 0; b < 5; b++) {
+      const bh = 0.3 + ((b + s) % 3) * 0.06;
+      addBox(
+        group,
+        lam(bookCols[(b + s) % bookCols.length]),
+        0.11,
+        bh,
+        0.24,
+        shelfX - 0.68 + b * 0.2,
+        0.45 + s * 0.62 + bh / 2,
+        -5.85,
+      );
+    }
+  }
+
+  // --- Filing cabinet (back-right, under the window edge). ---
+  addBox(group, lam(evening ? "#2a3140" : "#b8c2cf"), 0.92, 1.32, 0.55, 7.9, 0.66, -5.9, true, true);
+  for (let d = 0; d < 3; d++) {
+    addBox(group, darkMat, 0.72, 0.04, 0.04, 7.9, 0.32 + d * 0.34, -5.61);
+    addBox(group, accentMat, 0.16, 0.05, 0.03, 7.9, 0.26 + d * 0.34, -5.6);
+  }
+
+  // --- Wall clock (self-lit face so it reads in the evening dressing). ---
+  const clock = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.09, 24), darkMat);
+  clock.rotation.x = Math.PI / 2;
+  clock.position.set(-0.5, 4.8, -6.14);
+  group.add(clock);
+  const clockFace = new THREE.Mesh(
+    new THREE.CircleGeometry(0.36, 24),
+    basic(evening ? "#f6efe2" : "#fbfaf6"),
+  );
+  clockFace.position.set(-0.5, 4.8, -6.09);
+  clockFace.layers.set(1);
+  group.add(clockFace);
+  addBox(group, darkMat, 0.03, 0.24, 0.01, -0.5, 4.9, -6.08);
+  addBox(group, darkMat, 0.16, 0.03, 0.01, -0.43, 4.76, -6.08);
+
+  // --- Framed minimalist wall art. ---
+  const artSpecs: Array<[number, number, number, number, string]> = [
+    [-7.3, 4.5, 0.82, 1.04, evening ? "#c9a227" : "#3b82f6"],
+    [-8.7, 4.4, 0.6, 0.78, evening ? "#e0a04a" : "#22c55e"],
+  ];
+  for (const [ax, ay, aw, ah, col] of artSpecs) {
+    addBox(group, frameMat, aw, ah, 0.07, ax, ay, -6.15);
+    addBox(group, basic(col), aw - 0.18, ah - 0.18, 0.02, ax, ay, -6.11);
+  }
+  const sideArt = addBox(group, frameMat, 0.9, 1.1, 0.07, 9.33, 3.9, 1.9);
+  sideArt.rotation.y = Math.PI / 2;
+  const sideArtFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.72, 0.92),
+    basic(evening ? "#3f6f8a" : "#f97316"),
+  );
+  sideArtFace.rotation.y = -Math.PI / 2;
+  sideArtFace.position.set(9.29, 3.9, 1.9);
+  group.add(sideArtFace);
+
+  // --- Conference desk (1.67 m behind the conference_table standing anchor). ---
+  addBox(group, woodMat, 2.6, 0.1, 1.15, 0, 0.83, -1.9, true, true);
+  for (const dx of [-1.15, 1.15]) {
+    for (const dz of [-0.42, 0.42]) {
+      addBox(group, darkMat, 0.08, 0.78, 0.08, dx, 0.39, -1.9 + dz, true);
+    }
+  }
+  // Desk chairs on the far side of the desk (never between an actor and the lens).
+  for (const cx of [-0.95, 0.95]) {
+    addBox(group, darkMat, 0.6, 0.1, 0.56, cx, 0.48, -2.95, true);
+    addBox(group, darkMat, 0.56, 0.66, 0.09, cx, 0.82, -3.22, true);
+    addBox(group, lam("#3b4453"), 0.07, 0.46, 0.07, cx, 0.23, -2.95);
+    addBox(group, lam("#3b4453"), 0.5, 0.06, 0.5, cx, 0.05, -2.95);
+  }
+  // Desk clutter: laptop + paper stack (no textures, no links to legacy props).
+  addBox(group, lam("#cbd5e1"), 0.6, 0.04, 0.42, -0.75, 0.9, -1.95);
+  const laptopLid = addBox(group, lam("#94a3b8"), 0.6, 0.4, 0.04, -0.75, 1.1, -2.13);
+  laptopLid.rotation.x = -0.22;
+  const laptopScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.52, 0.32),
+    basic(evening ? "#8fb6e8" : "#38bdf8"),
+  );
+  laptopScreen.position.set(-0.75, 1.1, -2.1);
+  laptopScreen.rotation.x = -0.22;
+  laptopScreen.layers.set(1);
+  group.add(laptopScreen);
+  addBox(group, lam(evening ? "#5a4a3c" : "#e2e8f0"), 0.34, 0.05, 0.26, 0.9, 0.9, -1.8);
+  addBox(group, lam(evening ? "#6a5647" : "#f1f5f9"), 0.32, 0.04, 0.24, 0.92, 0.945, -1.79);
+
+  // --- Corner potted plant. ---
+  const pot = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.34, 0.26, 0.6, 12),
+    lam(evening ? "#5c3a2c" : "#b86342"),
+  );
+  pot.position.set(8.4, 0.3, -4.2);
+  pot.castShadow = true;
+  group.add(pot);
+  const leafMat = lam(evening ? "#2a5c3a" : "#2f7d4a");
+  for (let i = 0; i < 4; i++) {
+    const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.38 - i * 0.045, 0), leafMat);
+    bush.position.set(8.4 + Math.cos(i * 1.6) * 0.16, 0.78 + i * 0.2, -4.2 + Math.sin(i * 1.6) * 0.16);
+    bush.castShadow = true;
+    group.add(bush);
+  }
+
+  // --- Self-lit ceiling panels (warm daylight / dim amber strips). ---
+  const panelMat = basic(evening ? "#4a3a28" : "#fff1cc");
+  for (const lx of [-5.2, 0, 5.2]) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.08, 1.1), panelMat);
+    panel.position.set(lx, 6.02, 1.2);
+    panel.layers.set(1);
+    group.add(panel);
+  }
+
+  if (evening) {
+    // Warm desk lamp: emissive shade + amber pool on the desk + one shadow-free point light.
+    addBox(group, darkMat, 0.2, 0.05, 0.2, 0.95, 0.9, -1.75);
+    addBox(group, darkMat, 0.05, 0.42, 0.05, 0.95, 1.12, -1.75);
+    const shade = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.22, 0.2, 14),
+      basic("#ffcf8a"),
+    );
+    shade.position.set(0.95, 1.4, -1.75);
+    shade.layers.set(1);
+    group.add(shade);
+    const pool = new THREE.Mesh(
+      new THREE.CircleGeometry(0.8, 24),
+      new THREE.MeshBasicMaterial({
+        color: "#ffb066",
+        transparent: true,
+        opacity: 0.3,
+        depthWrite: false,
+      }),
+    );
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(0.95, 0.888, -1.75);
+    pool.layers.set(1);
+    group.add(pool);
+    const lamp = new THREE.PointLight(0xffb066, 7.0, 13, 2);
+    lamp.position.set(0.95, 1.62, -1.6);
+    group.add(lamp);
+    // Warm rim from behind the blocking so characters separate from the slate walls.
+    const rim = new THREE.PointLight(0xff9d4d, 2.4, 16, 2);
+    rim.position.set(-1.5, 3.1, 3.4);
+    group.add(rim);
+  } else {
+    // Crisp daylight key comes from the shot light rig; this is the soft interior fill.
+    const fill = new THREE.HemisphereLight(0xeaf4ff, 0xcbb79a, 0.42);
+    fill.position.set(0, 5.6, 0);
+    group.add(fill);
+  }
+}
+
 export function buildReskinnableRoom(cfg: StageConfig): StageArchetypeResult {
   const pal = paletteFor(cfg);
+  const evening = isEveningOffice(cfg);
   const group = new THREE.Group();
 
   // Floor
@@ -195,7 +548,7 @@ export function buildReskinnableRoom(cfg: StageConfig): StageArchetypeResult {
 
   // Ceiling (self-lit so it never reads as a dark slab)
   const ceilingGeo = new THREE.BoxGeometry(30, 0.4, 26);
-  const ceilingMat = basic("#d9d3c7");
+  const ceilingMat = basic(pal.ceiling);
   const ceiling = new THREE.Mesh(ceilingGeo, ceilingMat);
   ceiling.position.set(0, 6.2, 0);
   group.add(ceiling);
@@ -207,48 +560,21 @@ export function buildReskinnableRoom(cfg: StageConfig): StageArchetypeResult {
   trim.position.set(0, 8.9, -6.5);
   group.add(trim);
 
-  // Desk
-  const deskTopGeo = new THREE.BoxGeometry(2.4, 0.1, 1.2);
-  const deskTopMat = lam(pal.trim);
-  const deskTop = new THREE.Mesh(deskTopGeo, deskTopMat);
-  deskTop.position.set(0, 0.78, -1.2);
-  deskTop.castShadow = true;
-  deskTop.receiveShadow = true;
-  group.add(deskTop);
-  for (const dx of [-1.05, 1.05]) {
-    for (const dz of [-0.45, 0.45]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.76, 0.08), lam("#2e3545"));
-      leg.position.set(dx, 0.38, dz);
-      leg.castShadow = true;
-      group.add(leg);
-    }
-  }
+  // MP3: full dressed office (day or evening dressing) replaces the bare desk + window.
+  dressOfficeRoom(group, pal, evening);
 
-  // Window on the back wall
-  const winFrameGeo = new THREE.BoxGeometry(5.6, 3.4, 0.25);
-  const winFrame = new THREE.Mesh(winFrameGeo, lam("#2e3646"));
-  winFrame.position.set(4.2, 3.6, -6.2);
-  group.add(winFrame);
-  const winGlassGeo = new THREE.PlaneGeometry(5.2, 3.0);
-  const winGlass = new THREE.Mesh(
-    winGlassGeo,
-    basic(cfg.palette === "dark_thriller" ? "#0b1224" : "#9fd0f5"),
-  );
-  winGlass.position.set(4.2, 3.6, -6.06);
-  group.add(winGlass);
-
-  // Optional back-wall sign (CanvasTexture) from wall_text
+  // Optional back-wall sign (CanvasTexture) from wall_text, kept below the ceiling slab.
   let signTex: THREE.CanvasTexture | null = null;
   const wallText = truncate(cfg.wall_text, 40);
   if (wallText) {
     signTex = signTexture(wallText);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.4), signMat);
-    sign.position.set(0, 6.4, -6.19);
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 0.86), signMat);
+    sign.position.set(-3.6, 5.45, -6.15);
+    sign.layers.set(1);
     group.add(sign);
   }
 
-  const _tick = new THREE.Vector3();
   return {
     group,
     update(_localFrame: number, _fps: number): void {
@@ -495,15 +821,19 @@ export function buildMetaphorVoid(cfg: StageConfig): StageArchetypeResult {
     group.add(spoke);
   }
 
-  // Floating ambient geometric accents
+  // Floating ambient geometric accents.
+  // MP3: the accents used to float at y=4..8, i.e. straight through the top-third band where the
+  // title / UI cards live, so every metaphor_void frame fought the overlay for attention. They now
+  // hug the lower-mid frame (baseY 1.5..2.9, bob 0.35 => never above y=3.25) and are pushed out to
+  // the sides / back, so the title band stays clean while the void keeps its drifting geometry.
   const accents: { mesh: THREE.Mesh; baseY: number; speed: number; offset: number }[] = [];
   for (let i = 0; i < 7; i++) {
     const shape = i % 3 === 0 ? new THREE.OctahedronGeometry(0.5, 0) : i % 3 === 1 ? new THREE.IcosahedronGeometry(0.45, 0) : new THREE.TetrahedronGeometry(0.5, 0);
-    const m = basic(pal.accent);
+    const m = basic(pal.accent, { transparent: true, opacity: 0.85 });
     const mesh = new THREE.Mesh(shape, m);
-    const x = -12 + (i % 4) * 8;
-    const z = -12 + Math.floor(i / 4) * 8;
-    mesh.position.set(x, 4 + (i % 3) * 2, z);
+    const x = -13 + (i % 4) * 8.7;
+    const z = -9 - Math.floor(i / 4) * 4;
+    mesh.position.set(x, 1.5 + (i % 3) * 0.7, z);
     group.add(mesh);
     accents.push({ mesh, baseY: mesh.position.y, speed: 0.6 + (i % 3) * 0.3, offset: i * 1.1 });
   }
@@ -529,7 +859,7 @@ export function buildMetaphorVoid(cfg: StageConfig): StageArchetypeResult {
       const fpsSafe = fps || FPS_FALLBACK;
       const t = localFrame / fpsSafe;
       for (const a of accents) {
-        const y = a.baseY + Math.sin(t * a.speed + a.offset) * 0.5;
+        const y = a.baseY + Math.sin(t * a.speed + a.offset) * 0.35;
         const rot = Math.sin(t * 0.5 + a.offset) * 0.25;
         _tick.set(a.mesh.position.x, y, a.mesh.position.z);
         a.mesh.position.copy(_tick);

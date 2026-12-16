@@ -86,6 +86,12 @@ STAGE_ARCHETYPES = (
 )
 STAGE_PALETTES = ("office", "courtroom", "cafe", "home", "dark_thriller", "golden")
 DEFAULT_STAGE_PALETTE = "office"
+# MP3: the office palette carries a Day / Evening dressing mood. "office_evening" is accepted
+# as an alias and folded onto palette="office" + mood="evening", so the locked 6-palette
+# STAGE_PALETTES catalog contract (and its exact-tuple tests) stays untouched.
+OFFICE_MOODS = ("day", "evening")
+DEFAULT_OFFICE_MOOD = "evening"  # ChupChaap's lamp-lit 48 Laws look
+STAGE_PALETTES_ACCEPTED = STAGE_PALETTES + ("office_evening",)
 MAX_STAGE_WALL_TEXT_LEN = 64
 STAGE_SPEED_MIN = 0.0
 STAGE_SPEED_MAX = 3.0
@@ -238,6 +244,19 @@ def normalize_hero_prop(raw: Any) -> dict[str, Any] | None:
     return out
 
 
+def normalize_office_mood(raw: Any, fallback: str | None = DEFAULT_OFFICE_MOOD) -> str | None:
+    """MP3: clamp an office Day/Evening mood. Palette aliases are accepted so a job option,
+    a blueprint field and a stage palette all resolve to the same dressing."""
+    v = str(raw or "").strip().lower()
+    if v in OFFICE_MOODS:
+        return v
+    if v == "office_evening":
+        return "evening"
+    if v == "office":
+        return "day"
+    return fallback
+
+
 def normalize_stage_config(raw: Any) -> dict[str, Any] | None:
     """Validate and clamp a Sprint-3 stage config.
 
@@ -251,8 +270,14 @@ def normalize_stage_config(raw: Any) -> dict[str, Any] | None:
     if archetype not in STAGE_ARCHETYPES:
         return None
     palette = str(raw.get("palette") or DEFAULT_STAGE_PALETTE).strip().lower()
-    if palette not in STAGE_PALETTES:
+    if palette not in STAGE_PALETTES_ACCEPTED:
         palette = DEFAULT_STAGE_PALETTE
+    # MP3: mood is optional and only emitted when the caller asked for it, so the normalized
+    # default config keeps its exact {archetype, palette, speed} shape.
+    mood = normalize_office_mood(raw.get("mood"), fallback=None)
+    if palette == "office_evening":
+        palette = "office"
+        mood = mood or "evening"
     accent = str(raw.get("accent") or "").strip()[:MAX_STAGE_ACCENT_LEN]
     wall_text = str(raw.get("wall_text") or "").strip()[:MAX_STAGE_WALL_TEXT_LEN]
     try:
@@ -269,6 +294,8 @@ def normalize_stage_config(raw: Any) -> dict[str, Any] | None:
         out["accent"] = accent
     if wall_text:
         out["wall_text"] = wall_text
+    if mood:
+        out["mood"] = mood
     return out
 
 
@@ -347,6 +374,10 @@ ASSET_CATALOG = {
     "hero_prop_types": list(HERO_PROP_TYPES),
     "stage_archetypes": list(STAGE_ARCHETYPES),
     "stage_palettes": list(STAGE_PALETTES),
+    # MP3: additive office Day/Evening mood catalog (the 6-palette list above is unchanged).
+    "office_moods": list(OFFICE_MOODS),
+    "default_office_mood": DEFAULT_OFFICE_MOOD,
+    "stage_palettes_accepted": list(STAGE_PALETTES_ACCEPTED),
     "expressions": [
         "neutral", "smug", "proud", "curious", "worried", "nervous", "scared",
         "shocked", "panicked", "deadpan", "happy", "angry", "stern",
@@ -605,6 +636,9 @@ class EpisodeBlueprint:
     director_score: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_DIRECTOR_SCORE))
     visual_render_mode: str = "3d_cartoon"
     director_warnings: list[str] = field(default_factory=list)
+    # MP3: episode-wide office Day/Evening dressing, persisted with the blueprint so
+    # re-directing and re-rendering keep the chosen palette.
+    office_mood: str = DEFAULT_OFFICE_MOOD
 
     def to_dict(self) -> dict:
         return {
@@ -613,6 +647,7 @@ class EpisodeBlueprint:
             "style": self.style,
             "visual_style": self.visual_style,
             "visual_render_mode": self.visual_render_mode,
+            "office_mood": self.office_mood,
             "show_character_labels": self.show_character_labels,
             "fps": self.fps,
             "total_frames": self.total_frames,
@@ -2086,6 +2121,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         style=style,
         visual_style=visual_style,
         visual_render_mode=str(raw.get("visual_render_mode") or raw.get("visualRenderMode") or "3d_cartoon").strip().lower(),
+        office_mood=normalize_office_mood(raw.get("office_mood")) or DEFAULT_OFFICE_MOOD,
         show_character_labels=raw.get("show_character_labels") is not False,
         fps=fps,
         total_frames=total_frames,

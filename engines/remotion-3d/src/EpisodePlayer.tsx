@@ -60,8 +60,13 @@ import type {
   CardSpec,
   StageConfig,
   StageArchetypeResult,
+  OfficeMood,
 } from "./types";
-import { DEFAULT_CAPTION_CONFIG, DEFAULT_FX_CONFIG } from "./types";
+import {
+  DEFAULT_CAPTION_CONFIG,
+  DEFAULT_FX_CONFIG,
+  normalizeOfficeMood,
+} from "./types";
 
 function smootherstep(t: number): number {
   const x = Math.max(0, Math.min(1, t));
@@ -1930,6 +1935,11 @@ const CharacterLabelsLayer: React.FC<{
 interface WorldStageProps {
   shot: ShotSpec;
   cast: CastMember[];
+  /**
+   * MP3: episode-level office Day/Evening dressing. Resolved once by EpisodePlayer from
+   * blueprint.office_mood (falling back to the shot's stage_config.mood, then "evening").
+   */
+  officeMood?: OfficeMood;
   style?: string;
   frame: number;
   localFrame: number;
@@ -1950,6 +1960,7 @@ interface WorldStageProps {
 const WorldStage: React.FC<WorldStageProps> = ({
   shot,
   cast,
+  officeMood,
   style,
   frame,
   localFrame,
@@ -1994,9 +2005,20 @@ const WorldStage: React.FC<WorldStageProps> = ({
     return buildStageArchetype(stageConfig);
   }, [JSON.stringify(stageConfig)]);
 
+  // MP3: metaphor_void is an abstract cyclorama — legacy ground/set props (the parked scooter,
+  // crates, vehicles) have no business there, so they are suppressed for that archetype only.
+  const suppressLegacyProps = stageConfig?.archetype === "metaphor_void";
+
+  // MP3: the office mood only changes the office set; a shot-level stage_config.mood wins over the
+  // episode default so a single blueprint flip repaints every shot.
+  const resolvedOfficeMood = normalizeOfficeMood(stageConfig?.mood ?? officeMood);
+
   const setGroup = useMemo(
-    () => (stageConfig || RegistrySet ? null : buildSet(effectiveSetId, light)),
-    [RegistrySet, effectiveSetId, light, stageConfig],
+    () =>
+      stageConfig || RegistrySet
+        ? null
+        : buildSet(effectiveSetId, light, resolvedOfficeMood),
+    [RegistrySet, effectiveSetId, light, stageConfig, resolvedOfficeMood],
   );
 
   useEffect(() => {
@@ -2039,6 +2061,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
     type PropPlacement =
       | { key: string; kind: "mesh"; meshGroup: THREE.Group }
       | { key: string; kind: "sprite"; position: Vec3; rotationY: number; src: string };
+    // MP3: the abstract cyclorama has no ground to park props on — return early so no scooter,
+    // crate or vehicle is ever built into a metaphor_void shot.
+    if (suppressLegacyProps) return [] as PropPlacement[];
     const { actorPlacements: staticActorPlacements, focus: staticFocus } = computeShotSceneState(
       shot,
       cast,
@@ -2135,14 +2160,38 @@ const WorldStage: React.FC<WorldStageProps> = ({
       meshGroup.rotation.y = rotY;
       return { key, kind: "mesh", meshGroup };
     });
-  }, [shot.id, effectiveSetId, cast]);
+  }, [shot.id, effectiveSetId, cast, suppressLegacyProps]);
 
   // Sprint 2: build the hero prop once per shot — keyed on shot id + serialized spec,
   // NEVER on frame — so the 3D mesh/textures are built once and animated imperatively.
-  const heroProp = useMemo(() => buildHeroProp(shot.hero_prop ?? undefined), [
-    shot.id,
-    JSON.stringify(shot.hero_prop),
-  ]);
+  //
+  // MP3: the prop is placed in a collision-safe FOREGROUND/SIDE zone instead of dead centre on the
+  // actor: it sits chest-height, offset toward frame centre and 1.25 m toward the lens, so it never
+  // covers a face or a body, and its face is yawed to point straight at the shot camera (the old
+  // axis-aligned placement left document_slab / clock_pie reading edge-on from off-axis rigs).
+  const heroProp = useMemo(() => {
+    const spec = shot.hero_prop;
+    if (!spec) return null;
+    const scale = Math.max(0.4, Math.min(2.5, spec.scale ?? 1));
+    const staticState = computeShotSceneState(shot, cast, 0, 0, frameAspect);
+    const anchor = staticState.actorPlacements[0]?.position ?? staticState.focus;
+    const cam = staticState.rig.pos;
+    const explicit = spec.position;
+    let pos: Vec3;
+    if (explicit) {
+      pos = [explicit[0], explicit[1], explicit[2]];
+    } else {
+      const side = anchor[0] > 0.35 ? -1 : 1; // toward frame centre, or right when centred
+      const sideOffset = side * (1.05 + 0.35 * scale);
+      pos = [
+        Math.max(-6.5, Math.min(6.5, anchor[0] + sideOffset)),
+        Math.max(0.95, anchor[1] + 1.12),
+        anchor[2] + 1.25,
+      ];
+    }
+    const yaw = Math.atan2(cam[0] - pos[0], cam[2] - pos[2]);
+    return buildHeroProp({ ...spec, position: pos, yaw });
+  }, [shot.id, JSON.stringify(shot.hero_prop), cast, frameAspect]);
 
   const prevHeroPropRef = useRef<ReturnType<typeof buildHeroProp> | null>(null);
 
@@ -2415,6 +2464,10 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
   const fx: FxConfig = { ...DEFAULT_FX_CONFIG, ...(fxConfig || {}) };
   const draft = String(render_quality || "").toLowerCase() === "draft";
 
+  // MP3: episode-level office Day/Evening dressing, persisted on the blueprint (ChupChaap ships
+  // with the lamp-lit "evening" room). Re-directing and re-rendering both read it from here.
+  const episodeOfficeMood = normalizeOfficeMood(blueprint.office_mood);
+
   // Guarantee contiguous coverage across every frame so shots never drop out at boundaries.
   const orderedShots = useMemo(() => {
     const sorted = [...(blueprint.shots || [])].sort((x, y) => x.a - y.a);
@@ -2554,6 +2607,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
           <WorldStage
             shot={activeShot}
             cast={blueprint.cast}
+            officeMood={episodeOfficeMood}
             style={blueprint.style}
             frame={frame}
             localFrame={localFrame}

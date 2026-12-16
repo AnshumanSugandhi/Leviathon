@@ -29,8 +29,10 @@ from ...engines.remotion_3d import director
 from ...engines.remotion_3d import renderer as remotion_renderer
 from ...engines.remotion_3d.schema import (
     ASSET_CATALOG,
+    DEFAULT_OFFICE_MOOD,
     normalize_director_score,
     normalize_episode_aspect_ratio,
+    normalize_office_mood,
     normalize_shot_props,
     validate_blueprint,
 )
@@ -224,6 +226,9 @@ class Layer3DirectRequest(BaseModel):
     default_set: str = ""
     default_light: str = ""
     director_score: dict[str, str] | None = None
+    # MP3: office Day/Evening dressing chosen in Layer 03. Persisted on the job so a re-direct
+    # (which regenerates the blueprint) keeps the lamp-lit / sunlit look the user picked.
+    office_mood: str | None = None
 
 
 class SaveDirectorScoreRequest(BaseModel):
@@ -1651,6 +1656,13 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
         raise HTTPException(500, str(e)) from e
 
     blueprint["visual_render_mode"] = vrm
+    # MP3: the director regenerates the blueprint, so re-stamp the Layer-03 office mood here.
+    # An explicit request value wins; otherwise keep whatever the job already had.
+    blueprint["office_mood"] = normalize_office_mood(
+        req.office_mood if req.office_mood else job.get("blueprint", {}).get("office_mood")
+    ) or DEFAULT_OFFICE_MOOD
+    job["office_mood"] = blueprint["office_mood"]
+    job["options"]["office_mood"] = blueprint["office_mood"]
     job["layers"]["visuals"].update(status="done", model=blueprint.get("_meta", {}).get("model"), visual_render_mode=vrm)
     job["blueprint"] = blueprint
     if blueprint.get("director_score"):
