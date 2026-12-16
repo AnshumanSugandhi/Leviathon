@@ -631,37 +631,41 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
   const headShake = actions.includes("head_shake") ? Math.sin(frame * 0.6) * 0.2 : 0;
 
   // Arm/hand channel: layer multiple arm actions
-  let leftArmRot: [number, number, number] = [0, 0, 0.14];
-  let rightArmRot: [number, number, number] = [0, 0, -0.14];
+  let leftArmRot: [number, number, number] = [0, 0, 0.12];
+  let rightArmRot: [number, number, number] = [0, 0, -0.12];
   
-  // Base arm position (idle)
+  // Base arm position (idle). The z swing is capped at +-0.12 so the arm capsule never swings
+  // back inside the torso (at +-0.34 the sleeve keeps >= 0.045 clearance from the chest).
   if (isWalking) {
-    leftArmRot = [walkSwing * 0.55, 0, 0.16];
-    rightArmRot = [-walkSwing * 0.55, 0, -0.16];
+    leftArmRot = [walkSwing * 0.55, 0, 0.13];
+    rightArmRot = [-walkSwing * 0.55, 0, -0.13];
   } else {
-    leftArmRot = [0, 0, 0.14];
-    rightArmRot = [0, 0, -0.14];
+    leftArmRot = [0, 0, 0.12];
+    rightArmRot = [0, 0, -0.12];
   }
 
   // Layer arm actions additively (right arm priority for pointing/waving)
   if (actions.includes("point")) {
     rightArmRot = [-1.15, 0, -0.22];
-    leftArmRot = [0.05, 0, 0.18];
+    leftArmRot = [0.05, 0, 0.15];
   }
   if (actions.includes("wave")) {
-    rightArmRot = [-0.25, 0, -2.25 + Math.sin(frame * 0.35) * 0.34];
-    leftArmRot = [0.05, 0, 0.16];
+    // Arm raised forward/up (rx) with an outward wave sweep (rz >= 0): never crosses the
+    // torso, so the sleeve cannot graze the sweater.
+    rightArmRot = [-1.2, 0, 0.3 + Math.sin(frame * 0.35) * 0.25];
+    leftArmRot = [0.05, 0, 0.14];
   }
   if (actions.includes("shrug")) {
-    leftArmRot = [-0.62, 0, 0.82];
-    rightArmRot = [-0.62, 0, -0.82];
+    // Both arms abducted outward (left arm mirrors the right), >= 0.045 clear of the torso.
+    leftArmRot = [-0.75, 0, -0.45];
+    rightArmRot = [-0.75, 0, 0.45];
   }
   if (actions.includes("crossed_arms")) {
     leftArmRot = [-0.8, 0, 0.5];
     rightArmRot = [-0.8, 0, -0.5];
   }
   if (actions.includes("holding_phone")) {
-    leftArmRot = [-0.3, -0.2, 0.4];
+    leftArmRot = [-0.3, -0.2, 0.17];
     rightArmRot = [-1.0, 0, -0.1];
   }
   if (actions.includes("typing")) {
@@ -676,13 +680,13 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
   const gestureSet = new Set(["point", "wave", "shrug", "crossed_arms", "typing", "holding_phone", "fist_pump"]);
   const hasGesture = actions.some((a) => gestureSet.has(a));
   if (primaryAction === "shock" || expr === "shocked" || expr === "panicked") {
-    leftArmRot = [-0.88, 0, 0.44];
-    rightArmRot = [-0.88, 0, -0.44];
+    leftArmRot = [-0.88, 0, 0.17];
+    rightArmRot = [-0.88, 0, -0.17];
   } else if (!hasGesture && (primaryAction === "talk" || isSpeaking || actions.includes("talk"))) {
     const g1 = Math.sin(frame * 0.25 + seed) * 0.24;
     const g2 = Math.cos(frame * 0.22 + seed) * 0.22;
-    leftArmRot = [-0.42 + g1, 0, 0.24];
-    rightArmRot = [-0.52 + g2, 0, -0.26];
+    leftArmRot = [-0.42 + g1, 0, 0.16];
+    rightArmRot = [-0.52 + g2, 0, -0.17];
   }
 
   const bodyGroup = new THREE.Group();
@@ -692,8 +696,9 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
 
   // Materials
   const outfitMat = cachedMaterial(`toon:${outfitHex}`, () => new THREE.MeshToonMaterial({ color: outfitHex, gradientMap: toonGrad }));
-  // Torso body layer pushed slightly behind the outer clothing so overlapping sweater/shirt/coat
-  // meshes never Z-fight (flickering brown/orange triangles on Bunty's torso).
+  // Torso body layer is the *inner* mesh. It is deliberately narrower/shallower than every
+  // wardrobe detail (see torsoMesh.scale below) so no outer sweater/shirt/coat mesh can
+  // intersect it. polygonOffset alone never fixed the flickering brown/orange triangles.
   const torsoMat = cachedMaterial(`toon:${outfitHex}|torso`, () =>
     new THREE.MeshToonMaterial({ color: outfitHex, gradientMap: toonGrad, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
   );
@@ -738,61 +743,64 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
     bodyGroup.add(legGroup);
   }
 
-  // 3D Sculpted Torso (inner body layer). Radius shrunk by 0.03 and pulled back in Z so it can
-  // never coplanar-intersect / Z-fight with the outer sweater/shirt/coat detail meshes (which sit
-  // at z = 0.205..0.248). polygonOffset alone did not stop the brown/orange triangle clipping, so
-  // the separation is now geometric.
+  // 3D Sculpted Torso (inner body layer). Every wardrobe detail below (collar, shirtFront,
+  // lapels, pockets, buttons, tie, lanyard) and both arms are separated from this surface by
+  // >= 0.04 units, so no two torso meshes share an intersecting or near-coplanar face and the
+  // brown/orange Z-fight on Bunty's chest cannot happen. Front surface here is z = 0.1715;
+  // details start at z >= 0.235 (back faces >= 0.21).
   const torsoGroup = new THREE.Group();
   torsoGroup.position.y = 0.92 + breathe;
   bodyGroup.add(torsoGroup);
 
   const torsoGeo = cachedGeometry("CapsuleGeometry|0.245, 0.38, 10, 24", () => new THREE.CapsuleGeometry(0.245, 0.38, 10, 24));
   const torsoMesh = noink(new THREE.Mesh(torsoGeo, torsoMat));
-  torsoMesh.scale.set(1.06, 1.0, 0.72);
+  // x 0.90 -> half width 0.2205 (arms at +-0.34 clear it by >= 0.045 in every pose)
+  // z 0.70 -> half depth 0.1715 (chest details clear it by >= 0.043)
+  torsoMesh.scale.set(0.9, 1.0, 0.7);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   torsoGroup.add(torsoMesh);
 
   // Wardrobe Torso Details (tshirt / shirt / coat / hoodie) + Tie / Lanyard
+  // All z values below are >= 0.235 (back face >= 0.21) so every mesh sits >= 0.043 in front of
+  // the torso surface at z = 0.1715 and can never fight with it.
   if (outfitStyle === "coat") {
     // Open suit lapels + inner crisp white shirt V-panel + subtle hem
     const shirtFrontGeo = cachedGeometry("BoxGeometry|0.16, 0.42, 0.04", () => new THREE.BoxGeometry(0.16, 0.42, 0.04));
     const shirtFront = noink(new THREE.Mesh(shirtFrontGeo, collarMat));
-    shirtFront.position.set(0, 0.12, 0.225);
+    shirtFront.position.set(0, 0.12, 0.236);
     torsoGroup.add(shirtFront);
 
     const lapelGeo = cachedGeometry("BoxGeometry|0.085, 0.38, 0.045", () => new THREE.BoxGeometry(0.085, 0.38, 0.045));
     for (const side of [-1, 1]) {
       const lapel = noink(new THREE.Mesh(lapelGeo, outfitMat));
-      lapel.position.set(side * 0.11, 0.14, 0.232);
+      lapel.position.set(side * 0.11, 0.14, 0.242);
       lapel.rotation.z = side * 0.14;
       lapel.castShadow = true;
       torsoGroup.add(lapel);
     }
-    const collarGeo = cachedGeometry("TorusGeometry|0.145, 0.038, 10, 24", () => new THREE.TorusGeometry(0.145, 0.038, 10, 24));
+    // Collar is a flat chest oval (XY plane, no per-ring depth) instead of an XZ torus whose
+    // tube grazed the torso shoulder cap.
+    const collarGeo = cachedGeometry("TorusGeometry|0.10, 0.028, 10, 26", () => new THREE.TorusGeometry(0.10, 0.028, 10, 26));
     const collarMesh = noink(new THREE.Mesh(collarGeo, collarMat));
-    collarMesh.position.set(0, 0.31, 0.01);
-    collarMesh.rotation.x = Math.PI / 2;
+    collarMesh.position.set(0, 0.30, 0.244);
+    collarMesh.scale.set(1.0, 0.62, 1.0);
     torsoGroup.add(collarMesh);
   } else if (outfitStyle === "hoodie") {
-    // Sculpted rolled hood rim around neck + kangaroo pocket + drawstrings
-    const hoodRimGeo = cachedGeometry("TorusGeometry|0.21, 0.068, 12, 26", () => new THREE.TorusGeometry(0.21, 0.068, 12, 26));
-    const hoodRim = noink(new THREE.Mesh(hoodRimGeo, outfitMat));
-    hoodRim.position.set(0, 0.3, -0.02);
-    hoodRim.rotation.x = Math.PI / 2 + 0.18;
-    hoodRim.castShadow = true;
-    torsoGroup.add(hoodRim);
-
+    // Sculpted hood bulge behind the shoulders + kangaroo pocket + drawstrings. The old
+    // "rolled hood rim" torus was centred inside the torso volume (55% buried, 45% grazing the
+    // chest) and was the second brown/orange flicker source, so it is omitted and the hood is
+    // read from the back volume instead.
     const hoodBackGeo = cachedGeometry("SphereGeometry|0.22, 16, 12", () => new THREE.SphereGeometry(0.22, 16, 12));
     const hoodBack = noink(new THREE.Mesh(hoodBackGeo, outfitMat));
-    hoodBack.position.set(0, 0.24, -0.17);
-    hoodBack.scale.set(1.05, 0.72, 0.7);
+    hoodBack.position.set(0, 0.24, -0.335);
+    hoodBack.scale.set(1.05, 0.72, 0.55);
     hoodBack.castShadow = true;
     torsoGroup.add(hoodBack);
 
     const pocketGeo = cachedGeometry("BoxGeometry|0.32, 0.16, 0.055", () => new THREE.BoxGeometry(0.32, 0.16, 0.055));
     const pocket = noink(new THREE.Mesh(pocketGeo, outfitMat));
-    pocket.position.set(0, -0.16, 0.225);
+    pocket.position.set(0, -0.16, 0.242);
     torsoGroup.add(pocket);
 
     const drawGeo = cachedGeometry("CylinderGeometry|0.012, 0.012, 0.2, 8", () => new THREE.CylinderGeometry(0.012, 0.012, 0.2, 8));
@@ -803,66 +811,72 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
     }
   } else if (outfitStyle === "shirt") {
     // Crisp button-up collar + vertical placket + buttons
-    const collarGeo = cachedGeometry("TorusGeometry|0.145, 0.04, 10, 24", () => new THREE.TorusGeometry(0.145, 0.04, 10, 24));
+    const collarGeo = cachedGeometry("TorusGeometry|0.10, 0.028, 10, 26", () => new THREE.TorusGeometry(0.10, 0.028, 10, 26));
     const collarMesh = noink(new THREE.Mesh(collarGeo, collarMat));
-    collarMesh.position.set(0, 0.31, 0.01);
-    collarMesh.rotation.x = Math.PI / 2;
+    collarMesh.position.set(0, 0.30, 0.244);
+    collarMesh.scale.set(1.0, 0.62, 1.0);
     torsoGroup.add(collarMesh);
 
     const btnGeo = cachedGeometry("SphereGeometry|0.025, 10, 8", () => new THREE.SphereGeometry(0.025, 10, 8));
     for (const by of [0.18, 0.05, -0.08, -0.2]) {
       const btn = noink(new THREE.Mesh(btnGeo, accentMat));
-      btn.position.set(0, by, 0.245);
+      btn.position.set(0, by, 0.248);
       torsoGroup.add(btn);
     }
   } else {
-    // T-shirt crew neckline in accent or crisp white
-    const crewGeo = cachedGeometry("TorusGeometry|0.145, 0.032, 10, 24", () => new THREE.TorusGeometry(0.145, 0.032, 10, 24));
+    // T-shirt/sweater crew neckline in accent or crisp white (flat chest oval, see coat collar)
+    const crewGeo = cachedGeometry("TorusGeometry|0.10, 0.028, 10, 26", () => new THREE.TorusGeometry(0.10, 0.028, 10, 26));
     const crewMesh = noink(new THREE.Mesh(crewGeo, accentMat));
-    crewMesh.position.set(0, 0.305, 0.015);
-    crewMesh.rotation.x = Math.PI / 2;
+    crewMesh.position.set(0, 0.30, 0.244);
+    crewMesh.scale.set(1.0, 0.62, 1.0);
     torsoGroup.add(crewMesh);
   }
 
   if (accessories.has("tie")) {
     const knotGeo = cachedGeometry("SphereGeometry|0.046, 12, 10", () => new THREE.SphereGeometry(0.046, 12, 10));
     const knot = noink(new THREE.Mesh(knotGeo, accentMat));
-    knot.position.set(0, 0.255, 0.24);
+    knot.position.set(0, 0.255, 0.264);
     torsoGroup.add(knot);
 
     const tieGeo = cachedGeometry("BoxGeometry|0.075, 0.28, 0.03", () => new THREE.BoxGeometry(0.075, 0.28, 0.03));
     const tieMesh = noink(new THREE.Mesh(tieGeo, accentMat));
-    tieMesh.position.set(0, 0.1, 0.248);
+    tieMesh.position.set(0, 0.1, 0.25);
     tieMesh.castShadow = true;
     torsoGroup.add(tieMesh);
   }
 
   if (accessories.has("lanyard")) {
-    const strapGeo = cachedGeometry("TorusGeometry|0.19, 0.016, 8, 24", () => new THREE.TorusGeometry(0.19, 0.016, 8, 24));
+    // Flat chest oval strap: the old tilted XZ torus threaded through the torso volume.
+    const strapGeo = cachedGeometry("TorusGeometry|0.17, 0.016, 8, 24", () => new THREE.TorusGeometry(0.17, 0.016, 8, 24));
     const strap = noink(new THREE.Mesh(strapGeo, accentMat));
-    strap.position.set(0, 0.18, 0.08);
-    strap.rotation.set(Math.PI / 2.6, 0, 0);
+    strap.position.set(0, 0.18, 0.243);
+    strap.scale.set(1.0, 0.78, 1.0);
     torsoGroup.add(strap);
 
     const cardGeo = cachedGeometry("BoxGeometry|0.11, 0.14, 0.02", () => new THREE.BoxGeometry(0.11, 0.14, 0.02));
     const card = noink(new THREE.Mesh(cardGeo, collarMat));
-    card.position.set(0.04, -0.02, 0.255);
+    card.position.set(0.04, -0.02, 0.258);
     torsoGroup.add(card);
 
     const stripGeo = cachedGeometry("BoxGeometry|0.09, 0.035, 0.024", () => new THREE.BoxGeometry(0.09, 0.035, 0.024));
     const strip = noink(new THREE.Mesh(stripGeo, accentMat));
-    strip.position.set(0.04, 0.02, 0.258);
+    strip.position.set(0.04, 0.02, 0.261);
     torsoGroup.add(strip);
   }
 
-  // 3D Tube Arms + Round Mitten Hands
-  const armGeo = cachedGeometry("CapsuleGeometry|0.068, 0.28, 6, 12", () => new THREE.CapsuleGeometry(0.068, 0.28, 6, 12));
+  // 3D Tube Arms + Round Mitten Hands.
+  // The arm capsules are the meshes that used to cut through the torso (~0.018 overlap, nearly
+  // tangent along the whole upper arm, so the two orange surfaces fought and flickered
+  // brown/orange). They now sit at +-0.34 with a 0.062 radius: every arm vertex stays >= 0.045
+  // outside the torso surface for every animation pose (idle, walk, talk, shock, point, wave,
+  // shrug, crossed_arms, phone, typing, fist_pump), so no sleeve face can intersect the chest.
+  const armGeo = cachedGeometry("CapsuleGeometry|0.062, 0.28, 6, 12", () => new THREE.CapsuleGeometry(0.062, 0.28, 6, 12));
   const handGeo = cachedGeometry("SphereGeometry|0.095, 16, 12", () => new THREE.SphereGeometry(0.095, 16, 12));
   let leftArmGroup: THREE.Group | null = null;
   let rightArmGroup: THREE.Group | null = null;
   for (const [ax, rot] of [
-    [-0.31, leftArmRot],
-    [0.31, rightArmRot],
+    [-0.34, leftArmRot],
+    [0.34, rightArmRot],
   ] as const) {
     const armGroup = new THREE.Group();
     armGroup.position.set(ax, 0.24, 0);

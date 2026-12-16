@@ -2284,7 +2284,10 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
   const hasTopStyleCard = ["chat_story", "versus_split", "evidence_board", "creator_motion"].includes(
     activeVisualStyle,
   );
-  const hasTopCard = hasHudBadge || hasTopStyleCard || Boolean(activeShot.ui_card);
+  // A shot renders at most ONE top-of-frame card. `ui_card` (TopCard) wins: the HUD badge is
+  // suppressed so the two never stack on top of each other in the upper third.
+  const hudBadgeVisible = hasHudBadge && !activeShot.ui_card;
+  const hasTopCard = hudBadgeVisible || hasTopStyleCard || Boolean(activeShot.ui_card);
   const gradeTone = resolveGradeParams(
     activeShot.light === "night" ? "night" : activeShot.light === "golden" ? "golden" : "day",
     activeVisualStyle,
@@ -2365,7 +2368,12 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
           shotIndex={activeShotIndex}
         />
       )}
-      <HudBadgeOverlay badge={activeShot.hud_badge} localFrame={localFrame} fps={fpsSafe} height={height} />
+      <HudBadgeOverlay
+        badge={hudBadgeVisible ? activeShot.hud_badge : null}
+        localFrame={localFrame}
+        fps={fpsSafe}
+        height={height}
+      />
       <VisualInsertOverlay
         insert={activeShot.visual_insert}
         shotStartSec={shotStartSec}
@@ -2404,7 +2412,7 @@ const TopCard: React.FC<{
   localFrame: number;
   fps: number;
   shotLen: number;
-}> = ({ card, width, height, localFrame, fps, shotLen }) => {
+}> = ({ card, height, localFrame, fps, shotLen }) => {
   // Spring entrance over the first frames of the shot; fade out over the last ~8 frames.
   const entry = spring({
     frame: Math.max(0, localFrame),
@@ -2415,42 +2423,49 @@ const TopCard: React.FC<{
   const exit = Math.max(0, Math.min(1, (shotLen - localFrame) / 8));
   const opacity = p * exit;
   const accent = card.accent || "#3B82F6";
-  const cardW = Math.min(width * 0.92, 760);
+  // Every size below is authored for the 1920px-tall vertical frame and scales with the real
+  // composition height, so the card reads at the same apparent weight on any output size.
+  const s = Math.max(0.75, Math.min(1.3, (height || 1920) / 1920));
+  const px = (v: number) => Math.round(v * s);
 
   const sheet: React.CSSProperties = {
-    background: `linear-gradient(180deg, rgba(15, 18, 26, 0.84), rgba(11, 13, 19, 0.74))`,
+    background: `linear-gradient(180deg, rgba(15, 18, 26, 0.9), rgba(11, 13, 19, 0.82))`,
     backdropFilter: "blur(16px) saturate(1.1)",
     WebkitBackdropFilter: "blur(16px) saturate(1.1)",
-    border: `1px solid rgba(255, 255, 255, 0.14)`,
-    borderRadius: 16,
-    boxShadow: "0 20px 44px rgba(0, 0, 0, 0.55)",
-    padding: "14px 16px 12px",
-    color: "#E8EDF5",
+    // Crisp accent edge: a 2px accent border plus a hairline inner highlight keeps the card
+    // separated from the 3D plate instead of dissolving into it.
+    border: `2px solid ${accent}`,
+    borderRadius: 20,
+    boxShadow: `0 22px 48px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.12)`,
+    padding: `${px(26)}px ${px(26)}px ${px(24)}px`,
+    color: "#F2F6FC",
   };
 
   const head: React.CSSProperties = {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 8,
+    gap: px(10),
+    marginBottom: px(10),
   };
   const title: React.CSSProperties = {
     fontFamily: '"Poppins ExtraBold", "Poppins", Inter, system-ui, sans-serif',
     fontWeight: 800,
-    fontSize: 17,
-    lineHeight: 1.2,
+    fontSize: px(36),
+    lineHeight: 1.18,
     letterSpacing: "0.2px",
     color: "#FFFFFF",
+    textShadow: "0 2px 10px rgba(0, 0, 0, 0.55)",
   };
   const subtitle: React.CSSProperties = {
-    fontSize: 12.5,
-    color: "#9FB0C8",
-    marginTop: 2,
+    fontSize: px(24),
+    color: "#B9C8DC",
+    marginTop: px(2),
   };
   const body: React.CSSProperties = {
-    fontSize: 14,
-    lineHeight: 1.5,
-    color: "#E8EDF5",
+    fontSize: px(28),
+    lineHeight: 1.45,
+    color: "#F2F6FC",
     whiteSpace: "pre-wrap",
   };
 
@@ -2460,7 +2475,7 @@ const TopCard: React.FC<{
         position: "absolute",
         left: "50%",
         top: "9%",
-        width: cardW,
+        width: "88%",
         transform: `translate(-50%, 0) translateY(${20 * (1 - p)}px) scale(${0.94 + 0.06 * p})`,
         transformOrigin: "50% 0",
         opacity,
@@ -2470,20 +2485,21 @@ const TopCard: React.FC<{
     >
       <div style={sheet}>
         <div style={head}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: px(10) }}>
             {card.variant === "law" && (
               <span
                 style={{
                   fontFamily: '"Poppins ExtraBold", "Poppins", Inter, system-ui, sans-serif',
                   fontWeight: 800,
-                  fontSize: 11,
+                  fontSize: px(22),
                   letterSpacing: "1px",
                   textTransform: "uppercase",
                   color: accent,
-                  border: `1px solid ${accent}`,
-                  borderRadius: 6,
-                  padding: "1px 8px",
-                  boxShadow: `0 0 10px ${accent}`,
+                  border: `1.5px solid ${accent}`,
+                  borderRadius: 8,
+                  padding: `${px(2)}px ${px(10)}px`,
+                  boxShadow: `0 0 12px ${accent}`,
+                  whiteSpace: "nowrap",
                 }}
               >
                 {card.badge || "LAW"}
@@ -2492,7 +2508,7 @@ const TopCard: React.FC<{
             <span style={title}>{card.title}</span>
           </div>
           {card.variant === "chat" && card.badge && (
-            <span style={{ fontSize: 11, color: "#9FB0C8", fontFamily: "Inter, system-ui, sans-serif" }}>
+            <span style={{ fontSize: px(22), color: "#B9C8DC", fontFamily: "Inter, system-ui, sans-serif", whiteSpace: "nowrap" }}>
               {card.badge}
             </span>
           )}
@@ -2503,20 +2519,20 @@ const TopCard: React.FC<{
               ...subtitle,
               display: "inline-flex",
               alignItems: "center",
-              gap: 6,
-              background: "rgba(255, 255, 255, 0.05)",
-              borderRadius: 8,
-              padding: "2px 10px",
-              marginBottom: 8,
+              gap: px(6),
+              background: "rgba(255, 255, 255, 0.06)",
+              borderRadius: 10,
+              padding: `${px(3)}px ${px(12)}px`,
+              marginBottom: px(10),
               maxWidth: "84%",
             }}
           >
             {card.variant === "email" ? (
               <>
-                <span style={{ fontSize: 10.5, color: accent, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                <span style={{ fontSize: px(22), color: accent, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.5px" }}>
                   from
                 </span>
-                <span style={{ color: "#C7D2E0" }}>{card.subtitle}</span>
+                <span style={{ color: "#D3DEEB" }}>{card.subtitle}</span>
               </>
             ) : (
               card.subtitle
@@ -2524,19 +2540,19 @@ const TopCard: React.FC<{
           </div>
         )}
         {card.variant === "chat" ? (
-          <div style={{ background: "rgba(255, 255, 255, 0.07)", borderRadius: 12, padding: "10px 14px", borderLeft: `3px solid ${accent}` }}>
-            <div style={{ fontSize: 12.5, color: "#9FB0C8", marginBottom: 4, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.6px" }}>
+          <div style={{ background: "rgba(255, 255, 255, 0.08)", borderRadius: 14, padding: `${px(12)}px ${px(16)}px`, borderLeft: `${px(3)}px solid ${accent}` }}>
+            <div style={{ fontSize: px(22), color: "#B9C8DC", marginBottom: px(4), fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.6px" }}>
               Message
             </div>
             <div style={body}>{card.body}</div>
           </div>
         ) : card.variant === "email" ? (
-          <div style={{ background: "rgba(255, 255, 255, 0.06)", borderRadius: 12, padding: "10px 14px" }}>
-            <div style={{ fontSize: 12.5, color: "#C7D2E0", marginBottom: 5, fontWeight: 600 }}>Snippet</div>
+          <div style={{ background: "rgba(255, 255, 255, 0.07)", borderRadius: 14, padding: `${px(12)}px ${px(16)}px` }}>
+            <div style={{ fontSize: px(22), color: "#C7D2E0", marginBottom: px(5), fontWeight: 600 }}>Snippet</div>
             <div style={body}>{card.body}</div>
           </div>
         ) : (
-          <div style={{ fontSize: 14.5, lineHeight: 1.55, color: "#E8EDF5" }}>{card.body}</div>
+          <div style={{ ...body, lineHeight: 1.5 }}>{card.body}</div>
         )}
       </div>
     </div>

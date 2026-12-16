@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -491,15 +492,70 @@ def _clamp_words_to_window(words: list[dict[str, Any]], start: float, end: float
     return words
 
 
+# Em/en dashes (and the other dash glyphs a Layer 01 "LENE — YEH" beat marker can use) are
+# never rendered in burned-in captions: they become a space, and a token left with no
+# alphanumeric character is dropped entirely.
+_DASH_GLYPHS_RE = re.compile(r"[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]")
+# A caption track that leaves a hole longer than this inside a shot is treated as broken and
+# re-synthesized across the shot window (Day 8 rendered 0:27-0:40 with no captions at all).
+CAPTION_GAP_TOLERANCE_SEC = 2.0
+
+
+def _strip_dash_glyphs(text: Any) -> str:
+    """Remove dash glyphs; ``""`` when the token is left with no alphanumeric character."""
+    raw = str(text or "")
+    if not raw:
+        return ""
+    cleaned = re.sub(r"\s+", " ", _DASH_GLYPHS_RE.sub(" ", raw)).strip()
+    if not any(ch.isalnum() for ch in cleaned):
+        return ""
+    return cleaned
+
+
+def _caption_token(text: Any) -> str:
+    """Whisper-derived caption token: Romanized, dash glyphs stripped."""
+    raw = str(text or "")
+    if not raw:
+        return ""
+    return _strip_dash_glyphs(sanitize_romanized_line(raw)) or _strip_dash_glyphs(raw)
+
+
+def _dialogue_tokens(shot: dict[str, Any]) -> list[str]:
+    """Caption tokens for a shot: its dialogue verbatim, only dash markers removed."""
+    text = str(shot.get("dialogue") or shot.get("voiceover") or "")
+    out: list[str] = []
+    for tok in text.split():
+        cleaned = _strip_dash_glyphs(tok)
+        if cleaned:
+            out.append(cleaned)
+    return out
+
+
+def _caption_hole_sec(words: list[dict[str, Any]], start: float, end: float) -> float:
+    """Longest stretch of a shot window with no caption word on screen."""
+    span = max(0.0, end - start)
+    if not words:
+        return span
+    cursor = start
+    hole = 0.0
+    for word in sorted(words, key=lambda w: _safe_float(w.get("s"), start)):
+        ws = min(max(_safe_float(word.get("s"), start), start), end)
+        hole = max(hole, ws - cursor)
+        cursor = max(cursor, min(end, _safe_float(word.get("e"), ws)))
+    return max(hole, end - cursor)
+
+
 def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """Fit caption words strictly inside their blueprint shot windows.
 
-    Per shot with dialogue: Whisper words are accepted only when every word
-    lies inside [start_sec - 0.15, end_sec + 0.15] and their count matches the
-    dialogue token count within 35%. Otherwise those timestamps are discarded
-    and character-weighted timings are synthesized from the dialogue inside
-    [start_sec + 0.05, end_sec - 0.05]. A final pass clamps every word to
-    [start_sec, end_sec], so a word can never bleed into a neighbouring shot.
+    Per shot with dialogue: Whisper words are accepted only when every word lies inside
+    [start_sec - 0.15, end_sec + 0.15] and their count matches the dialogue token count
+    within 35%. Otherwise those timestamps are discarded and character-weighted timings are
+    synthesized from the dialogue inside [start_sec + 0.05, end_sec - 0.05]. A final pass
+    clamps every word to [start_sec, end_sec], so a word can never bleed into a neighbouring
+    shot, and re-synthesizes any shot whose captions are missing or leave a hole longer than
+    ``CAPTION_GAP_TOLERANCE_SEC`` — the Day 8 failure where Shots 4-7 crammed their words
+    into 19s-26s and 27s-40s rendered with no captions and no lip-sync at all.
     """
     shots = [
         s for s in ((blueprint or {}).get("shots") or [])
@@ -511,7 +567,7 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
     fps = max(1, int(_safe_float((blueprint or {}).get("fps"), 30) or 30))
     pool.sort(key=lambda w: _safe_float(w.get("s"), 0.0))
     any_dialogue = any(str(s.get("dialogue") or s.get("voiceover") or "").strip() for s in shots)
-    out: list[dict[str, Any]] = []
+    per_shot: list[list[dict[str, Any]]] = [[] for _ in shots]
     for idx, shot in enumerate(shots):
         start, end = _shot_window_sec(shot, fps)
         if end <= start:
@@ -547,7 +603,7 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
             start - 0.15 <= _safe_float(w.get("s"), start) and _safe_float(w.get("e"), start) <= end + 0.15
             for w in candidates
         )
-        tokens = str(shot.get("dialogue") or shot.get("voiceover") or "").split()
+        tokens = _dialogue_tokens(shot)
         use_candidates = False
         shot_words: list[dict[str, Any]] = []
         if tokens:
@@ -579,14 +635,15 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
             if inside_expanded:
                 use_candidates = True
                 for w in candidates:
+                    text = _caption_token(str(w.get("w") or ""))
+                    if not text:
+                        continue
                     nw = dict(w)
-                    nw["w"] = sanitize_romanized_line(str(nw.get("w") or ""))
+                    nw["w"] = text
                     shot_words.append(nw)
             else:
-                shot_words = _char_weighted_words(
-                    [sanitize_romanized_line(str(w.get("w") or "")) for w in candidates],
-                    start, end, shot=shot, bases=candidates,
-                )
+                texts = [t for t in (_caption_token(str(w.get("w") or "")) for w in candidates) if t]
+                shot_words = _char_weighted_words(texts, start, end, shot=shot, bases=candidates)
         else:
             shot_words = []
 
@@ -595,11 +652,35 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
         if use_candidates:
             candidate_ids = {id(w) for w in candidates}
             pool = [w for w in pool if id(w) not in candidate_ids]
-        out.extend(_clamp_words_to_window(shot_words, start, end))
+        per_shot[idx] = _clamp_words_to_window(shot_words, start, end)
+
+    # Hard guarantee: a shot whose dialogue produced no captions, or whose captions leave a
+    # hole longer than the tolerance, is re-synthesized across its whole window. A shot with
+    # dialogue can therefore never render caption-less / lip-sync-less frames again.
+    repaired: list[str] = []
+    for idx, shot in enumerate(shots):
+        start, end = _shot_window_sec(shot, fps)
+        if end <= start:
+            continue
+        tokens = _dialogue_tokens(shot)
+        if not tokens:
+            continue
+        hole = _caption_hole_sec(per_shot[idx], start, end)
+        if per_shot[idx] and hole <= CAPTION_GAP_TOLERANCE_SEC:
+            continue
+        per_shot[idx] = _clamp_words_to_window(
+            _char_weighted_words(tokens, start, end, shot=shot, shot_index=idx), start, end
+        )
+        repaired.append(f"{idx}({len(tokens)}w/{end - start:.1f}s, hole {hole:.1f}s)")
+
+    out: list[dict[str, Any]] = [w for ws in per_shot for w in ws]
     if pool and not any_dialogue:
         for w in pool:
+            text = _caption_token(str(w.get("w") or ""))
+            if not text:
+                continue
             nw = dict(w)
-            nw["w"] = sanitize_romanized_line(str(nw.get("w") or ""))
+            nw["w"] = text
             out.append(nw)
     out.sort(key=lambda w: (_safe_float(w.get("s"), 0.0), _safe_float(w.get("e"), 0.0)))
     # Every exported caption word must carry the exact index of the shot it renders in, so the
@@ -609,7 +690,25 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
         idx = _shot_index_at(_safe_float(word.get("s"), 0.0), shot_windows)
         if idx is not None:
             word["shot_index"] = idx
+    if repaired:
+        print(f"[captions] re-synthesized for shots {', '.join(repaired)}", flush=True)
+    worst = 0.0
+    worst_shot = -1
+    for idx, shot in enumerate(shots):
+        start, end = _shot_window_sec(shot, fps)
+        if end <= start:
+            continue
+        hole = _caption_hole_sec(per_shot[idx], start, end)
+        if hole > worst:
+            worst, worst_shot = hole, idx
+    if worst > CAPTION_GAP_TOLERANCE_SEC:
+        print(
+            f"[captions] WARNING shot {worst_shot} still has a {worst:.2f}s caption hole "
+            f"(no dialogue text to synthesize from)",
+            flush=True,
+        )
     return out
+
 
 
 def _write_props(

@@ -1752,14 +1752,24 @@ def _map_whisper_words_to_scenes(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Map Whisper word timestamps onto Layer 1 Roman Hinglish scenes and tag speakers.
 
-    Processes scenes in order, greedily matching each scene's dialogue tokens to Whisper
-    words starting from where the previous scene left off. The cursor into the whisper
-    stream never moves backwards, which guarantees:
-      - Monotonicity: scene N's words always come after scene N-1's (never jump ahead).
-      - No starvation: every spoken scene receives its own proportional word timestamps.
-      - Repeated tokens (40% / percent / numbers) cannot cause the matcher to skip scenes.
-      - Devanagari Whisper transcripts fall back to proportional distribution instead of
-        leaking into the wrong scene.
+    Two deterministic phases instead of one greedy pass:
+
+    1. Token match. Scenes are walked in order and each scene's dialogue tokens are matched
+       against the Whisper stream from a monotonic cursor. The cursor never moves backwards,
+       so repeated tokens (``40%`` / ``percent`` / ``8``) can never make a later scene jump
+       ahead and starve the scenes in between, and Devanagari transcripts simply match
+       nothing instead of leaking into a neighbouring scene.
+
+    2. Window allocation. Every scene earns a contiguous, non-overlapping window from the
+       real speech anchors: matched scenes are cut at the midpoint between the previous
+       scene's last spoken word and their own first spoken word, and a *run* of unmatched
+       scenes splits the whole real gap between them (character-weighted) rather than each
+       receiving a fixed 1.0s. That fixed slice was the Day 8 bug: Scenes 5-8 fell back to
+       1.0s each, so Shots 4-7 crammed their captions into 19s-26s and 27s-40s rendered with
+       no words at all (blacked-out captions and a frozen mouth track).
+
+    Unmatched scenes still receive character-weighted estimated words, and
+    ``_repair_whisper_scene_timing`` remains a backstop for window/duration outliers.
     Word timestamps are never rescaled: Whisper s/e are ground truth for the audio.
     """
     scene_tokens: list[list[str]] = [
@@ -1768,6 +1778,7 @@ def _map_whisper_words_to_scenes(
     ]
     flat_whisper = [_norm_tok(w["w"]) for w in raw_words]
     n_wh = len(raw_words)
+    n_sc = len(scenes)
     covered_s = raw_words[-1]["e"] if raw_words else 0.0
     print(
         f"[voice] mapping {len(raw_words)} whisper words across {len(scenes)} scenes "
@@ -1775,92 +1786,80 @@ def _map_whisper_words_to_scenes(
         flush=True,
     )
 
+    # ---- Phase 1: monotonic in-order token match per scene ------------------------------
+    matches: list[list[tuple[int, int]]] = []  # (whisper_index, script_token_index)
+    wh_pos = 0  # monotonic cursor into raw_words — never moves backwards
+    for idx in range(n_sc):
+        norm_toks = [_norm_tok(t) for t in scene_tokens[idx]]
+        matched: list[tuple[int, int]] = []
+        last_hit = wh_pos - 1
+        for ti, ntok in enumerate(norm_toks):
+            if not ntok:
+                continue
+            # Scan starts right after the previous hit. A token Whisper never produced
+            # (``five`` spoken as ``5%``, an em-dash) must NOT consume the rest of the
+            # stream — that used to starve every scene after the first miss.
+            scan = last_hit + 1
+            found = -1
+            while scan < n_wh:
+                if flat_whisper[scan] == ntok:
+                    found = scan
+                    break
+                scan += 1
+            if found >= 0:
+                matched.append((found, ti))
+                last_hit = found
+        matches.append(matched)
+        if matched:
+            wh_pos = matched[-1][0] + 1
+
+    anchor_start: list[float | None] = [None] * n_sc
+    anchor_end: list[float | None] = [None] * n_sc
+    for idx, matched in enumerate(matches):
+        if not matched:
+            continue
+        wh_indices = [mi for mi, _ in matched]
+        anchor_start[idx] = float(raw_words[min(wh_indices)]["s"])
+        anchor_end[idx] = float(raw_words[max(wh_indices)]["e"])
+
+    # ---- Phase 2: allocate contiguous [start, end) windows -------------------------------
+    bounds = _allocate_scene_bounds(anchor_start, anchor_end, scenes, total_dur)
+
     voiceovers: list[dict[str, Any]] = []
     tagged_words: list[dict[str, Any]] = []
-    prev_end_s = 0.0
-    prev_last_word_e = 0.0
-    has_prev_words = False
-    wh_pos = 0  # monotonic cursor into raw_words — never moves backwards
-
     for idx, sc in enumerate(scenes):
         spk = str(sc.get("speaker") or "narrator").strip().lower()
         emo = str(sc.get("expr") or sc.get("emotion") or "neutral").strip().lower()
         toks = scene_tokens[idx]
-        norm_toks = [_norm_tok(t) for t in toks]
+        sc_start = bounds[idx]
+        sc_end = max(sc_start + 0.12, bounds[idx + 1])
 
-        # Greedy in-order match: find this scene's tokens in the whisper stream starting
-        # from wh_pos. Never backtrack, so repeated tokens can't jump ahead and starve
-        # later scenes.
-        matched: list[tuple[int, int]] = []  # (whisper_index, script_token_index)
-        wpos = wh_pos
-        for ti, ntok in enumerate(norm_toks):
-            if not ntok:
-                continue
-            found = -1
-            while wpos < n_wh:
-                if flat_whisper[wpos] == ntok:
-                    found = wpos
-                    break
-                wpos += 1
-            if found >= 0:
-                matched.append((found, ti))
-                wpos = found + 1
-
+        matched = matches[idx]
         if matched:
-            wh_indices = sorted(m for m, _ in matched)
-            slice_w = [raw_words[i] for i in wh_indices]
-            curr_first_s = float(slice_w[0]["s"])
-            curr_last_e = float(slice_w[-1]["e"])
-
-            if idx == 0:
-                sc_start = 0.0
-            else:
-                if has_prev_words and voiceovers:
-                    # Midpoint between previous spoken word end and current spoken word start avoids dead gaps.
-                    raw_mid = (prev_last_word_e + curr_first_s) / 2.0
-                    prev_vo = voiceovers[-1]
-                    min_mid = float(prev_vo["start_s"]) + 0.12
-                    mid = round(max(min_mid, min(curr_last_e, raw_mid)), 3)
-                    prev_vo["end_s"] = mid
-                    prev_vo["duration"] = round(max(0.15, mid - float(prev_vo["start_s"])), 3)
-                    prev_end_s = mid
-                sc_start = prev_end_s
-
-            sc_end = max(sc_start + 0.12, curr_last_e)
-            if idx == len(scenes) - 1:
-                sc_end = max(sc_end, total_dur)
-            prev_end_s = round(sc_end, 3)
-            prev_last_word_e = curr_last_e
-            has_prev_words = True
-
-            # Tag words: real Whisper timestamps, script text (never Devanagari in captions).
-            slice_lo = curr_first_s
-            slice_hi = max(slice_lo + 0.04, curr_last_e)
+            # Tag words with real Whisper timestamps and the script's own Roman text
+            # (never Devanagari in captions), clamped inside this scene's window.
             for wi, ti in sorted(matched, key=lambda x: x[0]):
                 w = raw_words[wi]
-                ws = round(float(w["s"]), 3)
+                ws = round(max(sc_start + 0.01, float(w["s"])), 3)
                 we = round(max(ws + 0.04, float(w["e"])), 3)
-                ws = max(slice_lo, min(slice_hi - 0.02, ws))
-                we = max(ws + 0.02, min(slice_hi, we))
+                ws = min(max(sc_start, ws), max(sc_start, sc_end - 0.02))
+                we = min(max(ws + 0.02, we), sc_end)
                 tagged_words.append({
                     "w": toks[ti],
-                    "s": ws,
-                    "e": we,
+                    "s": round(ws, 3),
+                    "e": round(max(ws + 0.02, we), 3),
                     "speaker": spk,
                     "scene_index": idx + 1,
                 })
-
-            wh_pos = wh_indices[-1] + 1  # advance past the last matched whisper word
         else:
-            # No whisper-token match (e.g. Devanagari transcript vs Roman script):
-            # proportional fallback so the scene is never starved of captions.
-            sc_start = 0.0 if idx == 0 else prev_end_s
-            sc_end = total_dur if idx == len(scenes) - 1 else min(total_dur, round(sc_start + 1.0, 3))
-            prev_end_s = round(sc_end, 3)
-            has_prev_words = False
-            tagged_words.extend(
-                _estimate_words(str(sc.get("voiceover") or ""), sc_start, max(0.25, sc_end - sc_start), speaker=spk)
+            # No whisper-token match (e.g. Devanagari transcript vs Roman script): the scene
+            # still owns its share of the real gap, so spread estimated words across it.
+            est = _estimate_words(
+                str(sc.get("voiceover") or ""), sc_start, max(0.25, sc_end - sc_start), speaker=spk
             )
+            for w in est:
+                w["scene_index"] = idx + 1
+            tagged_words.extend(est)
 
         voiceovers.append({
             "scene": idx + 1,
@@ -1872,8 +1871,94 @@ def _map_whisper_words_to_scenes(
             "duration": round(max(0.15, sc_end - sc_start), 3),
         })
 
+    starved = [
+        i + 1 for i, sc in enumerate(scenes)
+        if str(sc.get("voiceover") or "").strip()
+        and not any(int(w.get("scene_index") or 0) == i + 1 for w in tagged_words)
+    ]
+    print(
+        f"[voice] scene windows allocated: "
+        + ", ".join(f"{i+1}={voiceovers[i]['start_s']:.1f}-{voiceovers[i]['end_s']:.1f}s"
+                    for i in range(n_sc))
+        + (f" | STARVED scenes: {starved}" if starved else ""),
+        flush=True,
+    )
+
     voiceovers, tagged_words = _repair_whisper_scene_timing(voiceovers, tagged_words, scenes, audio_path)
     return voiceovers, tagged_words
+
+
+def _allocate_scene_bounds(
+    anchor_start: list[float | None],
+    anchor_end: list[float | None],
+    scenes: list[dict[str, Any]],
+    total_dur: float,
+) -> list[float]:
+    """Contiguous scene boundaries from real speech anchors.
+
+    Returns ``n + 1`` boundaries where scene ``i`` owns ``[bounds[i], bounds[i + 1])``.
+    Boundaries between two anchored scenes sit at the midpoint of the silence between them;
+    a run of unanchored scenes splits the whole real gap between them character-weighted, so
+    an unmatched scene can never be reduced to a fixed 1.0s stub.
+    """
+    n = len(anchor_start)
+    if n == 0:
+        return [0.0, max(0.2, float(total_dur or 0.2))]
+    total = max(0.2, float(total_dur or 0.2))
+    min_scene = min(0.12, max(0.01, total / (2.0 * (n + 1))))
+
+    bounds: list[float | None] = [None] * (n + 1)
+    bounds[0] = 0.0
+    bounds[n] = total
+    for i in range(1, n):
+        prev_end = anchor_end[i - 1]
+        cur_start = anchor_start[i]
+        if prev_end is not None and cur_start is not None:
+            mid = (float(prev_end) + float(cur_start)) / 2.0
+            bounds[i] = max(0.0, min(mid, float(cur_start)))
+
+    weights = [max(1, len(str(sc.get("voiceover") or ""))) for sc in scenes]
+    i = 1
+    while i < n:
+        if bounds[i] is not None:
+            i += 1
+            continue
+        p = i - 1
+        q = i
+        while q < n and bounds[q] is None:
+            q += 1
+        lo = float(bounds[p] if bounds[p] is not None else 0.0)
+        hi = float(bounds[q] if bounds[q] is not None else total)
+        if hi <= lo:
+            hi = lo + min_scene * max(1, q - p)
+        wsum = max(1, sum(weights[p:q]))
+        cum = 0
+        for k in range(p, q):
+            cum += weights[k]
+            bounds[k + 1] = round(lo + (hi - lo) * (cum / wsum), 3)
+        i = q
+
+    resolved = [float(b if b is not None else 0.0) for b in bounds]
+    resolved[0] = 0.0
+    resolved[n] = total
+
+    # Monotonic, inside the episode, and never starting after an anchored scene's first word.
+    for i in range(1, n + 1):
+        resolved[i] = max(resolved[i], resolved[i - 1] + min_scene)
+    if resolved[n] > total:
+        # Not enough airtime for the minimum spacing: compress everything into the episode.
+        shrink = total / resolved[n] if resolved[n] > 0 else 1.0
+        resolved = [min(total, b * shrink) for b in resolved]
+        resolved[0] = 0.0
+        resolved[n] = total
+    for i in range(n - 1, 0, -1):
+        start_anchor = anchor_start[i]
+        if start_anchor is not None:
+            upper = max(resolved[i - 1] + min_scene, float(start_anchor) - 0.02)
+            resolved[i] = min(resolved[i], upper)
+        resolved[i] = min(resolved[i], resolved[i + 1] - min_scene)
+        resolved[i] = max(resolved[i], resolved[i - 1] + min_scene)
+    return [round(b, 3) for b in resolved]
 
 
 def _groq_transcribe_words(audio_file: Path, groq_key: str, prompt_text: str) -> list[dict[str, Any]]:
@@ -2332,6 +2417,12 @@ def _silence_midpoints(audio_path, span_start, span_end):
 
 
 def _repair_whisper_scene_timing(voiceovers, tagged_words, scenes, audio_path):
+    """Backstop: re-cut a group of scenes whose windows are wildly out of proportion.
+
+    Ownership of words is captured *before* any window is rewritten, the group's cuts are
+    kept strictly inside the group span, and a repaired scene that owns no words gets
+    estimated captions so a spoken scene can never render blank.
+    """
     vos = [dict(v) for v in (voiceovers or [])]
     words = [dict(w) for w in (tagged_words or [])]
     n = len(vos)
@@ -2351,6 +2442,34 @@ def _repair_whisper_scene_timing(voiceovers, tagged_words, scenes, audio_path):
 
     if not any(flagged):
         return vos, words
+
+    # Ownership MUST be captured before any window is rewritten: using post-repair windows
+    # reassigned every word to the following scene (Scenes 5-8 lost their words to Scene 4,
+    # which is exactly what blacked out 0:19-0:40). Prefer the explicit scene_index tag,
+    # fall back to time containment.
+    owner: list[int] = []
+    for w in words:
+        si = w.get("scene_index")
+        if si is not None:
+            try:
+                cand = int(si) - 1
+            except (TypeError, ValueError):
+                cand = -1
+            if 0 <= cand < n:
+                owner.append(cand)
+                continue
+        ws = float(w.get("s", 0.0))
+        hit = 0
+        for idx in range(n):
+            if float(vos[idx]["start_s"]) <= ws < float(vos[idx]["end_s"]):
+                hit = idx
+                break
+            if ws >= float(vos[idx]["start_s"]):
+                hit = idx
+        owner.append(hit)
+    words_by_scene: list[list[dict]] = [[] for _ in range(n)]
+    for idx, w in enumerate(words):
+        words_by_scene[owner[idx]].append(w)
 
     groups = []
     i = 0
@@ -2377,10 +2496,13 @@ def _repair_whisper_scene_timing(voiceovers, tagged_words, scenes, audio_path):
         else:
             merged.append(g)
 
+    repaired_indices: set[int] = set()
     for grp in merged:
         lo, hi = grp[0], grp[-1]
         span_start = float(vos[lo]["start_s"])
         span_end = float(vos[hi]["end_s"])
+        if span_end <= span_start:
+            span_end = span_start + 0.15 * len(grp)
         mids = _silence_midpoints(audio_path, span_start, span_end)
         grp_total = max(1, sum(chars[k] for k in grp))
         boundaries = [span_start]
@@ -2395,96 +2517,65 @@ def _repair_whisper_scene_timing(voiceovers, tagged_words, scenes, audio_path):
                     snap = min(near, key=lambda m: abs(m - target))
             boundaries.append(snap)
         boundaries.append(span_end)
-        for b in range(1, len(boundaries)):
-            if boundaries[b] - boundaries[b - 1] < 1.0:
-                boundaries[b] = boundaries[b - 1] + 1.0
-        if boundaries[-1] > span_end:
-            boundaries[-1] = span_end
-        for pos, k in enumerate(grp):
-            vos[k]["start_s"] = round(boundaries[pos], 3)
-            vos[k]["end_s"] = round(boundaries[pos + 1], 3)
-            vos[k]["duration"] = round(max(0.15, boundaries[pos + 1] - boundaries[pos]), 3)
-
-    # determine original ownership before repair
-    owner = []
-    for w in words:
-        ws = float(w.get("s", 0.0))
-        si = 0
-        for idx in range(n):
-            if float(vos[idx]["start_s"]) <= ws < float(vos[idx]["end_s"]):
-                si = idx
-                break
-            if ws >= float(vos[idx]["start_s"]):
-                si = idx
-        owner.append(si)
-
-    repaired_indices = set()
-
-    # ... placeholder replaced below
-    for grp in merged:
-        lo, hi = grp[0], grp[-1]
-        span_start = float(vos[lo]["start_s"])
-        span_end = float(vos[hi]["end_s"])
-        mids = _silence_midpoints(audio_path, span_start, span_end)
-        grp_total = max(1, sum(chars[k] for k in grp))
-        boundaries = [span_start]
-        cum = 0
-        for k in grp[:-1]:
-            cum += chars[k]
-            target = span_start + (span_end - span_start) * cum / grp_total
-            snap = target
-            if mids:
-                near = [m for m in mids if abs(m - target) <= 1.5]
-                if near:
-                    snap = min(near, key=lambda m: abs(m - target))
-            boundaries.append(snap)
-        boundaries.append(span_end)
-        for b in range(1, len(boundaries)):
-            if boundaries[b] - boundaries[b - 1] < 1.0:
-                boundaries[b] = boundaries[b - 1] + 1.0
-        if boundaries[-1] > span_end:
-            boundaries[-1] = span_end
+        # Keep every boundary strictly inside the group span: the old code pushed each cut
+        # +1.0s and then clamped the last one back to span_end, producing zero/negative
+        # windows that starved the tail scenes of the group.
+        n_bounds = len(boundaries)
+        for b in range(1, n_bounds - 1):
+            lo_lim = boundaries[b - 1] + 0.10
+            hi_lim = span_end - 0.10 * (n_bounds - 1 - b)
+            boundaries[b] = min(max(boundaries[b], lo_lim), max(lo_lim, hi_lim))
+        boundaries[-1] = span_end
         for pos, k in enumerate(grp):
             vos[k]["start_s"] = round(boundaries[pos], 3)
             vos[k]["end_s"] = round(boundaries[pos + 1], 3)
             vos[k]["duration"] = round(max(0.15, boundaries[pos + 1] - boundaries[pos]), 3)
             repaired_indices.add(k)
 
-    # rebuild words: redistribute owned words for repaired scenes across new windows
-    words_by_scene: list[list[dict]] = [[] for _ in range(n)]
-    for idx, w in enumerate(words):
-        words_by_scene[owner[idx]].append(w)
-
+    # Rebuild words: redistribute each repaired scene's own words across its new window. A
+    # repaired scene that owns no words (unmatched Whisper transcript) still gets estimated
+    # captions, so no spoken scene can ever render blank.
     new_words: list[dict] = []
     for idx in range(n):
         owned = words_by_scene[idx]
+        scene = scenes[idx] if idx < len(scenes) and isinstance(scenes[idx], dict) else {}
+        speaker = str(scene.get("speaker") or "narrator").strip().lower()
         if idx in repaired_indices and owned:
             window_start = float(vos[idx]["start_s"])
             window_end = float(vos[idx]["end_s"])
             span = max(0.1, window_end - window_start)
             wchars = [max(1, len(str(w.get("w") or ""))) for w in owned]
             wtotal = max(1, sum(wchars))
-            cursor = window_start
-            for j, w in enumerate(owned):
+            running = 0
+            for w in owned:
                 nw = dict(w)
-                # char-weighted slice
-                seg_start = window_start + span * (sum(wchars[:j]) / wtotal)
-                seg_end = window_start + span * (sum(wchars[: j + 1]) / wtotal)
+                seg_start = window_start + span * (running / wtotal)
+                running += max(1, len(str(nw.get("w") or "")))
+                seg_end = window_start + span * (running / wtotal)
                 # small inset
                 seg_start = min(seg_end - 0.02, seg_start + 0.025)
                 seg_end = max(seg_start + 0.02, seg_end - 0.025)
                 nw["s"] = round(seg_start, 3)
                 nw["e"] = round(seg_end, 3)
                 nw["scene_index"] = idx + 1
-                if idx < len(scenes):
-                    nw["speaker"] = str((scenes[idx] or {}).get("speaker") or nw.get("speaker") or "narrator").strip().lower()
+                nw["speaker"] = speaker
                 new_words.append(nw)
+        elif idx in repaired_indices and not owned:
+            window_start = float(vos[idx]["start_s"])
+            window_end = float(vos[idx]["end_s"])
+            for w in _estimate_words(
+                str(scene.get("voiceover") or ""),
+                window_start,
+                max(0.2, window_end - window_start),
+                speaker=speaker,
+            ):
+                w["scene_index"] = idx + 1
+                new_words.append(w)
         else:
             for w in owned:
                 nw = dict(w)
                 nw["scene_index"] = idx + 1
-                if idx < len(scenes):
-                    nw["speaker"] = str((scenes[idx] or {}).get("speaker") or nw.get("speaker") or "narrator").strip().lower()
+                nw["speaker"] = speaker
                 new_words.append(nw)
 
     # preserve original order by scene then time

@@ -1,0 +1,16 @@
+{
+  "title": "Salary Negotiation Trap",
+  "total_duration": 51.5,
+  "scenes": [
+    {"chapter": "HOOK", "speaker": "bunty", "voiceover": "Bunty ne socha salary hike maange", "expr": "curious", "emotion": "curious", "duration": 4.3},
+    {"chapter": "SETUP", "speaker": "boss", "voiceover": "Boss ne bola appraisal letter ready hai", "expr": "smug", "emotion": "smug", "duration": 5.0},
+    {"chapter": "BEAT", "speaker": "bunty", "voiceover": "Five percent hike ka promise tha", "expr": "proud", "emotion": "proud", "duration": 5.0},
+    {"chapter": "SCENE4", "speaker": "boss", "voiceover": "Report mein — 40 percent growth dikha hai", "expr": "smug", "emotion": "smug", "duration": 5.6},
+    {"chapter": "SCENE5", "speaker": "bunty", "voiceover": "Par zero percent increment kyun mila", "expr": "worried", "emotion": "worried", "duration": 5.2},
+    {"chapter": "SCENE6", "speaker": "boss", "voiceover": "Numbers never lie theek se dekho", "expr": "smug", "emotion": "smug", "duration": 5.2},
+    {"chapter": "SCENE7", "speaker": "bunty", "voiceover": "Dashboard pe sirf 8 percent likha hai", "expr": "shocked", "emotion": "shocked", "duration": 5.4},
+    {"chapter": "SCENE8", "speaker": "coworker", "voiceover": "Team ne bahut mehnat ki hai", "expr": "proud", "emotion": "proud", "duration": 4.8},
+    {"chapter": "SCENE9", "speaker": "boss", "voiceover": "Momentum banaye rakho", "expr": "smug", "emotion": "smug", "duration": 5.0},
+    {"chapter": "OUTRO", "speaker": "narrator", "voiceover": "Law yaad rakho — receipts rakho", "expr": "determined", "emotion": "determined", "duration": 6.0}
+  ]
+}

@@ -315,29 +315,97 @@ def _camera_move_for_beat(beat_role: str, scene_text: str) -> str:
     return "iso_sweep"
 
 
-def _ui_card_for_beat(beat_role: str, scene_text: str) -> dict[str, Any] | None:
-    """Build a ui_card for email/offer/letter, chat/message, or law/payoff beats."""
+_DEVANAGARI_RUN_RE = re.compile(r"[\u0900-\u097F]+")
+_CARD_DASH_RE = re.compile(r"[\u2013\u2014]")
+# Chapter names that carry no on-screen meaning (bare beat scaffolding).
+_CARD_CHAPTER_NOISE = {
+    "hook", "beat", "beats", "setup", "set up", "intro", "outro", "scene", "shot",
+    "climax", "open", "cta", "end", "part", "segment", "act",
+}
+
+
+def _card_clean(text: str) -> str:
+    """Romanized-Hinglish cleanup for card text: no Devanagari runs, no dash glyphs."""
+    out = _DEVANAGARI_RUN_RE.sub(" ", str(text or ""))
+    out = _CARD_DASH_RE.sub(",", out)
+    out = " ".join(out.split())
+    out = re.sub(r"\s+([,.;:!?])", r"\1", out)
+    out = re.sub(r"(?:,\s*){2,}", ", ", out)
+    return out.strip(" ,;:-")
+
+
+def _card_truncate(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    cut = text[:max_chars].rstrip()
+    if " " in cut:
+        cut = cut[: cut.rfind(" ")]
+    return cut.rstrip(" ,;:-") + "\u2026"
+
+
+def _card_copy(scene: dict[str, Any] | None, max_chars: int = 150, fallback: str = "") -> str:
+    """Concise line taken from the shot's own voiceover (never a generic placeholder)."""
+    if isinstance(scene, dict):
+        line = _card_clean(str(scene.get("voiceover") or ""))
+        if line:
+            return _card_truncate(line, max_chars)
+    return fallback
+
+
+def _card_title(scene: dict[str, Any] | None, fallback: str) -> str:
+    """Card headline: the shot's chapter when it is meaningful, else a variant label."""
+    if not isinstance(scene, dict):
+        return fallback
+    chapter = _card_clean(str(scene.get("chapter") or ""))
+    bare = re.sub(r"[^a-z ]+", "", chapter.lower()).strip()
+    if not chapter or len(chapter) > 48 or bare in _CARD_CHAPTER_NOISE:
+        return fallback
+    return chapter
+
+
+def _card_badge(scene: dict[str, Any] | None, fallback: str) -> str:
+    """Short real tag for the card header: the speaking character, else the fallback."""
+    if isinstance(scene, dict):
+        speaker = str(scene.get("speaker") or scene.get("speaker_name") or "").strip()
+        tag = re.sub(r"[^A-Za-z0-9 ]+", " ", speaker).strip().upper()
+        if tag:
+            return " ".join(tag.split())[:18]
+    return fallback
+
+
+def _ui_card_for_beat(
+    beat_role: str,
+    scene_text: str,
+    scene: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Build a ui_card for email/offer/letter, chat/message, or law/payoff beats.
+
+    Card copy is derived from the shot's own script (``voiceover`` / ``chapter``) so every
+    card says something real instead of a generic placeholder. ``scene_text`` is the
+    lowercased keyword blob used only for beat classification.
+    """
     low = (scene_text or "").lower()
     if any(k in low for k in ("email", "mail", "offer", "letter", "appraisal")):
         return {
             "variant": "email",
-            "title": "Appraisal Mail",
-            "badge": "INBOX",
-            "body": "Your numbers are in the shared drive. Sign off by EOD.",
+            "title": _card_title(scene, "Appraisal Mail"),
+            "badge": _card_badge(scene, "INBOX"),
+            "body": _card_copy(scene, fallback="Numbers shared. Sign off by EOD."),
         }
     if any(k in low for k in ("chat", "whatsapp", "ping", "text", "message")):
         return {
             "variant": "chat",
-            "title": "Work Group",
-            "badge": "14:12",
-            "body": "Can you share the deck before the 4 PM review?",
+            "title": _card_title(scene, "Work Group"),
+            "badge": _card_badge(scene, "NOW"),
+            "body": _card_copy(scene, fallback="Deck bhej do review se pehle."),
         }
     if beat_role == "payoff_law" or any(k in low for k in _LAW_WORDS):
+        law_no = re.search(r"\blaw\s*(\d{1,2})\b", low)
         return {
             "variant": "law",
-            "title": "Law 8",
-            "badge": "48 LAWS",
-            "body": "Conceal your intentions. Always keep receipts ready.",
+            "title": _card_title(scene, f"Law {law_no.group(1)}" if law_no else "The Law"),
+            "badge": f"LAW {law_no.group(1)}" if law_no else "LAW",
+            "body": _card_copy(scene, fallback="Keep receipts ready."),
         }
     return None
 
@@ -408,10 +476,12 @@ def enrich_cinematography(blueprint: dict[str, Any], scenes: list[dict[str, Any]
 
         beat_role = "sparring"
         scene_text = ""
+        scene_src: dict[str, Any] | None = None
         if i < len(scenes_work) and isinstance(scenes_work[i], dict):
-            beat_role = str(scenes_work[i].get("beat_role") or "sparring").strip()
+            scene_src = scenes_work[i]
+            beat_role = str(scene_src.get("beat_role") or "sparring").strip()
             scene_text = " ".join(
-                str(scenes_work[i].get(k) or "")
+                str(scene_src.get(k) or "")
                 for k in ("chapter", "voiceover", "prompt", "image_prompt")
             ).strip().lower()
 
@@ -435,7 +505,7 @@ def enrich_cinematography(blueprint: dict[str, Any], scenes: list[dict[str, Any]
 
         # --- ui_card (max 3 per episode) ---
         if ui_card_count < 3:
-            card = _ui_card_for_beat(beat_role, scene_text)
+            card = _ui_card_for_beat(beat_role, scene_text, scene_src)
             if card:
                 has_prop = bool(shot.get("hero_prop"))
                 is_climax_receipt = beat_role == "planted_receipt"
