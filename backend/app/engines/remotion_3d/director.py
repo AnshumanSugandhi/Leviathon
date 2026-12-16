@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.llm import LLMError, call_json_llm
+from ...layers.laws_of_power import get_law_title
 from ...layers.story import infer_beat_roles
 from ...skills.registry import compose_layer_instructions
 
@@ -33,19 +34,32 @@ from .schema import (
     normalize_camera_move,
     normalize_director_score,
     normalize_hero_prop,
+    normalize_office_mood,
     normalize_shot_props,
     normalize_stage_config,
     normalize_ui_card,
     validate_blueprint,
 )
 
+# MP4: canonical ChupChaap narrator identity is KABIR. Every narrator-slot alias resolves to
+# the same on-screen storyteller so Day 8 and all future episodes never show RAHUL on
+# narrator / Law payoff / outro shots.
+_NARRATOR_IDS = ("narrator", "viraj", "rahul", "kabir")
+_NARRATOR_DISPLAY_NAME = "Kabir"
+
+
+def _is_narrator_id(raw: Any) -> bool:
+    return str(raw or "").strip().lower() in _NARRATOR_IDS
+
 
 _STREET_CHAI_RE = re.compile(
     r"\b(chai|tapri|tea\s*stall|street|outside|outdoor|bahar|road|sidewalk|crosswalk|bus\s*stop|sunset|evening|break|walk(?:ing)?)\b",
     re.I,
 )
+# MP4: `share` alone is too greedy — Day 8 scripts are full of "screen-share" beats, which are
+# story beats, not CTAs. Only a real share call-to-action ("share this / share karo") matches.
 _LAW_CTA_RE = re.compile(
-    r"\b(law\s*#?\d*|rule\s*#?\d*|golden\s*rule|moral|lesson|secret|outro|cta|subscribe|follow|comment|share|save\s*this|part\s*2)\b",
+    r"\b(law\s*#?\d*|rule\s*#?\d*|golden\s*rule|moral|lesson|secret|outro|cta|subscribe|follow|comment|(?<!screen-)(?<!screen\s)share\s+(?:this|that|it|video|post|kar|karo|button)|save\s*this|part\s*2)\b",
     re.I,
 )
 _OFFICE_BEAT_RE = re.compile(
@@ -146,7 +160,7 @@ def _apply_director_variety(
         speaker = str((win or {}).get("speaker") or sc.get("speaker") or "").strip().lower()
         is_last = i == len(shots) - 1
         is_street = bool(_STREET_CHAI_RE.search(beat_text))
-        is_law_cta = bool(_LAW_CTA_RE.search(beat_text)) or (is_last and speaker in ("narrator", "viraj", "rahul"))
+        is_law_cta = bool(_LAW_CTA_RE.search(beat_text)) or (is_last and _is_narrator_id(speaker))
         is_office = bool(_OFFICE_BEAT_RE.search(beat_text))
 
         if chosen_set:
@@ -184,6 +198,30 @@ def _apply_director_variety(
             if win is not None and speaker not in ("boss", "coworker", "bunty"):
                 win["speaker"] = "narrator"
                 win["action"] = "point"
+        elif is_law_cta and _is_narrator_id(speaker):
+            # MP4: Law payoff / closing CTA beats cut to Kabir on camera even off the street set.
+            if actors and not any(_is_narrator_id(a.get("cast_id")) for a in actors if isinstance(a, dict)):
+                for act in actors:
+                    if isinstance(act, dict):
+                        act["cast_id"] = "narrator"
+                        act["facing"] = "camera"
+                        break
+            needs_narrator_in_cast = True
+        elif _is_narrator_id(speaker) and not is_last:
+            # MP4: omniscient Kabir narration — his third-person VO plays OVER the scene, so the
+            # scene characters (bunty / boss / coworker) stay on-screen acting and emoting instead
+            # of replacing every beat with Kabir. Kabir only appears on Law payoff / closing beats.
+            if actors and all(_is_narrator_id(a.get("cast_id")) for a in actors if isinstance(a, dict)):
+                if re.search(r"\bboss\b", beat_text, re.I) and not re.search(r"\bbunty\b", beat_text, re.I):
+                    on_screen = "boss"
+                elif re.search(r"\b(coworker|rohan)\b", beat_text, re.I) and not re.search(r"\b(bunty|boss)\b", beat_text, re.I):
+                    on_screen = "coworker"
+                else:
+                    on_screen = "bunty"
+                for act in actors:
+                    if isinstance(act, dict):
+                        act["cast_id"] = on_screen
+                        break
 
         for ai, act in enumerate(actors):
             if not isinstance(act, dict):
@@ -194,10 +232,10 @@ def _apply_director_variety(
 
     if needs_narrator_in_cast:
         cast_list = raw.get("cast") if isinstance(raw.get("cast"), list) else []
-        if not any(isinstance(c, dict) and str(c.get("id") or "").lower() in ("narrator", "viraj", "rahul") for c in cast_list):
+        if not any(isinstance(c, dict) and _is_narrator_id(c.get("id")) for c in cast_list):
             cast_list.append({
                 "id": "narrator",
-                "name": "Rahul",
+                "name": _NARRATOR_DISPLAY_NAME,
                 "role": "storyteller",
                 "outfit_style": "coat",
                 "outfit_color": "#D97706",
@@ -232,7 +270,7 @@ def _apply_director_variety(
         beat_text = " ".join(str(x or "") for x in (sc.get("chapter"), sc.get("voiceover"), sc.get("prompt"))).strip()
         speaker = str((win or {}).get("speaker") or sc.get("speaker") or "bunty").strip().lower()
         is_last = i == len(shots) - 1
-        is_law_cta = bool(_LAW_CTA_RE.search(beat_text)) or (is_last and speaker in ("narrator", "viraj", "rahul"))
+        is_law_cta = bool(_LAW_CTA_RE.search(beat_text)) or (is_last and _is_narrator_id(speaker))
         set_id = str(sh.get("set_id") or "office_interior")
         actors = sh.get("actors") if isinstance(sh.get("actors"), list) else []
 
@@ -290,7 +328,6 @@ _RECEIPT_WORDS = ("email", "mail", "chat", "whatsapp", "ping", "text", "message"
                   "receipt", "appraisal", "record", "proof", "timestamp", "cc'd", "cc", "shared drive", "excel")
 _LAW_WORDS = ("law", "principle", "twist", "reveal", "power", "conceal", "intentions", "respect",
               "lesson", "48 laws", "why it worked")
-_MONEY_WORDS = ("%", "salary", "money", "hike", "discount", "rupee", "₹", "lakh", "bonus", "pay", "paid")
 _TIME_WORDS = ("second", "seconds", "hour", "hours", "deadline", "time", "timestamp", "clock", "am", "pm")
 _PROP_WORDS = ("letter", "contract", "appraisal", "document", "offer letter", "agreement", "paper")
 _OFFICE_WORDS = ("office", "desk", "cubicle", "cabin", "meeting", "conference", "boardroom", "workspace")
@@ -317,11 +354,6 @@ def _camera_move_for_beat(beat_role: str, scene_text: str) -> str:
 
 _DEVANAGARI_RUN_RE = re.compile(r"[\u0900-\u097F]+")
 _CARD_DASH_RE = re.compile(r"[\u2013\u2014]")
-# Chapter names that carry no on-screen meaning (bare beat scaffolding).
-_CARD_CHAPTER_NOISE = {
-    "hook", "beat", "beats", "setup", "set up", "intro", "outro", "scene", "shot",
-    "climax", "open", "cta", "end", "part", "segment", "act",
-}
 
 
 def _card_clean(text: str) -> str:
@@ -334,35 +366,6 @@ def _card_clean(text: str) -> str:
     return out.strip(" ,;:-")
 
 
-def _card_truncate(text: str, max_chars: int) -> str:
-    if len(text) <= max_chars:
-        return text
-    cut = text[:max_chars].rstrip()
-    if " " in cut:
-        cut = cut[: cut.rfind(" ")]
-    return cut.rstrip(" ,;:-") + "\u2026"
-
-
-def _card_copy(scene: dict[str, Any] | None, max_chars: int = 150, fallback: str = "") -> str:
-    """Concise line taken from the shot's own voiceover (never a generic placeholder)."""
-    if isinstance(scene, dict):
-        line = _card_clean(str(scene.get("voiceover") or ""))
-        if line:
-            return _card_truncate(line, max_chars)
-    return fallback
-
-
-def _card_title(scene: dict[str, Any] | None, fallback: str) -> str:
-    """Card headline: the shot's chapter when it is meaningful, else a variant label."""
-    if not isinstance(scene, dict):
-        return fallback
-    chapter = _card_clean(str(scene.get("chapter") or ""))
-    bare = re.sub(r"[^a-z ]+", "", chapter.lower()).strip()
-    if not chapter or len(chapter) > 48 or bare in _CARD_CHAPTER_NOISE:
-        return fallback
-    return chapter
-
-
 def _card_badge(scene: dict[str, Any] | None, fallback: str) -> str:
     """Short real tag for the card header: the speaking character, else the fallback."""
     if isinstance(scene, dict):
@@ -373,50 +376,132 @@ def _card_badge(scene: dict[str, Any] | None, fallback: str) -> str:
     return fallback
 
 
+# MP4: non-spoiler receipt headers. Hinglish/English filler words that never make a header.
+_RECEIPT_HEADER_STOPWORDS = frozenset(
+    """ne ka ki ke ko hai thi tha the ho hain hoon mein main maine par per aur bhi hi toh sir ji yeh yah
+    woh kya kab kaise isse us uske iska apna apni apne tera tera aapka mujhe tumhe tum aap kar kiya kiye
+    karna bola liya liye gaya gayi abhi ab tak bas only just very really a an the of and is it that this
+    with for from was were are been be do does did have has had you your his her our their there here""".split()
+)
+# Punchy receipt nouns (priority order): the first one found leads the header.
+_RECEIPT_KEYWORDS = (
+    "offer", "hike", "appraisal", "salary", "bonus", "promotion", "deadline", "receipt", "email",
+    "mail", "letter", "proof", "excel", "deck", "review", "increment", "notice", "client", "rival",
+    "whatsapp", "chat", "cc", "hr", "timestamp", "shared", "drive",
+)
+_RECEIPT_HEADER_MAX_WORDS = 6
+
+
+def _receipt_header(text: str, max_words: int = _RECEIPT_HEADER_MAX_WORDS) -> str:
+    """Build a punchy <=6-word receipt header from a beat (e.g. ``OFFER: +40% HIKE RIVAL``).
+
+    Extracts concrete facts (percentages, money, timestamps) and receipt nouns instead of
+    pasting the full spoken dialogue, so the on-screen card never spoils the twist.
+    """
+    raw = _card_clean(str(text or ""))
+    low = raw.lower()
+    tokens = re.findall(r"[A-Za-z0-9+%₹:.#'-]+", raw)
+    facts = [t for t in tokens if re.search(r"\d", t) or "%" in t or "₹" in t]
+    kws: list[str] = []
+    for kw in _RECEIPT_KEYWORDS:
+        if re.search(rf"\b{re.escape(kw)}\b", low) and kw not in kws:
+            kws.append(kw)
+    out: list[str] = []
+    if kws and facts:
+        out.append(f"{kws[0].upper()}:")
+        out.extend(f.upper() for f in facts[:2])
+        for kw in kws[1:]:
+            if len(out) >= max_words:
+                break
+            out.append(kw.upper())
+    elif facts:
+        out = [f.upper() for f in facts[:max_words]]
+    else:
+        content = [
+            t for t in tokens
+            if t.lower().strip("'-:.#") not in _RECEIPT_HEADER_STOPWORDS and re.search(r"[A-Za-z0-9]", t)
+        ]
+        out = [t.upper() for t in content[:max_words]]
+    if not out:
+        out = ["RECEIPT ON SCREEN"]
+    return " ".join(out[:max_words])
+
+
+def _law_receipt_header(law_no: int | None, scene_text: str) -> str:
+    """Law reveal header: ``LAW #8 · MAKE OTHER PEOPLE`` style, hard-capped at 6 words."""
+    if law_no is None:
+        return _receipt_header(scene_text)
+    title = get_law_title(law_no) or ""
+    first_clause = re.split(r"[:;—-]", title)[0]
+    words = re.findall(r"[A-Za-z0-9]+", first_clause)
+    head = ["LAW", f"#{law_no}", "·"] + [w.upper() for w in words]
+    if len(head) > _RECEIPT_HEADER_MAX_WORDS:
+        head = head[: _RECEIPT_HEADER_MAX_WORDS]
+    return " ".join(head)
+
+
 def _ui_card_for_beat(
     beat_role: str,
     scene_text: str,
     scene: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Build a ui_card for email/offer/letter, chat/message, or law/payoff beats.
+    """Build a non-spoiler ui_card ONLY on real proof/receipt or Law reveal beats.
 
-    Card copy is derived from the shot's own script (``voiceover`` / ``chapter``) so every
-    card says something real instead of a generic placeholder. ``scene_text`` is the
-    lowercased keyword blob used only for beat classification.
+    MP4: cards used to fire on any beat mentioning email/chat keywords and paste the full
+    spoken dialogue, spoiling the twist early. Now a card spawns ONLY on ``planted_receipt``
+    (proof) or ``payoff_law`` (Law reveal) beats, and its copy is a short punchy <=6-word
+    receipt header (e.g. ``OFFER: +40% HIKE RIVAL`` / ``LAW #8 · MAKE OTHER PEOPLE``)
+    derived from the beat's concrete facts — never the full spoken line.
     """
     low = (scene_text or "").lower()
-    if any(k in low for k in ("email", "mail", "offer", "letter", "appraisal")):
+    is_receipt_beat = beat_role == "planted_receipt"
+    is_law_beat = beat_role == "payoff_law"
+    if not (is_receipt_beat or is_law_beat):
+        return None
+    header_source = " ".join(
+        str(part or "")
+        for part in (
+            (scene or {}).get("voiceover") if isinstance(scene, dict) else "",
+            (scene or {}).get("chapter") if isinstance(scene, dict) else "",
+            scene_text,
+        )
+    )
+    if is_law_beat:
+        law_no_m = re.search(r"\blaw\s*(\d{1,2})\b", low)
+        law_no = int(law_no_m.group(1)) if law_no_m else None
+        header = _law_receipt_header(law_no, header_source)
         return {
-            "variant": "email",
-            "title": _card_title(scene, "Appraisal Mail"),
-            "badge": _card_badge(scene, "INBOX"),
-            "body": _card_copy(scene, fallback="Numbers shared. Sign off by EOD."),
+            "variant": "law",
+            "title": header,
+            "badge": f"LAW #{law_no}" if law_no else "LAW",
+            "body": header,
         }
     if any(k in low for k in ("chat", "whatsapp", "ping", "text", "message")):
         return {
             "variant": "chat",
-            "title": _card_title(scene, "Work Group"),
+            "title": _receipt_header(header_source),
             "badge": _card_badge(scene, "NOW"),
-            "body": _card_copy(scene, fallback="Deck bhej do review se pehle."),
+            "body": _receipt_header(header_source),
         }
-    if beat_role == "payoff_law" or any(k in low for k in _LAW_WORDS):
-        law_no = re.search(r"\blaw\s*(\d{1,2})\b", low)
-        return {
-            "variant": "law",
-            "title": _card_title(scene, f"Law {law_no.group(1)}" if law_no else "The Law"),
-            "badge": f"LAW {law_no.group(1)}" if law_no else "LAW",
-            "body": _card_copy(scene, fallback="Keep receipts ready."),
-        }
-    return None
+    return {
+        "variant": "email",
+        "title": _receipt_header(header_source),
+        "badge": _card_badge(scene, "INBOX"),
+        "body": _receipt_header(header_source),
+    }
 
 
 def _hero_prop_for_beat(beat_role: str, scene_text: str) -> dict[str, Any] | None:
-    """Build a hero_prop for visual-cue beats (document, money, phone, time)."""
+    """Build a hero_prop for visual-cue beats (document, phone, time).
+
+    MP4: auto-spawn is limited to the high-contrast trio (`smartphone`, `document_slab`,
+    `clock_pie`). `cash_tube` and `impact_blocks` remain valid in schema.py (hand-authored
+    blueprints may still use them) but the director never auto-spawns them — money beats are
+    carried by the receipt ui_card instead.
+    """
     low = (scene_text or "").lower()
     if any(k in low for k in _PROP_WORDS):
         return {"type": "document_slab", "title": "Appraisal Letter", "value": ""}
-    if any(k in low for k in _MONEY_WORDS):
-        return {"type": "cash_tube", "title": "Salary Hike", "value": ""}
     if any(k in low for k in ("phone", "email", "chat", "whatsapp", "ping", "text", "message", "mobile")):
         return {"type": "smartphone", "title": "Work Phone", "value": ""}
     if any(k in low for k in _TIME_WORDS):
@@ -454,6 +539,12 @@ def enrich_cinematography(blueprint: dict[str, Any], scenes: list[dict[str, Any]
     exact same shot unless it is a climax receipt beat. Never repeats the same
     dynamic camera move 3+ shots in a row unless it is ots_sparring dialogue.
 
+    MP4: ui_card spawns ONLY on real proof/receipt (``planted_receipt``) or Law
+    reveal (``payoff_law``) beats with a punchy <=6-word receipt header (never the
+    full spoken dialogue); hero_prop auto-spawn is limited to the high-contrast
+    trio (smartphone / document_slab / clock_pie); office stage_config carries the
+    episode ``office_mood`` (day/evening) without touching the locked palette tuple.
+
     All directives are normalized via schema.py (normalize_camera_move,
     normalize_ui_card, normalize_hero_prop, normalize_stage_config) so invalid
     values are safely dropped while valid ones survive validate_blueprint.
@@ -464,6 +555,10 @@ def enrich_cinematography(blueprint: dict[str, Any], scenes: list[dict[str, Any]
 
     scenes_work = list(scenes) if isinstance(scenes, list) else []
     infer_beat_roles(scenes_work)
+
+    # MP3/MP4: office stage configs carry the episode Day/Evening dressing mood. The locked
+    # 6-palette STAGE_PALETTES tuple stays untouched — mood is a separate stage_config field.
+    office_mood = normalize_office_mood(blueprint.get("office_mood"))
 
     ui_card_count = 0
     hero_prop_count = 0
@@ -528,6 +623,8 @@ def enrich_cinematography(blueprint: dict[str, Any], scenes: list[dict[str, Any]
         # --- stage_config ---
         stage = _stage_config_for_beat(beat_role, scene_text, shot)
         if stage:
+            if str(stage.get("palette") or "") == "office":
+                stage["mood"] = office_mood
             shot["stage_config"] = normalize_stage_config(stage)
 
     return blueprint
@@ -567,14 +664,14 @@ def _build_offline_blueprint(
         if member["id"] not in seen_cast_ids:
             cast.append(dict(member))
             seen_cast_ids.add(member["id"])
-    for spk in ("narrator", "rahul", "viraj"):
+    for spk in _NARRATOR_IDS:
         if spk not in seen_cast_ids and any(
             str(s.get("speaker") or "").strip().lower() == spk for s in scenes if isinstance(s, dict)
         ):
             cast.append(
                 {
                     "id": "narrator",
-                    "name": "Rahul",
+                    "name": _NARRATOR_DISPLAY_NAME,
                     "role": "storyteller",
                     "outfit_style": "coat",
                     "outfit_color": "#D97706",
@@ -752,7 +849,7 @@ CAST RULES:
    - bunty = protagonist, outfit_color "#E05A36" (loud orange), hat "curly"
    - boss = authority figure, outfit_color "#2B4C7E" (navy), hat "bald"
    - coworker = side character, outfit_color "#2E8B57" (emerald), hat "bun"
-   - narrator = storyteller (Rahul), outfit_color "#D97706" (amber), hat "short"
+   - narrator = KABIR, the omniscient storyteller (name is ALWAYS "Kabir", never Rahul), outfit_color "#D97706" (amber), hat "short"
    Give each a short role string ("irresponsible employee", "strict manager", ...) and keep the same id across every shot.
 
 PER-SHOT SET & LIGHTING VARIETY:
@@ -764,6 +861,7 @@ STAGING RULES:
 8. Move the story around the set: across the episode use AT LEAST 3 different anchors from the catalog. Never park one actor at the same anchor for more than 2 consecutive shots.
 9. SPEAKER-TO-SCREEN ALIGNMENT: Preserve each Layer 1 scene's exact `speaker` and `expr`! When a scene's `speaker` is `boss`, `boss` MUST be on screen with `action: "talk"` and that scene's exact `expr` (never replace `boss` with `bunty`!). When `speaker` is `coworker`, `coworker` must be talking on screen with that scene's `expr`.
 10. TWO-SHOT BANTER & 180-DEGREE CONTINUITY: When characters converse (e.g. `bunty` replies to `boss`, or `boss` scolds `bunty`), stage a `medium_two_shot` or `over_shoulder` with BOTH actors sharing the same primary anchor (`bunty` first / screen-left with `facing: "right"`, `boss` second / screen-right with `facing: "left"`). Never swap their left/right sides across cuts.
+10b. OMNISCIENT KABIR NARRATION STAGING: Most scenes are narrated by KABIR (`speaker: "narrator"`) as a third-person omniscient voiceover OVER the scene. While Kabir's VO plays, keep the scene's characters (`bunty` / `boss` / `coworker`) ON SCREEN, acting and emoting per the beat (match their `expr` / `action`) — NEVER park Kabir on camera for every narration beat. Cut to Kabir solo on camera (`facing: "camera"`) ONLY on Law payoff (`payoff_law`) and closing CTA (`closed_loop_cta`) beats.
 
 ACTING RULES:
 11. NEVER default to `neutral` across the episode! Match expressive faces per beat (`shocked`/`worried` on betrayal/zero/problem, `proud`/`happy` on promotion/comeback/win, `smug` on boss smirk/joke, `angry` on scolding, `curious`/`determined` on hooks & Laws). Keep `deadpan` and `neutral` to at most twice total in the whole episode.
@@ -792,13 +890,18 @@ CINEMATOGRAPHY DIRECTIVES (Sprint 1-3, optional per shot):
     `parallax_track`, `iso_sweep`. Match beat role: `sensory_cold_open` -> `prop_pullback`,
     `sparring` -> `ots_sparring`, `planted_receipt` / shock twist -> `punch_in`,
     transitions/establishing -> `parallax_track` or `iso_sweep`, calm beats -> `static`.
-14d. `ui_card`: max 3 per episode. `email` on email/offer/appraisal/letter beats,
-    `chat` on message/WhatsApp/ping/text beats, `law` on Law N / principle payoff beats.
-    Populate `title`, `badge`, `body` in concise Romanized Hinglish.
-14e. `hero_prop`: max 3 per episode. `document_slab` on letter/contract/appraisal beats,
-    `cash_tube` or `impact_blocks` on %/salary/money/hike beats, `smartphone` on phone/email/chat beats,
-    `clock_pie` on seconds/hours/deadline/time beats. Do not overlap `ui_card` on the same shot
-    unless it is a climax `planted_receipt` beat.
+14d. `ui_card`: max 3 per episode. NON-SPOILER RECEIPTS ONLY: spawn a card ONLY on real proof/receipt
+    (`planted_receipt`) or Law reveal (`payoff_law`) beats — never on setup/sparring beats. `email` on
+    proof beats anchored by an email/offer/letter/appraisal, `chat` on message/WhatsApp/ping beats,
+    `law` on Law N / principle payoff beats. `title` and `body` MUST be a punchy receipt header of at
+    most 6 words built from concrete facts (e.g. "OFFER: +40% HIKE RIVAL CO." or "LAW #8 MAKE OTHER
+    PEOPLE") — NEVER paste the full spoken dialogue line (it spoils the twist). `badge` stays short
+    ("INBOX", "NOW", "LAW #8").
+14e. `hero_prop`: max 3 per episode. High-contrast trio ONLY: `document_slab` on letter/contract/
+    appraisal beats, `smartphone` on phone/email/chat beats, `clock_pie` on seconds/hours/deadline/
+    time beats. Do NOT use `cash_tube` or `impact_blocks` (they stay valid in the schema for
+    hand-authored blueprints, but the director never auto-spawns them). Do not overlap `ui_card` on
+    the same shot unless it is a climax `planted_receipt` beat.
 14f. `stage_config`: `metaphor_void` for `payoff_law` / psychology / abstract reveals,
     `reskinnable_room` (palette matched to office/courtroom/cafe/home/dark_thriller) for
     office/courtroom/cafe/home beats, `transit_strip` for commute/road/train beats,
@@ -839,6 +942,12 @@ SPEAKER-IN-FRAME, STACKING & CAMERA-VARIETY GUARDS (v2):
                     cid = str(c.get("id") or "").strip().lower()
                     if cid in cast_name_map:
                         c["name"] = cast_name_map[cid]
+        # MP4: canonical KABIR narrator identity — every narrator-slot cast member (narrator /
+        # viraj / rahul / kabir) renders as KABIR, never RAHUL, on narrator & outro shots.
+        if isinstance(raw.get("cast"), list):
+            for c in raw["cast"]:
+                if isinstance(c, dict) and _is_narrator_id(c.get("id")):
+                    c["name"] = _NARRATOR_DISPLAY_NAME
         if director_score:
             raw["director_score"] = normalize_director_score(director_score)
         _apply_director_variety(raw, scenes, scene_windows, chosen_set, chosen_light)

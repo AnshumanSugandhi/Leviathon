@@ -1,11 +1,14 @@
-"""Sprint 4: Director v3 & 6-Beat Narrative Engine.
+"""Sprint 4: Director v3 & 6-Beat Narrative Engine (+ MP4 Kabir / non-spoiler receipts).
 
 Covers:
 1. infer_beat_roles on a 10-scene salary negotiation / Law 8 script.
-2. enrich_cinematography emitting valid camera_move, ui_card (email + law),
-   hero_prop (document_slab / cash_tube), and stage_config (metaphor_void on Law beat).
+2. enrich_cinematography emitting valid camera_move, non-spoiler ui_card receipts
+   (<=6-word headers, only on proof/receipt or Law reveal beats), hero_prop limited
+   to the high-contrast trio (smartphone / document_slab / clock_pie), and
+   stage_config (metaphor_void on Law beat, office_mood on office stages).
 3. Density caps: max 3 ui_card and max 3 hero_prop per episode.
 4. Full round-trip passing validate_blueprint with zero errors.
+5. MP4 canonical KABIR narrator / outro identity (never RAHUL).
 
 Run from the repo root:
     $env:PYTHONUTF8="1"; python -m pytest backend/tests/test_sprint4_director_v3.py -q
@@ -69,7 +72,7 @@ CAST: list[dict[str, Any]] = [
     },
     {
         "id": "narrator",
-        "name": "Rahul",
+        "name": "Kabir",
         "role": "storyteller",
         "outfit_style": "coat",
         "outfit_color": "#D97706",
@@ -197,17 +200,42 @@ def test_enrich_ui_card_email_and_law() -> None:
         assert c.get("badge"), f"card missing badge: {c}"
 
 
-def test_enrich_hero_prop_document_slab_and_cash_tube() -> None:
+def test_enrich_ui_card_non_spoiler_short_headers_on_proof_and_law_beats_only() -> None:
+    """MP4: cards spawn ONLY on real proof/receipt or Law reveal beats, and their copy is a
+    punchy <=6-word receipt header — never the full spoken dialogue."""
+    scenes = [dict(s) for s in SCENES_10]
+    shots = [_shot(i, scenes[i].get("voiceover", ""), scenes[i].get("chapter", ""), speaker=scenes[i]["speaker"]) for i in range(10)]
+    bp = enrich_cinematography(_bp(shots), scenes)
+    card_count = 0
+    for i, s in enumerate(bp["shots"]):
+        card = s.get("ui_card")
+        if not card:
+            continue
+        card_count += 1
+        role = str(scenes[i].get("beat_role") or "")
+        assert role in ("planted_receipt", "payoff_law"), f"ui_card on non-proof beat ({role}): {card}"
+        for field in ("title", "body"):
+            words = str(card.get(field) or "").split()
+            assert 0 < len(words) <= 6, f"card {field} must be a <=6-word receipt header, got: {card}"
+    assert card_count >= 2, f"expected receipt + law cards in SCENES_10, got {card_count}"
+
+
+def test_enrich_hero_prop_auto_spawn_limited_to_contrast_trio() -> None:
+    """MP4: auto-spawned hero props are limited to {smartphone, document_slab, clock_pie};
+    cash_tube / impact_blocks stay valid in schema.py but are never auto-spawned."""
     scenes = [dict(s) for s in SCENES_10]
     shots = [_shot(i, scenes[i].get("voiceover", ""), scenes[i].get("chapter", ""), speaker=scenes[i]["speaker"]) for i in range(10)]
     bp = enrich_cinematography(_bp(shots), scenes)
     props = [s.get("hero_prop") for s in bp["shots"] if s.get("hero_prop")]
     types = {str(p.get("type")) for p in props if p}
+    assert types <= {"smartphone", "document_slab", "clock_pie"}, f"non-trio hero_prop auto-spawned: {types}"
     assert "document_slab" in types, f"expected document_slab hero_prop, types={types}"
-    assert "cash_tube" in types, f"expected cash_tube hero_prop, types={types}"
+    assert "clock_pie" in types, f"expected clock_pie hero_prop, types={types}"
+    assert "cash_tube" not in types, f"cash_tube must never be auto-spawned, types={types}"
+    assert "impact_blocks" not in types, f"impact_blocks must never be auto-spawned, types={types}"
     for p in props:
         assert p is not None
-        assert p.get("type") in ("smartphone", "document_slab", "impact_blocks", "clock_pie", "cash_tube")
+        assert p.get("type") in ("smartphone", "document_slab", "clock_pie")
 
 
 def test_enrich_stage_config_metaphor_void_on_law_beat() -> None:
@@ -219,7 +247,35 @@ def test_enrich_stage_config_metaphor_void_on_law_beat() -> None:
     for st in stages:
         assert st is not None
         assert st.get("archetype") in ("reskinnable_room", "transit_strip", "iso_minimap", "metaphor_void")
+        # MP3: the locked 6-palette tuple is untouched — office_mood rides along as `mood`.
         assert st.get("palette") in ("office", "courtroom", "cafe", "home", "dark_thriller", "golden")
+        if st.get("palette") == "office":
+            assert st.get("mood") in ("day", "evening"), f"office stage must carry office_mood: {st}"
+
+
+def test_enrich_stage_config_respects_blueprint_office_mood() -> None:
+    """MP3/MP4: enrich_cinematography stamps the blueprint office_mood (default 'evening' for
+    ChupChaap) onto office stage configs without touching the palette tuple."""
+    scenes = [dict(s) for s in SCENES_10]
+    shots = [_shot(i, scenes[i].get("voiceover", ""), scenes[i].get("chapter", ""), speaker=scenes[i]["speaker"]) for i in range(10)]
+    bp_day = _bp([dict(s) for s in shots])
+    bp_day["office_mood"] = "day"
+    out_day = enrich_cinematography(bp_day, scenes)
+    office_moods_day = {
+        str(s.get("stage_config", {}).get("mood"))
+        for s in out_day["shots"]
+        if s.get("stage_config") and s["stage_config"].get("palette") == "office"
+    }
+    assert office_moods_day and office_moods_day <= {"day"}, f"office_mood=day not respected: {office_moods_day}"
+
+    bp_evening = _bp([dict(s) for s in shots])
+    out_evening = enrich_cinematography(bp_evening, scenes)
+    office_moods_ev = {
+        str(s.get("stage_config", {}).get("mood"))
+        for s in out_evening["shots"]
+        if s.get("stage_config") and s["stage_config"].get("palette") == "office"
+    }
+    assert office_moods_ev and office_moods_ev <= {"evening"}, f"default office_mood must be evening: {office_moods_ev}"
 
 
 # ------------------------------------------------------------------
@@ -270,7 +326,8 @@ def test_full_round_trip_validate_blueprint_zero_errors() -> None:
             assert uc.get("title") and uc.get("body")
         hp = s.get("hero_prop")
         if hp is not None:
-            assert hp.get("type") in ("smartphone", "document_slab", "impact_blocks", "clock_pie", "cash_tube")
+            # MP4: auto-spawned props are limited to the high-contrast trio.
+            assert hp.get("type") in ("smartphone", "document_slab", "clock_pie")
         sc = s.get("stage_config")
         if sc is not None:
             assert sc.get("archetype") in ("reskinnable_room", "transit_strip", "iso_minimap", "metaphor_void")
@@ -299,3 +356,50 @@ def test_enrich_no_shots_returns_unchanged() -> None:
 def test_director_imports_enrich_cinematography() -> None:
     from backend.app.engines.remotion_3d.director import direct_episode  # noqa: F401
     assert callable(enrich_cinematography)
+
+
+# ------------------------------------------------------------------
+# 5. MP4: canonical KABIR narrator / outro identity (never RAHUL)
+# ------------------------------------------------------------------
+
+def test_speaker_map_routes_every_narrator_alias_to_kabir() -> None:
+    from backend.app.layers.story import _map_speaker_name
+
+    for label in ("Rahul", "rahul", "NARRATOR", "Kabir", "KABIR", "Viraj"):
+        assert _map_speaker_name(label) == ("narrator", "Kabir"), f"{label} must map to KABIR narrator"
+
+
+def test_kabir_narrator_and_outro_identity_offline_director(tmp_path: Path) -> None:
+    """Day 8+ contract: the narrator slot and the Law payoff / outro beat always render KABIR,
+    and omniscient narration beats keep the scene characters on-screen instead of Kabir."""
+    from backend.app.core.llm import LLMError
+    from backend.app.engines.remotion_3d.director import direct_episode
+
+    scenes = [
+        {"chapter": "HOOK", "speaker": "narrator", "voiceover": "Monday subah Bunty ne galat Excel sheet screen-share kar di.", "expr": "deadpan", "action": "talk", "duration": 4.0},
+        {"chapter": "BAIT", "speaker": "bunty", "voiceover": "Sorry sir, sab control mein hai.", "expr": "smug", "action": "talk", "duration": 3.0},
+        {"chapter": "LAW 8 PAYOFF", "speaker": "narrator", "voiceover": "Law 8: Make them come. Follow for part 2.", "expr": "proud", "action": "point", "duration": 4.0},
+    ]
+    script: dict[str, Any] = {"title": "Kabir Identity Check", "scenes": scenes, "cast": []}
+    with patch("backend.app.engines.remotion_3d.director.call_json_llm", side_effect=LLMError("offline")):
+        bp = direct_episode(script, [], 11.0, tmp_path)
+
+    narrator_members = [
+        c for c in bp["cast"]
+        if str(c.get("id") or "").strip().lower() in ("narrator", "viraj", "rahul", "kabir")
+    ]
+    assert narrator_members, "narrator must exist in the cast for narrator/outro shots"
+    for member in narrator_members:
+        assert str(member.get("name") or "").strip().lower() == "kabir", f"narrator identity must be KABIR, got {member}"
+
+    # Outro / Law payoff beat cuts to Kabir on camera.
+    outro = bp["shots"][-1]
+    assert any(
+        str(a.get("cast_id") or "").strip().lower() in ("narrator", "viraj", "rahul", "kabir")
+        for a in outro["actors"]
+    ), f"Law payoff / outro beat must cut to Kabir, got {outro['actors']}"
+
+    # Omniscient narration beat keeps the scene character (Bunty) on-screen, not Kabir.
+    opening = bp["shots"][0]
+    opening_ids = {str(a.get("cast_id") or "").strip().lower() for a in opening["actors"]}
+    assert opening_ids & {"bunty", "boss", "coworker"}, f"omniscient narration beat must keep scene characters on-screen, got {opening_ids}"

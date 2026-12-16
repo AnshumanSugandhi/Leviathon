@@ -1764,7 +1764,11 @@ function computeShotSceneState(
 
 function formatCharacterLabel(member: CastMember | undefined, castId: string): string {
   const idLower = (member?.id || castId || "").trim().toLowerCase();
-  const fallbackName = idLower === "narrator" || idLower === "viraj" ? "Rahul" : idLower || "Character";
+  // MP4: canonical narrator identity is KABIR — the narrator/outro slot never renders RAHUL.
+  const fallbackName =
+    idLower === "narrator" || idLower === "viraj" || idLower === "rahul" || idLower === "kabir"
+      ? "Kabir"
+      : idLower || "Character";
   const raw = (member?.name || fallbackName).trim();
   return raw.replace(/[_-]+/g, " ").toUpperCase();
 }
@@ -2835,8 +2839,9 @@ const TopCard: React.FC<{
             <div style={body}>{card.body}</div>
           </div>
         ) : card.variant === "email" ? (
+          // MP4: non-spoiler receipt card — the body IS the punchy <=6-word receipt header,
+          // so the literal "Snippet" subtitle label is gone (it only advertised pasted dialogue).
           <div style={{ background: "rgba(255, 255, 255, 0.07)", borderRadius: 14, padding: `${px(12)}px ${px(16)}px` }}>
-            <div style={{ fontSize: px(22), color: "#C7D2E0", marginBottom: px(5), fontWeight: 600 }}>Snippet</div>
             <div style={body}>{card.body}</div>
           </div>
         ) : (

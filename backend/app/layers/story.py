@@ -345,7 +345,8 @@ def generate_storyboard(
             for c in cast
         )
 
-    prompt = f"""Write a sharp, dialogue-driven ChupChaap / 48-Laws-of-Power style {aspect} vertical short script targeting ~{duration}s across {scenes} punchy scenes.
+    prompt = f"""Write a sharp, omniscient-narrated ChupChaap / 48-Laws-of-Power style {aspect} vertical short script targeting ~{duration}s across {scenes} punchy scenes.
+The story is told by KABIR (speaker="narrator"), the channel's third-person omniscient storyteller.
 Language for title, description, hashtags, and voiceover: {_lang_label(lang)}.
 Write prompt & image_prompt in crisp English.
 Topic: {topic}
@@ -361,29 +362,29 @@ ACTIVE SKILLS:
 {skill_block}
 
 STRICT CRAFT RULES:
-1. REAL CHARACTER BANTER (NOT PURE SUMMARY): At least 50% of scenes MUST be direct spoken dialogue between `bunty`, `boss`, and `coworker` (first/second person banter like "Sir, woh Excel sheet maine..." or "Bunty, ye kya bakwaas hai?!"), NOT third-person narration summarizing what happened.
+1. OMNISCIENT KABIR NARRATION (~85% NARRATION + 1-2 DIALOGUE PUNCHES): About 85% of scenes are spoken by KABIR (`speaker: "narrator"`) in third-person omniscient Romanized Hinglish. KABIR sees everything: expose the characters' HIDDEN THOUGHTS AND MOTIVES for dramatic irony ("Bunty muskura raha tha, par uska asli trap abhi baaki tha. Boss ko lagta hai game uske haath mein hai. Use abhi andaza bhi nahi."). At most 1-2 SHORT QUOTED DIALOGUE PUNCHES per episode: those scenes use `speaker: "bunty"` / `"boss"` / `"coworker"` with ONE crisp spoken line (<= 10 words) as the voiceover. Everything else stays omniscient narration — never a wall of pure summary either: every narration beat must carry motive, stakes or irony.
 2. CONCRETE SPECIFICS: NEVER use vague placeholders like "secret cards", "magic trick", "data", or "things". Ground every beat in relatable Indian office/street details (Excel sheet, appraisal mail, 11 PM Slack ping, credit-stealing colleague, chai tapri, client call, PPT deck, CC'd HR email).
 3. STRICT 6-BEAT CINEMATIC ARC (scale seamlessly if {scenes} differs):
    - Beat 1 — `sensory_cold_open`: Immediate hook + planted visual/prop. Drop straight into a tense office/street moment with a concrete object (Excel sheet, appraisal mail, phone).
    - Beat 2 — `personal_cost`: Stakes / squeeze. Show why it matters — fear of firing, rent, EMI, deadline, lost credit.
-   - Beat 3 — `sparring`: 1–3 escalating dialogue rounds between bunty and boss/coworker. Banter that raises tension.
+   - Beat 3 — `sparring`: The escalating confrontation between bunty and boss/coworker — either as the 1-2 quoted dialogue punches OR omniscient narration exposing the exchange and what each side is secretly thinking.
    - Beat 4 — `planted_receipt`: Turning-point proof — email, chat, offer letter, appraisal record, timestamped mail flips the room.
    - Beat 5 — `payoff_law`: Principle / twist reveal. 1 crisp line from narrator citing a 48 Laws of Power law.
    - Beat 6 — `closed_loop_cta`: Callback to Beat 1's object/phrase with flipped meaning + follow CTA. Close the loop.
 4. TIGHT PACING: Every scene's `voiceover` MUST be 8-14 words max (~3.5-5.5s), natural Mumbai/Delhi corporate Hinglish in Romanized Latin script (no stiff textbook Hindi, never translated-English phrasing like "koi cheat nahi", no AI clichés, no em-dashes).
-5. CAST & ACTING ALIGNMENT: Every scene MUST pick the exact `speaker` (`narrator` | `bunty` | `boss` | `coworker`), matching `expr` (`smug`, `angry`, `worried`, `deadpan`, `shocked`, `proud`), and `action` (`talk`, `point`, `idle`, `wave`), plus a concrete English `prompt` stating who is talking to whom and where. NEVER start `voiceover` with `Boss:` or `Bunty:` — the `speaker` field already tracks who speaks.
+5. CAST & ACTING ALIGNMENT: Every scene MUST pick the exact `speaker` (`narrator` = KABIR's omniscient voiceover | `bunty` | `boss` | `coworker` for the 1-2 dialogue punches), matching `expr` (`smug`, `angry`, `worried`, `deadpan`, `shocked`, `proud`), and `action` (`talk`, `point`, `idle`, `wave`), plus a concrete English `prompt` stating who is talking to whom and where. NEVER start `voiceover` with `Boss:` or `Bunty:` — the `speaker` field already tracks who speaks.
 6. IRONIC REVERSAL / TRAP: The story MUST have a genuine ironic reversal or trap (never a mundane "I already sent the email" resolution).
 7. HOOK HONOR: The `chosen_hook` provided MUST appear verbatim (or with minimal natural variation) in Scene 1's `voiceover`. Do NOT write a different hook.
-8. CONSISTENT POV: The story must maintain a single clear perspective — either Bunty's cunning internal view OR the narrator's omniscient view. Do NOT switch POV mid-story.
+8. SINGLE OMNISCIENT POV: One perspective for the whole story — KABIR's omniscient third-person view (Romanized Hinglish). Do NOT switch into a character's first-person internal voice or switch POV mid-story; the only first-person lines allowed are the 1-2 quoted dialogue punches.
 9. STORY DEPTH: Every beat must have emotional stakes — show WHY it matters to the characters (fear of firing, pride, revenge, validation). No flat "A happened then B happened" sequences.
 10. DYNAMIC BEAT NAMES: Beat/chapter labels MUST be specific to THIS story's events — NEVER generic templates like "Scene 1 Hook", "Scene 2 Escalation". Use unique, concrete labels like "Monday Screen-Share Blunder", "Boss Explodes on Client Call", "Bunty's Deadpan Trap", "Rahul Exposed by CC'd Mail", "Why the Trap Worked", "Law 3 Payoff: Conceal Intentions".
 11. CHUPCHAAP SPEECH FORMATTING: {CHUPCHAAP_SPEECH_FORMAT_RULE}
 
-GOLD-STANDARD CHUPCHAAP HINGLISH TONE REFERENCE:
-- Hook (speaker="narrator", expr="deadpan"): "Monday subah Bunty ne galat Excel sheet screen-share kar di."
-- Escalation (speaker="boss", expr="angry"): "Bunty! Pure client call pe meri beizzati karwa raha hai kya?!"
-- Bait (speaker="bunty", expr="smug"): "Sorry sir, lagta hai Rahul wali file khul gayi."
-- Reversal (speaker="narrator", expr="proud"): "Boss ko laga Bunty phans gaya... par trap Rahul ke liye tha."
+GOLD-STANDARD CHUPCHAAP OMNISCIENT KABIR HINGLISH TONE REFERENCE:
+- Cold open (speaker="narrator", expr="deadpan"): "Monday subah Bunty ne galat Excel sheet screen-share kar di. Use abhi andaza bhi nahi tha kya hone wala hai."
+- Hidden motive (speaker="narrator", expr="smug"): "Bunty ne file badal di thi. Par uska asli nichod abhi baaki tha."
+- Dialogue punch (speaker="boss", expr="angry"): "Bunty! Ye kya bakwaas hai?!"
+- Reversal (speaker="narrator", expr="proud"): "Boss ko laga trap uska tha. Par receipt pehle se taiyar thi."
 
 Return ONE JSON object:
 {{
@@ -512,10 +513,13 @@ _SCENE_DIRECTION_RE = re.compile(
     flags=re.I,
 )
 
+# MP4: canonical ChupChaap narrator identity is KABIR. Every narrator alias (rahul / viraj /
+# narrator / kabir) resolves to the narrator role with the KABIR display name so Day 8 and all
+# future episodes never show RAHUL on narrator / Law payoff / outro shots.
 _SPEAKER_MAP: dict[str, tuple[str, str | None]] = {
-    "rahul": ("narrator", None),
-    "viraj": ("narrator", None),
-    "narrator": ("narrator", "Rahul"),
+    "rahul": ("narrator", "Kabir"),
+    "viraj": ("narrator", "Kabir"),
+    "narrator": ("narrator", "Kabir"),
     "kabir": ("narrator", "Kabir"),
     "coworker": ("coworker", "Coworker"),
     "colleague": ("coworker", "Coworker"),
@@ -1106,7 +1110,7 @@ Return ONE JSON object:
         {"id": "bunty", "name": speaker_names.get("bunty") or "Bunty", "role": "protagonist", "outfit_color": "#E05A36", "hat": "curly", "scale": 1.0},
         {"id": "boss", "name": speaker_names.get("boss") or "Boss", "role": "authority", "outfit_color": "#2B4C7E", "hat": "short", "scale": 1.06},
         {"id": "coworker", "name": speaker_names.get("coworker") or "Coworker", "role": "coworker", "outfit_color": "#2E8B57", "hat": "short", "scale": 0.98},
-        {"id": "narrator", "name": speaker_names.get("narrator") or "Rahul", "role": "storyteller", "outfit_color": "#D97706", "hat": "short", "scale": 1.0},
+        {"id": "narrator", "name": speaker_names.get("narrator") or "Kabir", "role": "storyteller", "outfit_color": "#D97706", "hat": "short", "scale": 1.0},
     ]
     cast_by_id: dict[str, dict[str, Any]] = {c["id"]: dict(c) for c in default_cast_specs}
     for c in (cast or []):
