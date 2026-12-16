@@ -216,8 +216,55 @@ def test_enrich_ui_card_non_spoiler_short_headers_on_proof_and_law_beats_only() 
         assert role in ("planted_receipt", "payoff_law"), f"ui_card on non-proof beat ({role}): {card}"
         for field in ("title", "body"):
             words = str(card.get(field) or "").split()
-            assert 0 < len(words) <= 6, f"card {field} must be a <=6-word receipt header, got: {card}"
+            if str(card.get("variant")) == "law":
+                # MP4.5: Law titles are proper nouns — the full official clause must display
+                # (never chopped mid-phrase), so the 6-word receipt cap only guards the
+                # email/chat receipt cards. The catalog's longest title clause is 16 words.
+                assert 0 < len(words) <= 16, f"law card {field} too long: {card}"
+            else:
+                assert 0 < len(words) <= 6, f"card {field} must be a <=6-word receipt header, got: {card}"
     assert card_count >= 2, f"expected receipt + law cards in SCENES_10, got {card_count}"
+    # MP4.5: SCENES_10 scene 7 cites Law 8 — the title must be the FULL phrase
+    # "LAW #8 · MAKE OTHER PEOPLE COME TO YOU", never "LAW #8 · MAKE OTHER PEOPLE".
+    law_cards = [
+        s["ui_card"]
+        for s in bp["shots"]
+        if s.get("ui_card") and s["ui_card"].get("variant") == "law"
+    ]
+    assert law_cards, "expected a law card in SCENES_10"
+    for c in law_cards:
+        assert "MAKE OTHER PEOPLE COME TO YOU" in str(c.get("title")), f"Law 8 title chopped mid-phrase: {c}"
+
+
+def test_receipt_header_percent_formats_clean_without_duplicates() -> None:
+    """MP4.5: '40 percent' must format as '40%' and repeated numeric facts must collapse —
+    Day 8 rendered 'APPRAISAL: 40 40 LETTER' because the voiceover and scene text each
+    carried '40 percent' and the bare number never picked up its '%' sign."""
+    from backend.app.engines.remotion_3d.director import _receipt_header
+
+    header = _receipt_header(
+        "yeh raha tumhara 40 percent appraisal letter! 40 percent hike. 40 percent."
+    )
+    assert "40 40" not in header, f"duplicated bare number in header: {header}"
+    assert header.count("40%") == 1, f"expected exactly one 40% fact: {header}"
+
+    header2 = _receipt_header("offer letter with 40% hike and 40 percent appraisal")
+    assert header2.count("40%") == 1, f"mixed '40%' + '40 percent' must dedupe: {header2}"
+
+
+def test_enrich_closed_loop_cta_outro_stays_in_metaphor_void() -> None:
+    """MP4.5: the closing Law/CTA outro renders in the clean dark cyclorama — never the
+    golden office room with street props sticking in beside Kabir (Day 8, 0:48-0:51)."""
+    scenes = [dict(s) for s in SCENES_10]
+    shots = [
+        _shot(i, scenes[i].get("voiceover", ""), scenes[i].get("chapter", ""), speaker=scenes[i]["speaker"])
+        for i in range(10)
+    ]
+    bp = enrich_cinematography(_bp(shots), scenes)
+    last_stage = bp["shots"][-1].get("stage_config")
+    assert last_stage is not None and last_stage.get("archetype") == "metaphor_void", (
+        f"outro stage must be a clean metaphor_void, got: {last_stage}"
+    )
 
 
 def test_enrich_hero_prop_auto_spawn_limited_to_contrast_trio() -> None:

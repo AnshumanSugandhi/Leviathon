@@ -237,8 +237,10 @@ def _apply_director_variety(
                 "id": "narrator",
                 "name": _NARRATOR_DISPLAY_NAME,
                 "role": "storyteller",
-                "outfit_style": "coat",
-                "outfit_color": "#D97706",
+                # MP4.5: Kabir's signature wardrobe — charcoal hoodie, never Bunty-adjacent
+                # amber/orange (roundfolk enforces the same signature at render time).
+                "outfit_style": "hoodie",
+                "outfit_color": "#23262F",
                 "accent_color": "#F8FAFC",
                 "hair_style": "short",
                 "hair_color": "#1c1917",
@@ -391,6 +393,41 @@ _RECEIPT_KEYWORDS = (
 )
 _RECEIPT_HEADER_MAX_WORDS = 6
 
+# MP4.5: "40 percent" must format as "40%" — never as a bare "40" that later duplicates
+# into "APPRAISAL: 40 40 LETTER" (Day 8 shipped exactly that: the voiceover and the scene
+# text each carried "40 percent", and the bare number never picked up its "%" sign).
+_PERCENT_WORDS = frozenset({"percent", "pct"})
+_BARE_NUMBER_RE = re.compile(r"[+-]?\d+(?:\.\d+)?")
+
+
+def _receipt_facts(tokens: list[str]) -> list[str]:
+    """Numeric facts from receipt tokens: ``N`` + ``percent`` folds into ``N%``, and
+    repeated numeric facts (same digits) collapse to one entry, preferring the ``%`` form."""
+    out: list[str] = []
+    seen: dict[str, int] = {}
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if (
+            _BARE_NUMBER_RE.fullmatch(token)
+            and i + 1 < len(tokens)
+            and tokens[i + 1].lower() in _PERCENT_WORDS
+        ):
+            token = f"{token}%"
+            i += 1
+        if re.search(r"\d", token) or "%" in token or "₹" in token:
+            core = re.sub(r"[^0-9]", "", token)
+            key = core or token.lower()
+            if key in seen:
+                prev = out[seen[key]]
+                if "%" in token and "%" not in prev:
+                    out[seen[key]] = token.upper()
+            else:
+                seen[key] = len(out)
+                out.append(token.upper())
+        i += 1
+    return out
+
 
 def _receipt_header(text: str, max_words: int = _RECEIPT_HEADER_MAX_WORDS) -> str:
     """Build a punchy <=6-word receipt header from a beat (e.g. ``OFFER: +40% HIKE RIVAL``).
@@ -401,7 +438,7 @@ def _receipt_header(text: str, max_words: int = _RECEIPT_HEADER_MAX_WORDS) -> st
     raw = _card_clean(str(text or ""))
     low = raw.lower()
     tokens = re.findall(r"[A-Za-z0-9+%₹:.#'-]+", raw)
-    facts = [t for t in tokens if re.search(r"\d", t) or "%" in t or "₹" in t]
+    facts = _receipt_facts(tokens)
     kws: list[str] = []
     for kw in _RECEIPT_KEYWORDS:
         if re.search(rf"\b{re.escape(kw)}\b", low) and kw not in kws:
@@ -427,16 +464,30 @@ def _receipt_header(text: str, max_words: int = _RECEIPT_HEADER_MAX_WORDS) -> st
     return " ".join(out[:max_words])
 
 
+# MP4.5: Law titles are proper nouns — "LAW #8 · MAKE OTHER PEOPLE COME TO YOU" must never
+# be chopped to "LAW #8 · MAKE OTHER PEOPLE" mid-phrase. The cap covers the longest official
+# title first clause in the 48-Laws catalog (Law 7 = 16 words including the prefix); a
+# future longer title still trims at a word boundary and never ends on a dangling
+# function word.
+_LAW_HEADER_MAX_WORDS = 16
+_LAW_DANGLING_TRAILERS = frozenset(
+    "TO THE A AN OF IN ON AT BY FOR AND BUT OR IF AS IS ARE BE WITH FROM INTO YOUR THEIR HIS HER".split()
+)
+
+
 def _law_receipt_header(law_no: int | None, scene_text: str) -> str:
-    """Law reveal header: ``LAW #8 · MAKE OTHER PEOPLE`` style, hard-capped at 6 words."""
+    """Law reveal header: ``LAW #8 · MAKE OTHER PEOPLE COME TO YOU`` — the full official
+    title clause, capped only when a title exceeds the longest known Law."""
     if law_no is None:
         return _receipt_header(scene_text)
     title = get_law_title(law_no) or ""
     first_clause = re.split(r"[:;—-]", title)[0]
     words = re.findall(r"[A-Za-z0-9]+", first_clause)
     head = ["LAW", f"#{law_no}", "·"] + [w.upper() for w in words]
-    if len(head) > _RECEIPT_HEADER_MAX_WORDS:
-        head = head[: _RECEIPT_HEADER_MAX_WORDS]
+    if len(head) > _LAW_HEADER_MAX_WORDS:
+        head = head[:_LAW_HEADER_MAX_WORDS]
+        while len(head) > 4 and head[-1] in _LAW_DANGLING_TRAILERS:
+            head = head[:-1]
     return " ".join(head)
 
 
@@ -515,7 +566,13 @@ def _stage_config_for_beat(beat_role: str, scene_text: str, shot: dict[str, Any]
     set_id = str(shot.get("set_id") or "").strip().lower()
     palette = _SET_PALETTE.get(set_id, "office")
 
-    if beat_role == "payoff_law" or any(k in low for k in ("psychology", "abstract", "reveal", "twist", "principle")):
+    # MP4.5: the closing Law/CTA outro (``closed_loop_cta``) belongs in the same clean dark
+    # cyclorama as the Law payoff. Day 8 dropped it into the generic golden office room with
+    # the street set's rickshaw/chai-stall props sticking in beside Kabir at 0:48-0:51.
+    if (
+        beat_role in ("payoff_law", "closed_loop_cta")
+        or any(k in low for k in ("psychology", "abstract", "reveal", "twist", "principle"))
+    ):
         return {"archetype": "metaphor_void", "palette": "dark_thriller", "speed": 0.5}
     if any(k in low for k in _OFFICE_WORDS):
         stage = {"archetype": "reskinnable_room", "palette": palette, "speed": 1.0}
@@ -673,8 +730,10 @@ def _build_offline_blueprint(
                     "id": "narrator",
                     "name": _NARRATOR_DISPLAY_NAME,
                     "role": "storyteller",
-                    "outfit_style": "coat",
-                    "outfit_color": "#D97706",
+                    # MP4.5: Kabir's signature wardrobe — charcoal hoodie, never Bunty-adjacent
+                    # amber/orange (roundfolk enforces the same signature at render time).
+                    "outfit_style": "hoodie",
+                    "outfit_color": "#23262F",
                     "accent_color": "#F8FAFC",
                     "hair_style": "short",
                     "hair_color": "#1c1917",

@@ -16,8 +16,16 @@ const ROLE_COLORS: Record<string, string> = {
   boss: "#2B4C7E",
   coworker: "#2E8B57",
   female: "#2E8B57",
-  narrator: "#E05A36",
+  narrator: "#23262F",
+  kabir: "#23262F",
 };
+
+// MP4.5: Kabir (the narrator slot) owns a signature dark wardrobe — a charcoal hoodie with
+// white drawstrings — so viewers instantly tell him apart from Bunty's orange sweater. The
+// signature wins over ANY cast-table outfit color: Day 8 shipped Kabir in amber #D97706,
+// one hue away from Bunty's #E05A36.
+const SIGNATURE_OUTFIT_IDS = new Set(["kabir", "narrator"]);
+const SIGNATURE_OUTFIT_COLOR = "#23262F";
 
 const ROLE_HAIR: Record<string, HairStyle> = {
   bunty: "curly",
@@ -109,15 +117,21 @@ function resolveHairColor(castId: string, member: CastMember | undefined): strin
 }
 
 function resolveOutfitColor(castId: string, memberColor: string | undefined): string {
-  if (memberColor && memberColor.trim()) return memberColor.trim();
   const id = castId.toLowerCase();
+  // MP4.5: the signature wardrobe is enforced BEFORE the cast-table color — Kabir is never
+  // amber/orange again, whatever the script pipeline ships in `outfit_color`.
+  if (SIGNATURE_OUTFIT_IDS.has(id)) return SIGNATURE_OUTFIT_COLOR;
+  if (memberColor && memberColor.trim()) return memberColor.trim();
   return ROLE_COLORS[id] || "#E05A36";
 }
 
 function resolveOutfitStyle(castId: string, member: CastMember | undefined): OutfitStyle {
+  const id = castId.toLowerCase();
+  // MP4.5: Kabir's silhouette is the hooded one — checked before the explicit cast style so
+  // the signature reads from behind/side even when a blueprint carries a legacy outfit_style.
+  if (SIGNATURE_OUTFIT_IDS.has(id)) return "hoodie";
   const explicit = String(member?.outfit_style || "").toLowerCase();
   if (VALID_OUTFIT_STYLES.has(explicit)) return explicit as OutfitStyle;
-  const id = castId.toLowerCase();
   if (id === "boss") return "coat";
   if (id === "coworker" || id === "female") return "shirt";
   return "tshirt";
@@ -776,11 +790,17 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
 
   const torsoGeo = cachedGeometry("CapsuleGeometry|0.245, 0.38, 10, 24", () => new THREE.CapsuleGeometry(0.245, 0.38, 10, 24));
   const torsoMesh = noink(new THREE.Mesh(torsoGeo, torsoMat));
-  // x 0.90 -> half width 0.2205 (arms at +-0.34 clear it by >= 0.045 in every pose)
+  // x 0.90 -> half width 0.2205 (arm anchors at +-0.254 seat the sleeves/shoulder caps
+  // flush against this surface in every pose)
   // z 0.70 -> half depth 0.1715 (chest details clear it by >= 0.043)
   torsoMesh.scale.set(0.9, 1.0, 0.7);
   torsoMesh.castShadow = true;
-  torsoMesh.receiveShadow = true;
+  // MP4.5: the sweater torso must NOT sample the shadow map. In close-ups the head and
+  // shoulder-cap shadows fell across it as dark-brown diagonal streaks (Day 8, 0:21-0:27 —
+  // the toon gradient's darkest band turns lit orange into muddy brown). The torso keeps
+  // its clean 4-band toon shading and still CASTS onto the floor/legs; polygonOffset stays
+  // on torsoMat for the inner/outer mesh separation.
+  torsoMesh.receiveShadow = false;
   torsoGroup.add(torsoMesh);
 
   // Wardrobe Torso Details (tshirt / shirt / coat / hoodie) + Tie / Lanyard
@@ -812,11 +832,13 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
     // Sculpted hood bulge behind the shoulders + kangaroo pocket + drawstrings. The old
     // "rolled hood rim" torus was centred inside the torso volume (55% buried, 45% grazing the
     // chest) and was the second brown/orange flicker source, so it is omitted and the hood is
-    // read from the back volume instead.
+    // read from the back volume instead. MP4.5: Kabir is the primary hoodie wearer now — the
+    // bulge is pulled 0.03 toward the torso (front face ~z -0.144) so it seats against the
+    // back with zero daylight gap at the shoulders instead of floating 0.046 behind it.
     const hoodBackGeo = cachedGeometry("SphereGeometry|0.22, 16, 12", () => new THREE.SphereGeometry(0.22, 16, 12));
     const hoodBack = noink(new THREE.Mesh(hoodBackGeo, outfitMat));
-    hoodBack.position.set(0, 0.24, -0.335);
-    hoodBack.scale.set(1.05, 0.72, 0.55);
+    hoodBack.position.set(0, 0.24, -0.28);
+    hoodBack.scale.set(1.05, 0.72, 0.62);
     hoodBack.castShadow = true;
     torsoGroup.add(hoodBack);
 
@@ -890,19 +912,21 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
   }
 
   // 3D Tube Arms + Round Mitten Hands + Rounded Shoulder Caps.
-  // Upper arms are pulled in flush against the torso sides (center +-0.272, sleeve radius 0.062;
-  // the upper-arm sphere tucks ~0.004 into the torso side) and each shoulder gets a matching
-  // rounded cap sharing the sleeve/torso `outfitMat`, closing the Rayman shoulder gap without
-  // adding any coplanar surface near the chest details. Resting z-angles (+-0.13 rad, outward)
-  // and all gesture poses stay clear of the torso and every chest detail.
+  // Upper arms are pulled in flush against the torso sides (center +-0.254, sleeve radius 0.062;
+  // MP4.5: anchors moved 0.018 inward from +-0.272 so the shoulder-cap spheres tuck ~0.02
+  // deeper into the torso sides — tight close-ups show a seamless sleeve-to-torso join with
+  // zero thin dark gap) and each shoulder gets a matching rounded cap sharing the
+  // sleeve/torso `outfitMat`, closing the Rayman shoulder gap without adding any coplanar
+  // surface near the chest details. Resting z-angles (+-0.13 rad, outward) and all gesture
+  // poses stay clear of the torso and every chest detail.
   const armGeo = cachedGeometry("CapsuleGeometry|0.062, 0.28, 6, 12", () => new THREE.CapsuleGeometry(0.062, 0.28, 6, 12));
   const handGeo = cachedGeometry("SphereGeometry|0.095, 16, 12", () => new THREE.SphereGeometry(0.095, 16, 12));
   const shoulderCapGeo = cachedGeometry("SphereGeometry|0.086, 18, 14", () => new THREE.SphereGeometry(0.086, 18, 14));
   let leftArmGroup: THREE.Group | null = null;
   let rightArmGroup: THREE.Group | null = null;
   for (const [ax, rot] of [
-    [-0.272, leftArmRot],
-    [0.272, rightArmRot],
+    [-0.254, leftArmRot],
+    [0.254, rightArmRot],
   ] as const) {
     const armGroup = new THREE.Group();
     armGroup.position.set(ax, 0.24, 0);

@@ -1191,11 +1191,26 @@ export function buildProceduralProp(propKey: string, withStand = false): THREE.G
     phone.rotation.x = -0.18;
     phone.castShadow = true;
     g.add(phone);
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.37), new THREE.MeshBasicMaterial({ color: "#60a5fa" }));
-    glow.position.set(0, 0.24, 0.026);
-    glow.rotation.x = -0.18;
-    glow.layers.set(NOINK);
-    g.add(glow);
+    // MP4.5: the old bright #60a5fa glow plane read as a "tiny blank blue rectangle" in
+    // close-ups (Day 8, 0:31). Dark glass screen + a slim muted header strip: it reads as a
+    // locked phone, never a blue slab. (EpisodePlayer routes scene-prop phones through the
+    // upgraded camera-facing heroProps build — this is the fallback for any other path.)
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.2, 0.37),
+      new THREE.MeshBasicMaterial({ color: "#0b1120" }),
+    );
+    screen.position.set(0, 0.24, 0.026);
+    screen.rotation.x = -0.18;
+    screen.layers.set(NOINK);
+    g.add(screen);
+    const headerStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.15, 0.04),
+      new THREE.MeshBasicMaterial({ color: "#3b5b8c" }),
+    );
+    headerStrip.position.set(0, 0.37, 0.031);
+    headerStrip.rotation.x = -0.18;
+    headerStrip.layers.set(NOINK);
+    g.add(headerStrip);
   } else if (key === "chai_cup") {
     const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.14, 0.03, 12), lam(null, "#e2e8f0"));
     saucer.position.y = 0.015;

@@ -43,7 +43,7 @@ import { resolveGradeParams } from "./grade";
 import { TONE, CHAR } from "./shade";
 import { RoundfolkActor } from "./roundfolk";
 import { SpriteProp } from "./SpriteProp";
-import { buildHeroProp } from "./heroProps";
+import { buildHeroProp, buildSmartphone } from "./heroProps";
 import type {
   EpisodeProps,
   ShotSpec,
@@ -1707,6 +1707,17 @@ function computeShotSceneState(
     actorPlacements[1].position[2] -= 1.5;
   }
 
+  // MP4.5: the metaphor_void cyclorama floor sits at y = 0, but street anchors carry a
+  // sidewalk lift (y = 0.22) — in the void that floats the actor AND his contact-shadow blob
+  // above the glowing grid (the Day-8 outro had Kabir hovering over the void floor). Flatten
+  // small foot lifts onto the void floor; raised anchors (town_river bridges at y >= 1.8)
+  // are deliberately left alone.
+  if (String(shot.stage_config?.archetype || "") === "metaphor_void") {
+    for (const p of actorPlacements) {
+      if (p.position[1] > 0 && p.position[1] <= 0.35) p.position[1] = 0;
+    }
+  }
+
   // Midpoint of all actors (feet-level anchors). Used to centre the camera on the group so no
   // actor is sliced at the screen edge, and to keep the camera looking into the room (never at a
   // blank wall/window or behind the actors).
@@ -2054,7 +2065,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
 
   // Tracks the previously mounted prop mesh groups so they can be disposed on shot change /
   // unmount (geometries/materials are unique clones per prop, safe to dispose).
-  const prevPropPlacementsRef = useRef<{ key: string; kind: "mesh"; meshGroup: THREE.Group }[]>([]);
+  const prevPropPlacementsRef = useRef<
+    { key: string; kind: "mesh"; meshGroup: THREE.Group; heroDispose?: () => void }[]
+  >([]);
 
   // Tracks the previously mounted modular stage (or legacy set clone) so it can be disposed
   // when the shot/stage config changes or the component unmounts — no GPU memory creep across cuts.
@@ -2063,18 +2076,16 @@ const WorldStage: React.FC<WorldStageProps> = ({
 
   const propPlacements = useMemo(() => {
     type PropPlacement =
-      | { key: string; kind: "mesh"; meshGroup: THREE.Group }
+      | { key: string; kind: "mesh"; meshGroup: THREE.Group; heroDispose?: () => void }
       | { key: string; kind: "sprite"; position: Vec3; rotationY: number; src: string };
     // MP3: the abstract cyclorama has no ground to park props on — return early so no scooter,
     // crate or vehicle is ever built into a metaphor_void shot.
     if (suppressLegacyProps) return [] as PropPlacement[];
-    const { actorPlacements: staticActorPlacements, focus: staticFocus } = computeShotSceneState(
-      shot,
-      cast,
-      0,
-      0,
-      frameAspect,
-    );
+    const {
+      actorPlacements: staticActorPlacements,
+      focus: staticFocus,
+      rig: staticRig,
+    } = computeShotSceneState(shot, cast, 0, 0, frameAspect);
     const baseProps = (shot.props || [])
       .map((p) => String(p || "").trim().toLowerCase())
       .filter(Boolean)
@@ -2100,7 +2111,8 @@ const WorldStage: React.FC<WorldStageProps> = ({
       [1.18, 0.28, -0.28],
       [-1.55, -0.85, 0.45],
     ];
-    return uniqueKeys.map<PropPlacement>((key) => {
+    return uniqueKeys
+      .map<PropPlacement | null>((key) => {
       if (key === "road") {
         // Optional: no .glb is bundled for road in this repo, so skip the request entirely
         // instead of firing a 404 on every render.
@@ -2133,16 +2145,32 @@ const WorldStage: React.FC<WorldStageProps> = ({
         rotY = slot[2];
         smallIdx += 1;
       }
-      // Nudge horizontally if too close to any actor
-      for (const ap of staticActorPlacements) {
-        const dx = px - ap.position[0];
-        const dz = pz - ap.position[2];
-        if (Math.hypot(dx, dz) < 0.85) {
-          px += dx >= 0 ? 0.72 : -0.72;
-          if (isVehicle && effectiveSetId === "indian_street_view") {
-            px = Math.max(-3.4, Math.min(3.4, px));
+      // MP4.5: actor clearance. The old 0.85 m threshold + fixed 0.72 m step let the Day-8
+      // coffee-mug crate stand ("side table") sit 0.87 m from Boss's hip at the spread
+      // bunty_desk anchor — its 0.72 m top read as clipping his leg/hip at 0:28. Push
+      // horizontally (never diagonally toward the lens, so no new occluder appears in front
+      // of an actor) until the prop clears EVERY actor by ACTOR_PROP_CLEAR + margin.
+      const ACTOR_PROP_CLEAR = 1.45;
+      for (let pass = 0; pass < 3; pass++) {
+        let moved = false;
+        for (const ap of staticActorPlacements) {
+          const dx = px - ap.position[0];
+          const dz = pz - ap.position[2];
+          const dist = Math.hypot(dx, dz);
+          if (dist >= ACTOR_PROP_CLEAR) continue;
+          // Horizontal separation required to clear this actor at the current depth offset.
+          const needX =
+            Math.sqrt(Math.max(0.04, ACTOR_PROP_CLEAR * ACTOR_PROP_CLEAR - dz * dz)) + 0.2;
+          const dirX = Math.abs(dx) > 1e-4 ? Math.sign(dx) : px >= staticFocus[0] ? 1 : -1;
+          if (Math.abs(dx) < needX) {
+            px = ap.position[0] + dirX * needX;
+            moved = true;
           }
         }
+        if (!moved) break;
+      }
+      if (isVehicle && effectiveSetId === "indian_street_view") {
+        px = Math.max(-3.4, Math.min(3.4, px));
       }
       if (isSpritePropKey(key)) {
         // Stand cutouts upright at ground level instead of floating like tabletop models.
@@ -2155,6 +2183,28 @@ const WorldStage: React.FC<WorldStageProps> = ({
           src: spritePropSrc(key),
         };
       }
+      // MP4.5: the legacy procedural smartphone rendered as a tiny blank blue slab on the
+      // crate stand (Day 8, 0:31). Route the scene-prop phone through the upgraded
+      // camera-facing heroProps build at chest height instead; when the shot already carries
+      // a smartphone hero_prop, the scene-prop copy is suppressed entirely (no double phone).
+      if (key === "smartphone") {
+        if (shot.hero_prop?.type === "smartphone") return null;
+        const phoneYaw = Math.atan2(staticRig.pos[0] - px, staticRig.pos[2] - pz);
+        const phone = buildSmartphone({
+          type: "smartphone",
+          title: "WORK PHONE",
+          value: "NEW MSG",
+          subtitle: "Rival company",
+          position: [px, py + 1.02, pz],
+          yaw: phoneYaw,
+          scale: 0.8,
+        });
+        if (phone) {
+          phone.group.rotation.x = -0.14; // propped-back read, matching the old table-phone tilt
+          return { key, kind: "mesh", meshGroup: phone.group, heroDispose: phone.dispose };
+        }
+        return null;
+      }
       const meshGroup = buildPropWithOptionalGlb(
         key,
         TABLETOP_PROPS.has(key),
@@ -2163,8 +2213,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
       meshGroup.position.set(px, py, pz);
       meshGroup.rotation.y = rotY;
       return { key, kind: "mesh", meshGroup };
-    });
-  }, [shot.id, effectiveSetId, cast, suppressLegacyProps]);
+      })
+      .filter((p): p is PropPlacement => p !== null);
+  }, [shot.id, effectiveSetId, cast, suppressLegacyProps, shot.hero_prop]);
 
   // Sprint 2: build the hero prop once per shot — keyed on shot id + serialized spec,
   // NEVER on frame — so the 3D mesh/textures are built once and animated imperatively.
@@ -2240,9 +2291,13 @@ const WorldStage: React.FC<WorldStageProps> = ({
   useEffect(() => {
     for (const placement of prevPropPlacementsRef.current) {
       disposePropGroup(placement.meshGroup);
+      // MP4.5: hero-built scene props (the upgraded smartphone) own a CanvasTexture that
+      // disposePropGroup cannot see — free it through the builder's own dispose hook.
+      placement.heroDispose?.();
     }
     prevPropPlacementsRef.current = propPlacements.filter(
-      (p): p is { key: string; kind: "mesh"; meshGroup: THREE.Group } => p.kind === "mesh",
+      (p): p is { key: string; kind: "mesh"; meshGroup: THREE.Group; heroDispose?: () => void } =>
+        p.kind === "mesh",
     );
   }, [propPlacements]);
 
@@ -2250,6 +2305,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
   useEffect(() => () => {
     for (const placement of prevPropPlacementsRef.current) {
       disposePropGroup(placement.meshGroup);
+      placement.heroDispose?.();
     }
   }, []);
 
@@ -2761,6 +2817,14 @@ const TopCard: React.FC<{
     whiteSpace: "pre-wrap",
   };
 
+  // MP4.5: the director writes the same punchy header into `title` AND `body` on every card
+  // variant (Day 8 rendered "APPRAISAL: 40 40 LETTER" twice — once as the title, once in the
+  // grey body box). Suppress the body box whenever body merely repeats the title
+  // (case/whitespace-insensitive); a genuinely different body still renders as before.
+  const titleText = String(card.title || "").trim().toUpperCase();
+  const bodyText = String(card.body || "").trim();
+  const showBody = bodyText.length > 0 && bodyText.toUpperCase() !== titleText;
+
   return (
     <div
       style={{
@@ -2832,21 +2896,26 @@ const TopCard: React.FC<{
           </div>
         )}
         {card.variant === "chat" ? (
-          <div style={{ background: "rgba(255, 255, 255, 0.08)", borderRadius: 14, padding: `${px(12)}px ${px(16)}px`, borderLeft: `${px(3)}px solid ${accent}` }}>
-            <div style={{ fontSize: px(22), color: "#B9C8DC", marginBottom: px(4), fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.6px" }}>
-              Message
+          showBody ? (
+            <div style={{ background: "rgba(255, 255, 255, 0.08)", borderRadius: 14, padding: `${px(12)}px ${px(16)}px`, borderLeft: `${px(3)}px solid ${accent}` }}>
+              <div style={{ fontSize: px(22), color: "#B9C8DC", marginBottom: px(4), fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.6px" }}>
+                Message
+              </div>
+              <div style={body}>{card.body}</div>
             </div>
-            <div style={body}>{card.body}</div>
-          </div>
+          ) : null
         ) : card.variant === "email" ? (
           // MP4: non-spoiler receipt card — the body IS the punchy <=6-word receipt header,
           // so the literal "Snippet" subtitle label is gone (it only advertised pasted dialogue).
-          <div style={{ background: "rgba(255, 255, 255, 0.07)", borderRadius: 14, padding: `${px(12)}px ${px(16)}px` }}>
-            <div style={body}>{card.body}</div>
-          </div>
-        ) : (
+          // MP4.5: when that header duplicates the title, the grey box is dropped entirely.
+          showBody ? (
+            <div style={{ background: "rgba(255, 255, 255, 0.07)", borderRadius: 14, padding: `${px(12)}px ${px(16)}px` }}>
+              <div style={body}>{card.body}</div>
+            </div>
+          ) : null
+        ) : showBody ? (
           <div style={{ ...body, lineHeight: 1.5 }}>{card.body}</div>
-        )}
+        ) : null}
       </div>
     </div>
   );
