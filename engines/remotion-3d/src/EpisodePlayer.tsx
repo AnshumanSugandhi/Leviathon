@@ -184,6 +184,165 @@ function resolveAnchor(setId: string, anchorName: string, idx: number, total: nu
   return [base[0] + spread, base[1], base[2]];
 }
 
+// ---------------------------------------------------------------------------------------------
+// MP2: shot-locked acting state
+//
+// Everything below exists because per-WORD state was leaking into per-SHOT decisions. The
+// rendered Salary Negotiation Short (job 20261215-103938) cut to a new camera angle in the middle
+// of Shot 4: `activeSpeaker` was read from the word under the playhead, so the moment Whisper's
+// timestamps hit the 1.3s gap between "sir" and "notice" the speaker became "" and the rig
+// re-targeted from the speaker to the group midpoint (a visible camera teleport at 0:22-0:24).
+// Reaction bubbles, nametags and the speaker's gesture pose blinked on the same gaps, and the
+// stationary `watercooler` actor played a `walk` action, which roundfolk renders as leg swing +
+// body bob with zero displacement: a treadmill.
+//
+// Rule: shot metadata owns speaker / rig / pose / bubbles / nametags / props. Word timestamps own
+// ONLY the mouth (lip-sync) and the caption bar.
+// ---------------------------------------------------------------------------------------------
+
+/** Body-channel actions that displace the legs and bob the torso. */
+const LOCOMOTION_ACTIONS = new Set(["walk", "march", "run"]);
+
+function readGroundVector(value: unknown): [number, number] | null {
+  if (Array.isArray(value) && value.length >= 2) {
+    const x = Number(value[0]);
+    const z = Number(value[value.length - 1]);
+    if (Number.isFinite(x) && Number.isFinite(z)) return [x, z];
+  }
+  if (value && typeof value === "object") {
+    const raw = value as Record<string, unknown>;
+    const x = Number(raw.x);
+    const z = Number(raw.z ?? raw.y);
+    if (Number.isFinite(x) && Number.isFinite(z)) return [x, z];
+  }
+  return null;
+}
+
+/**
+ * Whether this actor actually changes its `[x, z]` position across the shot.
+ *
+ * The renderer places an actor at its anchor for the whole shot; there is no per-shot path, so a
+ * `walk`/`march`/`run` action at an ordinary anchor can only ever swing the legs and bob the body
+ * *on the spot*. That is the "walking in place" treadmill. Translation is real when either:
+ *  - the shot metadata declares both endpoints (`walk_from`/`walk_to` as `[x, z]` or `{x, z}`),
+ *  - `translate: true` is set explicitly, or
+ *  - the actor plays a locomotion action at an OPEN_WALK_ANCHOR, which roundfolk slides 1.6 units
+ *    across the shot (aisle / sidewalk / crosswalk / path). Everywhere else: feet planted.
+ */
+function actorTravels(actor: ShotActor): boolean {
+  const meta = actor as unknown as Record<string, unknown>;
+  if (meta.translate === false) return false;
+  const from = readGroundVector(meta.walk_from ?? meta.travel_from ?? meta.path_from);
+  const to = readGroundVector(meta.walk_to ?? meta.travel_to ?? meta.path_to);
+  if (from && to) return Math.hypot(to[0] - from[0], to[1] - from[1]) > 0.35;
+  if (meta.translate === true) return true;
+  const acts =
+    Array.isArray(actor.actions) && actor.actions.length > 0 ? actor.actions : [actor.action];
+  const wantsLocomotion = acts.some((a) =>
+    LOCOMOTION_ACTIONS.has(String(a || "").toLowerCase()),
+  );
+  return wantsLocomotion && OPEN_WALK_ANCHORS.has(actor.anchor);
+}
+
+/**
+ * Actions handed to roundfolk for this shot.
+ *
+ * - Locomotion only survives when the actor genuinely translates (see `actorTravels`), otherwise
+ *   the feet stay planted and the body channel falls back to its next action (or `idle`).
+ * - The shot's speaker always carries `talk`, so the talking arm gesture and the head nod hold
+ *   through the silence gaps between transcribed words. `isSpeaking` still flickers with the word
+ *   track (that is the mouth), but the pose no longer collapses to the rest position mid-sentence.
+ */
+function resolveRenderedActions(
+  actor: ShotActor,
+  travels: boolean,
+  isShotSpeaker: boolean,
+): string[] {
+  const raw =
+    Array.isArray(actor.actions) && actor.actions.length > 0
+      ? actor.actions.map((a) => String(a || "").toLowerCase())
+      : [String(actor.action || "idle").toLowerCase()];
+  const cleaned = raw.filter(Boolean);
+  const kept = travels ? cleaned : cleaned.filter((a) => !LOCOMOTION_ACTIONS.has(a));
+  const base = kept.length > 0 ? kept : ["idle"];
+  if (isShotSpeaker && !base.includes("talk")) return [...base, "talk"];
+  return base;
+}
+
+/**
+ * The actor who speaks in this shot, decided from the WHOLE shot window and then frozen for every
+ * frame of it. Returns "" when the shot has no identifiable speaker.
+ *
+ * Priority: the word track's clear majority speaker inside the window (narrator and cast ids that
+ * are not in this shot are ignored), otherwise the shot's only non-narrator actor. Because the
+ * value is computed from the full window it cannot blink off during a transcription gap, so the
+ * camera rig, the reaction bubbles and the nametags stay locked for the whole shot.
+ */
+function resolveShotSpeaker(
+  shot: ShotSpec,
+  words: WordTiming[] | undefined,
+  cast: CastMember[],
+  fps: number,
+): string {
+  const shotActors =
+    shot.actors && shot.actors.length > 0
+      ? shot.actors
+      : [{ cast_id: cast[0]?.id || "bunty" }];
+  const known = new Set(
+    shotActors.map((a) => String(a.cast_id || "").trim().toLowerCase()).filter(Boolean),
+  );
+  const safeFps = Math.max(1, fps || 30);
+  const startSec = shot.a / safeFps;
+  const endSec = shot.b / safeFps;
+  const tally = new Map<string, number>();
+  let best = "";
+  let bestCount = 0;
+  for (const word of words || []) {
+    if (!(word.e > startSec && word.s < endSec)) continue;
+    const spk = String(word.speaker || "").trim().toLowerCase();
+    if (!spk || spk === "narrator" || !known.has(spk)) continue;
+    const count = (tally.get(spk) || 0) + 1;
+    tally.set(spk, count);
+    if (count > bestCount) {
+      best = spk;
+      bestCount = count;
+    }
+  }
+  if (best) return best;
+  const onlyActors = [...known].filter((id) => id !== "narrator");
+  return onlyActors.length === 1 ? onlyActors[0] : "";
+}
+
+/**
+ * Stop large flat set pieces (back walls, side walls, storefront panels) from sampling the
+ * character shadow map.
+ *
+ * Those planes are the only surfaces that receive a character's directional shadow across their
+ * full face. At a close-up camera distance a 1024px shadow map spans a metre per texel there, so
+ * the silhouette behind the actor is a staircase of blocks (the 0:48-0:51 outro of the Salary
+ * Negotiation Short). Walls keep their real lighting from the light itself; the soft contact
+ * shadow blob under each actor still grounds them.
+ */
+function disableBackdropShadowReceiving(root: THREE.Object3D): void {
+  const box = new THREE.Box3();
+  const size = new THREE.Vector3();
+  root.updateWorldMatrix(true, true);
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!(mesh as unknown as { isMesh?: boolean }).isMesh) return;
+    if (!mesh.receiveShadow) return;
+    box.setFromObject(mesh);
+    if (box.isEmpty()) return;
+    box.getSize(size);
+    // Tall + wide + thin => a wall/backdrop panel. A floor, desk, chair or prop never matches.
+    const maxGround = Math.max(size.x, size.z);
+    const minDim = Math.min(size.x, size.y, size.z);
+    if (size.y > 2.2 && maxGround > 5.5 && minDim < 1.6) {
+      mesh.receiveShadow = false;
+    }
+  });
+}
+
 function computeCameraRig(
   preset: string,
   focus: Vec3,
@@ -672,10 +831,9 @@ const FxLayer: React.FC<{
   fx: FxConfig;
   frame: number;
   localFrame: number;
-  flashAtStart: boolean;
   visualStyle: string;
   directorScore?: DirectorScore;
-}> = ({ fx, frame, localFrame, flashAtStart, visualStyle, directorScore }) => {
+}> = ({ fx, frame, localFrame, visualStyle, directorScore }) => {
   const grainOffset = (frame * 37) % 220;
   const grainOffsetY = (frame * 61) % 220;
   const scoreHints = `${directorScore?.texture || ""} ${directorScore?.effects || ""} ${directorScore?.depth || ""}`.toLowerCase();
@@ -685,13 +843,15 @@ const FxLayer: React.FC<{
   // Baked once (data URL) instead of an inline SVG noise filter, which Chromium re-ran for every
   // frame of the full-screen overlay.
   const grainUrl = useMemo(() => (wantGrain ? getFilmGrainUrl() : ""), [wantGrain]);
+  // `flash_at_start` used to slam a single 0.92-opacity PURE WHITE frame over the cut (~0:05.3 of
+  // the Salary Negotiation Short). One near-white frame is unavoidable to the eye and reads as a
+  // render glitch, so the shot-level white burst is gone: a cut is now carried by the camera /
+  // blocking change and the subtle `flashOnCuts` grade lift only (deadlock keeps its own tint).
   const flash =
     (fx.flashOnCuts || isDeadlock) && localFrame < 2
       ? isDeadlock
         ? 0.34
         : 0.22
-      : flashAtStart && localFrame < 2
-      ? 0.92
       : 0;
 
   return (
@@ -1618,7 +1778,9 @@ const CharacterLabelsLayer: React.FC<{
   height: number;
   hasTopCard?: boolean;
   shotIndex?: number;
-}> = ({ shot, cast, t, kickX, localFrame, width, height, hasTopCard = false, shotIndex = 0 }) => {
+  /** Shot-locked speaker, so the tag projection uses the exact rig the stage renders with. */
+  speaker?: string;
+}> = ({ shot, cast, t, kickX, localFrame, width, height, hasTopCard = false, shotIndex = 0, speaker }) => {
   // When a top card (HUD badge, style card, or proof card) is present, clamp tags below y = 22% so it never collides.
   const minTagY = hasTopCard ? Math.round(height * 0.22) + 56 : 76;
   const projected = useMemo(() => {
@@ -1628,7 +1790,7 @@ const CharacterLabelsLayer: React.FC<{
       kickX,
       t,
       width / Math.max(1, height),
-      undefined,
+      speaker || undefined,
       shotIndex,
       localFrame,
     );
@@ -1653,8 +1815,14 @@ const CharacterLabelsLayer: React.FC<{
 
     actorPlacements.forEach(({ actor, member, position }, idx) => {
       const scale = member?.scale ?? 1.0;
+      // Tag follows the walk offset ONLY when the shot actually translates the actor; otherwise a
+      // stationary `walk` action would slide the nametag off the head (the treadmill's evil twin).
       const walkOffsetX =
-        actor.action === "walk" && OPEN_WALK_ANCHORS.has(actor.anchor) ? (t - 0.5) * 1.6 : 0;
+        actorTravels(actor) &&
+        actor.action === "walk" &&
+        OPEN_WALK_ANCHORS.has(actor.anchor)
+          ? (t - 0.5) * 1.6
+          : 0;
       const headWorld = labelHeadWorld.set(
         position[0] + walkOffsetX,
         position[1] + 2.48 * scale,
@@ -1685,7 +1853,7 @@ const CharacterLabelsLayer: React.FC<{
       }
     }
     return rawTags;
-  }, [shot, cast, t, kickX, width, height, minTagY]);
+  }, [shot, cast, t, kickX, width, height, minTagY, speaker, shotIndex, localFrame]);
 
   if (!projected.length) return null;
 
@@ -1767,7 +1935,10 @@ interface WorldStageProps {
   localFrame: number;
   fps: number;
   t: number;
+  /** Shot-locked speaker: drives rig targeting, expression, gesture pose and reaction bubbles. */
   activeSpeaker: string;
+  /** Per-word speaker for this frame: drives lip-sync ONLY (may be "" mid-sentence). */
+  speakingActor: string;
   kickX: number;
   renderHeight: number;
   draft: boolean;
@@ -1785,6 +1956,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
   fps,
   t,
   activeSpeaker,
+  speakingActor,
   kickX,
   renderHeight,
   draft,
@@ -2086,6 +2258,16 @@ const WorldStage: React.FC<WorldStageProps> = ({
   // Oversized soft-shadow maps cost millions of shadow-map texels per frame (SwiftShader rasterises them all on
   // CPU). 1024² is visually identical at 1080p and draft renders can drop to 512².
   const shadowRes = draft ? 512 : 1024;
+  // A ±12 ortho frustum threw all 1024² texels away on empty stage: ~2.3cm per texel at 1080p, which
+  // is why the character's silhouette behind them was a staircase of blocks on close-ups. ±7 around
+  // the (constant, shot-level) focus keeps the whole blocking/group in frame at ~3x the texel density.
+  const shadowHalf = 7;
+
+  // Big flat walls must not sample the character shadow map (see disableBackdropShadowReceiving).
+  useEffect(() => {
+    const root = stage?.group ?? setGroup ?? null;
+    if (root) disableBackdropShadowReceiving(root);
+  }, [stage, setGroup]);
 
   return (
     <>
@@ -2097,12 +2279,12 @@ const WorldStage: React.FC<WorldStageProps> = ({
         castShadow
         shadow-mapSize-width={shadowRes}
         shadow-mapSize-height={shadowRes}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.03}
-        shadow-camera-left={-12}
-        shadow-camera-right={12}
-        shadow-camera-top={12}
-        shadow-camera-bottom={-12}
+        shadow-bias={-0.0006}
+        shadow-normalBias={0.04}
+        shadow-camera-left={-shadowHalf}
+        shadow-camera-right={shadowHalf}
+        shadow-camera-top={shadowHalf}
+        shadow-camera-bottom={-shadowHalf}
         shadow-camera-near={1}
         shadow-camera-far={70}
       />
@@ -2136,10 +2318,15 @@ const WorldStage: React.FC<WorldStageProps> = ({
         ),
       )}
       {actorPlacements.map(({ actor, member, position }, idx) => {
+        const speakerId = String(activeSpeaker || "").trim().toLowerCase();
+        // Shot-locked: who owns this shot. Constant for every frame of the shot, so expression,
+        // gesture pose and reaction bubbles cannot blink on a transcription gap.
         const actorSpeaking =
-          Boolean(activeSpeaker) &&
-          activeSpeaker !== "narrator" &&
-          actor.cast_id.toLowerCase() === activeSpeaker;
+          Boolean(speakerId) && speakerId !== "narrator" && actor.cast_id.toLowerCase() === speakerId;
+        // Per-word: only the mouth follows the transcript.
+        const lipSyncId = String(speakingActor || "").trim().toLowerCase();
+        const actorLipSync =
+          Boolean(lipSyncId) && lipSyncId !== "narrator" && actor.cast_id.toLowerCase() === lipSyncId;
         const actorCount = actorPlacements.length;
         const bossExpr =
           actorPlacements.find((p) => p.actor.cast_id.toLowerCase() === "boss")?.actor.expression || "";
@@ -2147,7 +2334,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
         if (!actorSpeaking) {
           if (
             actor.cast_id.toLowerCase() === "bunty" &&
-            activeSpeaker === "boss" &&
+            speakerId === "boss" &&
             /^(angry|worried|shocked)$/.test(String(bossExpr).toLowerCase())
           ) {
             effectiveExpression = "smug";
@@ -2155,10 +2342,13 @@ const WorldStage: React.FC<WorldStageProps> = ({
             effectiveExpression = "neutral";
           }
         }
-        const effectiveActor =
-          actorCount === 1
-            ? { ...actor, expression: effectiveExpression, facing: "camera" }
-            : { ...actor, expression: effectiveExpression };
+        const travels = actorTravels(actor);
+        const effectiveActor = {
+          ...actor,
+          expression: effectiveExpression,
+          actions: resolveRenderedActions(actor, travels, actorSpeaking),
+          ...(actorCount === 1 ? { facing: "camera" } : {}),
+        };
         const partnerPositions = actorPlacements
           .filter((_, otherIdx) => otherIdx !== idx)
           .map((p) => p.position);
@@ -2177,9 +2367,11 @@ const WorldStage: React.FC<WorldStageProps> = ({
               localFrame={localFrame}
               fps={fps}
               t={t}
-              isSpeaking={actorSpeaking}
-              impactKick={Boolean(shot.impact_kick)}
-              isOpenWalkAnchor={OPEN_WALK_ANCHORS.has(actor.anchor)}
+              isSpeaking={actorLipSync}
+              // The `!` impact pop belongs to the cut, not to the whole shot: with `impactKick`
+              // held true roundfolk popped it again on every word/silence flip for the full shot.
+              impactKick={Boolean(shot.impact_kick) && localFrame < 8}
+              isOpenWalkAnchor={travels && OPEN_WALK_ANCHORS.has(actor.anchor)}
               cameraPos={rig.pos}
             />
           );
@@ -2194,7 +2386,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
             frame={frame}
             localFrame={localFrame}
             t={t}
-            isSpeaking={actorSpeaking}
+            isSpeaking={actorLipSync}
             renderHeight={renderHeight}
             cameraPos={rig.pos}
           />
@@ -2288,7 +2480,14 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
       nowSec <= Math.min(shotEndSec, w.e + 0.04),
   );
   const rawSpeaker = activeWord ? (activeWord.speaker || "").trim().toLowerCase() : "";
-  const activeSpeaker = rawSpeaker && rawSpeaker !== "narrator" ? rawSpeaker : "";
+  // Per-word speaker: feeds the mouth only, so it is allowed to drop out between transcribed words.
+  const speakingActor = rawSpeaker && rawSpeaker !== "narrator" ? rawSpeaker : "";
+  // Shot-locked speaker: feeds the rig, the acting pose, the reaction bubbles and the nametags. It is
+  // derived from the whole shot window, so a Whisper gap can never re-target the camera mid-shot.
+  const shotSpeaker = useMemo(
+    () => resolveShotSpeaker(activeShot, words, blueprint.cast, fpsSafe),
+    [activeShot, words, blueprint.cast, fpsSafe],
+  );
 
   const kickX =
     activeShot.impact_kick && localFrame < 7
@@ -2360,7 +2559,8 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
             localFrame={localFrame}
             fps={fpsSafe}
             t={t}
-            activeSpeaker={activeSpeaker}
+            activeSpeaker={shotSpeaker}
+            speakingActor={speakingActor}
             kickX={kickX}
             renderHeight={height}
             draft={draft}
@@ -2374,7 +2574,6 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
         fx={fx}
         frame={frame}
         localFrame={localFrame}
-        flashAtStart={activeShot.flash_at_start}
         visualStyle={activeVisualStyle}
         directorScore={blueprint.director_score}
       />
@@ -2400,6 +2599,7 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
           height={height}
           hasTopCard={hasTopCard}
           shotIndex={activeShotIndex}
+          speaker={shotSpeaker}
         />
       )}
       <HudBadgeOverlay

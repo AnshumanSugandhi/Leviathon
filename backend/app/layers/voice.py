@@ -691,6 +691,107 @@ def _google_ai_studio_tts(
     return False, last_reason
 
 
+def _has_alnum(text: Any) -> bool:
+    return any(ch.isalnum() for ch in str(text or ""))
+
+
+def _complete_scene_word_timings(
+    tokens: list[str],
+    timed: dict[int, tuple[float, float]],
+    start: float,
+    end: float,
+) -> list[tuple[int, str, float, float]]:
+    """Give EVERY script token of a scene an in-window, monotonic timing slot.
+
+    Whisper does not transcribe every word it hears. In the "Salary Negotiation" episode it
+    returned ``Bilkul sir, company ki`` and then jumped straight to ``bhi extra nahi chahiye``,
+    silently dropping ``halat samajhta hoon. Ek rupiya`` (Shot 2) and most of Shot 4's line
+    (``zero percent. Bas notice period ki date sign kar dijiye — rival company...``). Because a
+    *partially* matched scene used to export only the matched tokens, those phrases never
+    existed in the caption track: the leftover silence made the same chunk (``NAHI SIR NOTICE``)
+    flash, vanish and flash again while the rest of the line never rendered.
+
+    Tokens Whisper actually produced keep their real timestamps (``timed`` maps token index ->
+    ``(s, e)``); every missed token is interpolated between its spoken neighbours inside
+    ``[start, end]``, character-weighted so long words hold the screen slightly longer. The
+    scene therefore always exports 100% of its Romanized tokens, in strict spoken order, with no
+    repeated or dropped phrase.
+    """
+    if not tokens:
+        return []
+    win_start = float(start) + 0.01
+    win_end = max(win_start + 0.04, float(end) - 0.02)
+
+    def _clamp(sec_s: float, sec_e: float) -> tuple[float, float]:
+        s = min(max(float(sec_s), win_start), win_end)
+        e = min(max(float(sec_e), s + 0.02), win_end)
+        if e <= s:
+            s = max(win_start, e - 0.02)
+        return s, e
+
+    weights = [max(1, len(str(t))) for t in tokens]
+    slots: list[tuple[float, float] | None] = [None] * len(tokens)
+    anchors: list[tuple[int, float, float]] = []
+    for raw_idx, (sec_s, sec_e) in sorted((timed or {}).items()):
+        try:
+            ti = int(raw_idx)
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= ti < len(tokens)) or not _has_alnum(tokens[ti]):
+            continue
+        s, e = _clamp(sec_s, sec_e)
+        slots[ti] = (s, e)
+        anchors.append((ti, s, e))
+    anchors.sort(key=lambda a: a[0])
+
+    def _spread(run: list[int], span_start: float, span_end: float) -> None:
+        if not run:
+            return
+        lo = max(win_start, float(span_start))
+        hi = max(lo, float(span_end))
+        total = float(sum(weights[i] for i in run)) or 1.0
+        cursor = lo
+        for ti in run:
+            step = (hi - lo) * (weights[ti] / total)
+            slots[ti] = (cursor, cursor + step)
+            cursor += step
+
+    prev_idx = -1
+    prev_end = win_start
+    gaps: list[tuple[list[int], float, float]] = []
+    for ti, s, e in anchors:
+        gaps.append(([i for i in range(prev_idx + 1, ti) if slots[i] is None], prev_end, s))
+        prev_idx = ti
+        prev_end = max(prev_end, e)
+    gaps.append(([i for i in range(prev_idx + 1, len(tokens)) if slots[i] is None], prev_end, win_end))
+
+    # A gap that cannot even give every inserted token a minimal slot means the anchors leave no
+    # room for the words Whisper missed (the scene cut landed before the line ended). Snapping to
+    # anchors would stack the tail words on a single timestamp, so in that case the whole scene
+    # is laid out character-weighted across its window: still every word, still in spoken order.
+    min_dur = 0.02
+    if all((hi - lo) >= min_dur * len(run) for run, lo, hi in gaps if run):
+        for run, lo, hi in gaps:
+            _spread(run, lo, hi)
+    else:
+        _spread(list(range(len(tokens))), win_start, win_end)
+
+    out: list[tuple[int, str, float, float]] = []
+    cursor = win_start
+    for ti, tok in enumerate(tokens):
+        s, e = slots[ti] or (cursor, cursor + 0.02)
+        s = min(max(s, cursor), win_end)
+        e = min(max(e, s + 0.02), win_end)
+        if e <= s:
+            # Window is exhausted by earlier words (only possible on a criminally short scene):
+            # keep a minimal readable slot instead of emitting a zero-length caption word.
+            s = max(win_start, win_end - 0.02)
+            e = win_end
+        cursor = e
+        out.append((ti, str(tok), round(s, 3), round(e, 3)))
+    return out
+
+
 def _estimate_words(text: str, start_s: float, dur_s: float, speaker: str = "narrator") -> list[dict[str, Any]]:
     toks = re.findall(r"[^\s]+", text or "")
     if not toks:
@@ -1836,18 +1937,22 @@ def _map_whisper_words_to_scenes(
 
         matched = matches[idx]
         if matched:
-            # Tag words with real Whisper timestamps and the script's own Roman text
-            # (never Devanagari in captions), clamped inside this scene's window.
+            # Real Whisper timestamps for the tokens it heard, interpolated slots for the tokens
+            # it missed — the scene ALWAYS exports its full Roman line, in order, with no
+            # duplicate chunk (never Devanagari: text comes from Layer 1).
+            timed: dict[int, tuple[float, float]] = {}
             for wi, ti in sorted(matched, key=lambda x: x[0]):
+                if ti in timed:
+                    continue
                 w = raw_words[wi]
-                ws = round(max(sc_start + 0.01, float(w["s"])), 3)
-                we = round(max(ws + 0.04, float(w["e"])), 3)
-                ws = min(max(sc_start, ws), max(sc_start, sc_end - 0.02))
-                we = min(max(ws + 0.02, we), sc_end)
+                timed[ti] = (float(w["s"]), float(w["e"]))
+            for _ti, text, ws, we in _complete_scene_word_timings(toks, timed, sc_start, sc_end):
+                if not _has_alnum(text):
+                    continue
                 tagged_words.append({
-                    "w": toks[ti],
-                    "s": round(ws, 3),
-                    "e": round(max(ws + 0.02, we), 3),
+                    "w": text,
+                    "s": ws,
+                    "e": we,
                     "speaker": spk,
                     "scene_index": idx + 1,
                 })
@@ -1869,6 +1974,10 @@ def _map_whisper_words_to_scenes(
             "start_s": round(sc_start, 3),
             "end_s": round(sc_end, 3),
             "duration": round(max(0.15, sc_end - sc_start), 3),
+            # Layer-1 Roman line for this scene. The renderer re-attaches it to the shot so the
+            # caption track can always be rebuilt from the FULL spoken line (Whisper silently
+            # drops phrases; the script never does).
+            "text": str(sc.get("voiceover") or sc.get("dialogue") or "").strip(),
         })
 
     starved = [

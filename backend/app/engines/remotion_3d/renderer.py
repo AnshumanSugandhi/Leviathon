@@ -520,11 +520,46 @@ def _caption_token(text: Any) -> str:
     return _strip_dash_glyphs(sanitize_romanized_line(raw)) or _strip_dash_glyphs(raw)
 
 
-def _dialogue_tokens(shot: dict[str, Any]) -> list[str]:
+def _shot_expected_text(
+    shot: dict[str, Any] | None,
+    scene_texts: list[str] | None = None,
+    shot_index: int | None = None,
+) -> str:
+    """The exact Romanized line a shot is supposed to speak.
+
+    Production director blueprints frequently carry no ``dialogue`` field at all (only
+    ``on_screen_text`` / ``ui_card``), which is how Whisper's partial transcript used to become
+    the caption track: any phrase Whisper missed simply never rendered. The Layer-01 script line
+    (``scene_texts``, aligned to shots) is the authoritative wording and is used as the fallback.
+    """
+    shot = shot if isinstance(shot, dict) else {}
+    for key in ("dialogue", "voiceover", "_win_voiceover", "narration", "line"):
+        value = shot.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    scene = shot.get("scene_index")
+    if scene_texts:
+        candidates: list[int] = []
+        try:
+            scene_idx = int(scene) - 1 if scene is not None else -1
+        except (TypeError, ValueError):
+            scene_idx = -1
+        if 0 <= scene_idx < len(scene_texts):
+            candidates.append(scene_idx)
+        if shot_index is not None and 0 <= shot_index < len(scene_texts) and shot_index not in candidates:
+            candidates.append(shot_index)
+        for idx in candidates:
+            text = str(scene_texts[idx] or "").strip()
+            if text:
+                return text
+    return ""
+
+
+def _dialogue_tokens(shot: dict[str, Any], text: str | None = None) -> list[str]:
     """Caption tokens for a shot: its dialogue verbatim, only dash markers removed."""
-    text = str(shot.get("dialogue") or shot.get("voiceover") or "")
+    raw = text if text is not None else str(shot.get("dialogue") or shot.get("voiceover") or "")
     out: list[str] = []
-    for tok in text.split():
+    for tok in raw.split():
         cleaned = _strip_dash_glyphs(tok)
         if cleaned:
             out.append(cleaned)
@@ -545,7 +580,28 @@ def _caption_hole_sec(words: list[dict[str, Any]], start: float, end: float) -> 
     return max(hole, end - cursor)
 
 
-def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+def _caption_repeats(words: list[dict[str, Any]]) -> bool:
+    """True when the same run of caption words renders twice back-to-back.
+
+    The rendered "Salary Negotiation" Short showed ``NAHI SIR NOTICE``, blank, then the exact
+    same chunk again: Whisper never transcribed the rest of the line, so the caption track looped
+    over the only words it had. A repeated mass is always a broken track.
+    """
+    texts = [_caption_token(str(w.get("w") or "")) for w in (words or [])]
+    texts = [t for t in texts if t]
+    n = len(texts)
+    for size in range(2, n // 2 + 1):
+        for i in range(0, n - 2 * size + 1):
+            if texts[i:i + size] == texts[i + size:i + 2 * size]:
+                return True
+    return False
+
+
+def _sync_words_to_shots(
+    blueprint: dict[str, Any],
+    words: list[dict[str, Any]] | None,
+    scene_texts: list[str] | None = None,
+) -> list[dict[str, Any]]:
     """Fit caption words strictly inside their blueprint shot windows.
 
     Per shot with dialogue: Whisper words are accepted only when every word lies inside
@@ -556,6 +612,12 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
     shot, and re-synthesizes any shot whose captions are missing or leave a hole longer than
     ``CAPTION_GAP_TOLERANCE_SEC`` — the Day 8 failure where Shots 4-7 crammed their words
     into 19s-26s and 27s-40s rendered with no captions and no lip-sync at all.
+
+    `scene_texts` supplies the Layer-01 script line for every shot (aligned to shot order /
+    ``scene_index``) for blueprints that carry no per-shot ``dialogue``. Without it the caption
+    track could only ever reproduce Whisper's partial transcript: the rendered "Salary
+    Negotiation" Short dropped ``ki halat samajhta hoon, ek rupiya`` from Shot 2 and re-flashed
+    ``NAHI SIR NOTICE`` twice in Shot 4 because the rest of that line was never transcribed.
     """
     shots = [
         s for s in ((blueprint or {}).get("shots") or [])
@@ -566,7 +628,7 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
         return pool
     fps = max(1, int(_safe_float((blueprint or {}).get("fps"), 30) or 30))
     pool.sort(key=lambda w: _safe_float(w.get("s"), 0.0))
-    any_dialogue = any(str(s.get("dialogue") or s.get("voiceover") or "").strip() for s in shots)
+    any_dialogue = any(_shot_expected_text(s, scene_texts, i) for i, s in enumerate(shots))
     per_shot: list[list[dict[str, Any]]] = [[] for _ in shots]
     for idx, shot in enumerate(shots):
         start, end = _shot_window_sec(shot, fps)
@@ -603,7 +665,7 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
             start - 0.15 <= _safe_float(w.get("s"), start) and _safe_float(w.get("e"), start) <= end + 0.15
             for w in candidates
         )
-        tokens = _dialogue_tokens(shot)
+        tokens = _dialogue_tokens(shot, _shot_expected_text(shot, scene_texts, idx))
         use_candidates = False
         shot_words: list[dict[str, Any]] = []
         if tokens:
@@ -655,18 +717,20 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
         per_shot[idx] = _clamp_words_to_window(shot_words, start, end)
 
     # Hard guarantee: a shot whose dialogue produced no captions, or whose captions leave a
-    # hole longer than the tolerance, is re-synthesized across its whole window. A shot with
-    # dialogue can therefore never render caption-less / lip-sync-less frames again.
+    # hole longer than the tolerance — or that would render the same chunk twice — is
+    # re-synthesized from its FULL script line across its whole window. A shot with dialogue can
+    # therefore never render caption-less / lip-sync-less frames or re-flash a partial line again.
     repaired: list[str] = []
     for idx, shot in enumerate(shots):
         start, end = _shot_window_sec(shot, fps)
         if end <= start:
             continue
-        tokens = _dialogue_tokens(shot)
+        tokens = _dialogue_tokens(shot, _shot_expected_text(shot, scene_texts, idx))
         if not tokens:
             continue
-        hole = _caption_hole_sec(per_shot[idx], start, end)
-        if per_shot[idx] and hole <= CAPTION_GAP_TOLERANCE_SEC:
+        ws = per_shot[idx]
+        hole = _caption_hole_sec(ws, start, end)
+        if ws and hole <= CAPTION_GAP_TOLERANCE_SEC and not _caption_repeats(ws) and len(ws) >= len(tokens):
             continue
         per_shot[idx] = _clamp_words_to_window(
             _char_weighted_words(tokens, start, end, shot=shot, shot_index=idx), start, end
@@ -675,14 +739,33 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
 
     out: list[dict[str, Any]] = [w for ws in per_shot for w in ws]
     if pool and not any_dialogue:
+        seen_pool: set[tuple[str, float]] = set()
         for w in pool:
             text = _caption_token(str(w.get("w") or ""))
             if not text:
                 continue
             nw = dict(w)
             nw["w"] = text
+            key = (text.lower(), round(_safe_float(nw.get("s"), 0.0), 2))
+            if key in seen_pool:
+                continue
+            seen_pool.add(key)
             out.append(nw)
     out.sort(key=lambda w: (_safe_float(w.get("s"), 0.0), _safe_float(w.get("e"), 0.0)))
+    # No caption word may render twice at the same moment (a duplicated pool word used to show
+    # the same chunk in two consecutive frames of a shot).
+    deduped: list[dict[str, Any]] = []
+    seen_out: set[tuple[str, float]] = set()
+    for word in out:
+        key = (
+            _caption_token(str(word.get("w") or "")).lower(),
+            round(_safe_float(word.get("s"), 0.0), 2),
+        )
+        if key[0] and key in seen_out:
+            continue
+        seen_out.add(key)
+        deduped.append(word)
+    out = deduped
     # Every exported caption word must carry the exact index of the shot it renders in, so the
     # player can break caption chunks and resolve the speaker even for words that straddle a cut.
     shot_windows = [_shot_window_sec(s, fps) for s in shots]
@@ -709,6 +792,42 @@ def _sync_words_to_shots(blueprint: dict[str, Any], words: list[dict[str, Any]] 
         )
     return out
 
+
+
+def _script_scene_texts(job_dir: Path | str | None) -> list[str]:
+    """Layer-01 script lines (one per scene) from a job directory, or ``[]`` when unknown.
+
+    Director blueprints frequently carry no per-shot ``dialogue`` at all, so a Whisper
+    transcription miss silently deleted that phrase from the burned-in captions (Shots 2 and 4
+    of the "Salary Negotiation" Short). The Layer-01 script is the authoritative Romanized
+    wording and it is always on disk next to the props/audio, so it is used to rebuild the
+    caption track whenever the blueprint itself no longer knows what the shot says.
+    """
+    if not job_dir:
+        return []
+    try:
+        raw = (Path(job_dir) / "script.json").read_text(encoding="utf-8")
+        script = json.loads(raw)
+    except Exception:
+        return []
+    scenes = script.get("scenes") if isinstance(script, dict) else None
+    if not isinstance(scenes, list):
+        return []
+    texts: list[str] = []
+    for scene in scenes:
+        if not isinstance(scene, dict):
+            texts.append("")
+            continue
+        texts.append(
+            str(
+                scene.get("voiceover")
+                or scene.get("dialogue")
+                or scene.get("line")
+                or scene.get("text")
+                or ""
+            ).strip()
+        )
+    return texts
 
 
 def _write_props(
@@ -760,7 +879,17 @@ def _write_props(
     )
     if isinstance(caption_config, dict) and caption_config:
         caption = {**caption, **{k: v for k, v in caption_config.items() if v is not None}}
-    words = _sync_words_to_shots(blueprint, words)
+    # Re-attach the Layer-01 Roman line to shots that lost it, so the caption track (and any
+    # later re-sync / reprobe) is rebuilt from the full spoken line instead of Whisper's partial
+    # transcript. Without this, `dialogue`-less director blueprints render whatever Whisper heard.
+    scene_texts = _script_scene_texts(job_dir)
+    if scene_texts:
+        for idx, shot in enumerate(blueprint.get("shots") or []):
+            if isinstance(shot, dict) and not _shot_expected_text(shot):
+                text = _shot_expected_text(shot, scene_texts, idx)
+                if text:
+                    shot["dialogue"] = text
+    words = _sync_words_to_shots(blueprint, words, scene_texts=scene_texts)
     props_payload: dict[str, Any] = {
         "blueprint": blueprint,
         "aspectRatio": resolved_aspect,
@@ -867,7 +996,9 @@ def reprobe_episode_audio(job_dir: Path, master_wav: str = "") -> dict[str, Any]
     if props:
         props["blueprint"] = synced
         if words:
-            props["words"] = _sync_words_to_shots(synced, words)
+            props["words"] = _sync_words_to_shots(
+                synced, words, scene_texts=_script_scene_texts(job_dir)
+            )
         props_file.write_text(json.dumps(props, indent=2, ensure_ascii=False), encoding="utf-8")
     info["changed"] = True
     print(
@@ -981,6 +1112,16 @@ def sync_episode_to_voiceovers(
     total_frames = max(fps, int(math.ceil((audio_dur + EPISODE_TAIL_SEC) * fps)))
     ep = dict(blueprint)
     shots = [dict(s) for s in (blueprint.get("shots") or [])]
+    # Voiceover entries carry the Layer-01 line; keep it on the shot. Blueprints rebuilt from a
+    # director payload hold no `dialogue`, and the caption track is only complete when the shot
+    # knows the full Romanized line it speaks (Whisper drops phrases it fails to transcribe).
+    for idx, shot in enumerate(shots):
+        if _shot_expected_text(shot):
+            continue
+        if idx < len(voiceovers) and isinstance(voiceovers[idx], dict):
+            text = str(voiceovers[idx].get("text") or "").strip()
+            if text:
+                shot["dialogue"] = text
     windows = _voiceover_windows(voiceovers)
     word_list = [w for w in (words or []) if isinstance(w, dict)]
     if shots and (windows or word_list):
