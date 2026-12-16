@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from pathlib import Path
+
 
 def test_custom_script_parsing_with_headers_beats_visual_inserts_scene_directions(tmp_path: Path):
     """Regression test for Paste My Script (custom_script) parsing path.

@@ -2,15 +2,30 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
 
-from ...core.llm import call_json_llm
+from ...core.llm import LLMError, call_json_llm
 from ...layers.story import infer_beat_roles
 from ...skills.registry import compose_layer_instructions
+
+log = logging.getLogger(__name__)
+
+# Deterministic fallback used when every cloud LLM provider is offline.
+_OFFLINE_DIRECTOR_SCORE = {
+    "light": "Key light matched to the scene time of day.",
+    "texture": "Clean roundfolk sticker-head 3D look with subtle ink grain.",
+    "depth": "Foreground actors separated from the set with mild blur.",
+    "motion": "Gentle camera moves that follow the speaker beat to beat.",
+    "effects": "Minimal VFX; acting and on-screen receipts carry the story.",
+    "sound": "Room tone plus beat-matched SFX cues.",
+}
+_CAMERA_PRESET_ROTATION = ("establishing_wide", "medium_two_shot", "closeup_eyes", "tracking_side", "low_hero")
 from .schema import (
     ASSET_CATALOG,
+    DEFAULT_CONTRAST_CAST,
     OPEN_WALK_ANCHORS,
     build_scene_windows,
     get_available_props,
@@ -448,6 +463,136 @@ def enrich_cinematography(blueprint: dict[str, Any], scenes: list[dict[str, Any]
     return blueprint
 
 
+def _build_offline_blueprint(
+    script: dict[str, Any],
+    scenes: list[dict[str, Any]],
+    scene_windows: list[dict[str, Any]],
+    chosen_set: str,
+    chosen_light: str,
+    total_duration: float,
+) -> dict[str, Any]:
+    """Deterministic EpisodeBlueprint used when every LLM provider is unavailable.
+
+    Builds one shot per scene (strict 1-to-1), keeps the speaking character in
+    frame, uses only catalog ids, and includes a full cast so
+    lint_and_repair_storyboard / validate_blueprint / enrich_cinematography can
+    turn it into a complete Sprint 1-4 blueprint with zero cloud LLM calls.
+    """
+    title = str(script.get("title") or "Untitled Short").strip()
+    base_set = chosen_set or "office_interior"
+    if base_set not in ASSET_CATALOG["sets"]:
+        base_set = "office_interior"
+
+    script_cast = script.get("cast") if isinstance(script.get("cast"), list) else []
+    cast: list[dict[str, Any]] = []
+    seen_cast_ids: set[str] = set()
+    for c in script_cast:
+        if isinstance(c, dict) and c.get("id"):
+            cid = str(c["id"]).strip().lower()
+            if cid not in seen_cast_ids:
+                cast.append(dict(c))
+                seen_cast_ids.add(cid)
+    # Guarantee the four core cast ids exist; speaker-locked shots depend on them.
+    for member in DEFAULT_CONTRAST_CAST:
+        if member["id"] not in seen_cast_ids:
+            cast.append(dict(member))
+            seen_cast_ids.add(member["id"])
+    for spk in ("narrator", "rahul", "viraj"):
+        if spk not in seen_cast_ids and any(
+            str(s.get("speaker") or "").strip().lower() == spk for s in scenes if isinstance(s, dict)
+        ):
+            cast.append(
+                {
+                    "id": "narrator",
+                    "name": "Rahul",
+                    "role": "storyteller",
+                    "outfit_style": "coat",
+                    "outfit_color": "#D97706",
+                    "accent_color": "#F8FAFC",
+                    "hair_style": "short",
+                    "hair_color": "#1c1917",
+                    "hat": "short",
+                    "accessories": ["glasses"],
+                    "scale": 1.0,
+                }
+            )
+            seen_cast_ids.add("narrator")
+
+    shots: list[dict[str, Any]] = []
+    for i, sc in enumerate(scenes):
+        sc = sc if isinstance(sc, dict) else {}
+        win = scene_windows[i] if i < len(scene_windows) and isinstance(scene_windows[i], dict) else {}
+        speaker = str(sc.get("speaker") or "bunty").strip().lower()
+        if speaker not in seen_cast_ids:
+            speaker = "bunty"
+        start_sec = float(win.get("start_sec") or 0.0)
+        end_sec = float(win.get("end_sec") or start_sec + 5.0)
+        beat_text = " ".join(str(sc.get(k) or "") for k in ("chapter", "voiceover", "prompt")).strip()
+        is_street = bool(_STREET_CHAI_RE.search(beat_text))
+        set_id = base_set if chosen_set else ("indian_street_view" if is_street else "office_interior")
+        anchors = ASSET_CATALOG["sets"][set_id]["anchors"]
+        shots.append(
+            {
+                "id": f"shot_{i + 1:02d}",
+                "start_sec": start_sec,
+                "end_sec": end_sec,
+                "set_id": set_id,
+                "light": chosen_light or ("golden" if set_id == "indian_street_view" else "day"),
+                "camera_preset": _CAMERA_PRESET_ROTATION[i % len(_CAMERA_PRESET_ROTATION)],
+                "actors": [
+                    {
+                        "cast_id": speaker,
+                        "anchor": anchors[i % len(anchors)],
+                        "expression": str(sc.get("expr") or "neutral").strip().lower(),
+                        "action": str(sc.get("action") or "talk").strip().lower(),
+                        "facing": "camera",
+                    }
+                ],
+                "sfx": [],
+                "flash_at_start": i == 1,  # white flash on shot 2 after the opening hook
+                "impact_kick": False,
+                "beat_note": str(sc.get("chapter") or ""),
+                "chapter": str(sc.get("chapter") or ""),
+                "voiceover": str(sc.get("voiceover") or ""),
+            }
+        )
+    if not shots:
+        shots.append(
+            {
+                "id": "shot_01",
+                "start_sec": 0.0,
+                "end_sec": max(6.0, float(total_duration or 60.0)),
+                "set_id": base_set,
+                "light": chosen_light or "day",
+                "camera_preset": "establishing_wide",
+                "actors": [
+                    {
+                        "cast_id": "bunty",
+                        "anchor": ASSET_CATALOG["sets"][base_set]["anchors"][0],
+                        "expression": "curious",
+                        "action": "talk",
+                        "facing": "camera",
+                    }
+                ],
+                "sfx": [],
+                "flash_at_start": False,
+                "impact_kick": False,
+                "beat_note": "",
+                "chapter": "",
+                "voiceover": "",
+            }
+        )
+
+    return {
+        "title": title,
+        "set_id": base_set,
+        "style": "roundfolk_3d",
+        "director_score": dict(_OFFLINE_DIRECTOR_SCORE),
+        "cast": cast,
+        "shots": shots,
+    }
+
+
 def direct_episode(
     script: dict[str, Any],
     words: list[dict[str, Any]],
@@ -595,13 +740,21 @@ SPEAKER-IN-FRAME, STACKING & CAMERA-VARIETY GUARDS (v2):
 17. CAMERA VARIETY: Never use the exact same `camera_preset` on 3+ consecutive shots. Vary the middle shot (e.g. `establishing_wide` -> `medium_two_shot` -> `closeup_eyes` -> `tracking_side` -> `low_hero`).
 18. 2D MODE (`deadlock_2d` / `Deadlock2DShort`): Keep exactly one shot per user beat (never merge, drop, or invent beats) and give every blank shot a concise `on_screen_text` headline of at most 6 words (a punchy hook or stat from that beat).
 """
-    raw, model, provider, tokens = call_json_llm(
-        layer="director",
-        prompt=prompt,
-        temperature=0.35,
-        max_tokens=8192,
-        model_override=model_override,
-    )
+    try:
+        raw, model, provider, tokens = call_json_llm(
+            layer="director",
+            prompt=prompt,
+            temperature=0.35,
+            max_tokens=8192,
+            model_override=model_override,
+        )
+    except LLMError as exc:
+        # Zero-crash directing: a cloud LLM outage must never fail Layer 03 /
+        # rendering. Fall back to the deterministic blueprint builder and let
+        # the normal lint + validate + cinematography post-pass enrich it.
+        log.warning("All LLM providers failed during directing (%s); falling back to deterministic blueprint", exc)
+        raw = _build_offline_blueprint(script, scenes, scene_windows, chosen_set, chosen_light, total_duration)
+        model, provider, tokens = "deterministic", "local", 0
     if isinstance(raw, dict):
         raw.setdefault("style", "roundfolk_3d")
         script_cast = script.get("cast") if isinstance(script.get("cast"), list) else []

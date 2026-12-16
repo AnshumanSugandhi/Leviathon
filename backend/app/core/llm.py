@@ -1,8 +1,10 @@
-"""Stateless multi-provider LLM client (Groq, Gemini, OpenRouter) with strict JSON output."""
+"""Stateless multi-provider LLM client (Groq, Gemini, OpenRouter, NVIDIA NIM, Ollama) with strict JSON output."""
 from __future__ import annotations
 
 import base64
 import json
+import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -11,6 +13,33 @@ from typing import Any
 import httpx
 
 from .config import get_channel_api_key, settings
+
+log = logging.getLogger(__name__)
+
+
+# Transient gateway errors that warrant exactly one cross-provider retry pass.
+_TRANSIENT_STATUS_RE = re.compile(r"\b(?:429|503)\b")
+_RETRY_WINDOW_RE = re.compile(
+    r"try again in\s+(\d+(?:\.\d+)?)\s*s|retry-after\s*[:=]\s*(\d+(?:\.\d+)?)",
+    flags=re.I,
+)
+_MAX_RETRY_SLEEP = 15.0
+
+
+def _retry_sleep_seconds(err_text: str) -> float | None:
+    """Capped retry window (s) for a transient 429/503 provider error, else None.
+
+    Returns 0.0 when the status is transient but no advertised window is found
+    (retry immediately). Parses ``try again in X.Xs`` (Groq style) and
+    ``retry-after: N`` headers, capped at ``_MAX_RETRY_SLEEP``.
+    """
+    if not _TRANSIENT_STATUS_RE.search(err_text):
+        return None
+    m = _RETRY_WINDOW_RE.search(err_text)
+    if not m:
+        return 0.0
+    window = float(m.group(1) or m.group(2))
+    return min(window, _MAX_RETRY_SLEEP)
 
 
 class LLMError(RuntimeError):
@@ -39,15 +68,13 @@ def _call_groq(prompt: str, model: str, temperature: float, max_tokens: int) -> 
     api_key = get_channel_api_key(None, "groq")
     if not api_key:
         raise LLMError("GROQ_API_KEY not configured.")
-    effective_max_tokens = min(max_tokens, 2200)
-    if model.startswith("openai/gpt-oss-"):
-        est_prompt_tokens = len(prompt) // 3 + 64
-        budget = 7500 - est_prompt_tokens
-        if budget < 256:
-            raise LLMError(
-                f"Prompt too large for {model} (~{est_prompt_tokens} est tokens > 7500 budget)."
-            )
-        effective_max_tokens = min(effective_max_tokens, budget)
+    # Groq free tier: 8,000 TPM ceiling and prompt_tokens + max_tokens are
+    # reserved upfront. Estimate input tokens as len(prompt) // 3 and cap
+    # max_tokens so est_input + max_tokens <= 7200, floored at 1024, instead of
+    # always requesting 4096 and blowing the 8K bucket on back-to-back calls.
+    est_input_tokens = max(0, len(prompt) // 3)
+    budget = 7200 - est_input_tokens
+    effective_max_tokens = max(1024, min(max_tokens, budget))
 
     use_json_mode = True
     retried_429 = False
@@ -146,6 +173,60 @@ def _call_openrouter(prompt: str, model: str, temperature: float, max_tokens: in
     content = body["choices"][0]["message"]["content"]
     tokens = int((body.get("usage") or {}).get("total_tokens") or 0)
     return parse_json_payload(content), tokens
+
+
+def _call_nvidia(prompt: str, model: str, temperature: float, max_tokens: int) -> tuple[dict[str, Any], int]:
+    """NVIDIA NIM (integrate.api.nvidia.com), OpenAI-compatible chat completions."""
+    api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
+    if not api_key:
+        raise LLMError("NVIDIA_API_KEY not configured.")
+    r = httpx.post(
+        "https://integrate.api.nvidia.com/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={
+            "model": model,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": "Respond with a single valid JSON object only."},
+                {"role": "user", "content": prompt},
+            ],
+        },
+        timeout=120,
+    )
+    if r.status_code != 200:
+        raise LLMError(f"NVIDIA HTTP {r.status_code}: {r.text[:300]}")
+    body = r.json()
+    content = body["choices"][0]["message"]["content"]
+    tokens = int((body.get("usage") or {}).get("total_tokens") or 0)
+    return parse_json_payload(content), tokens
+
+
+def _call_ollama(prompt: str, model: str, temperature: float, max_tokens: int) -> tuple[dict[str, Any], int]:
+    """Local Ollama /api/chat (JSON mode)."""
+    base_url = os.environ.get("OLLAMA_BASE_URL", "").strip().rstrip("/")
+    if not base_url:
+        raise LLMError("OLLAMA_BASE_URL not configured.")
+    r = httpx.post(
+        f"{base_url}/api/chat",
+        json={
+            "model": model,
+            "messages": [
+                {"role": "system", "content": "Respond with a single valid JSON object only."},
+                {"role": "user", "content": prompt},
+            ],
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": temperature, "num_predict": max_tokens},
+        },
+        timeout=120,
+    )
+    if r.status_code != 200:
+        raise LLMError(f"Ollama HTTP {r.status_code}: {r.text[:300]}")
+    body = r.json()
+    content = str((body.get("message") or {}).get("content") or "")
+    return parse_json_payload(content), 0
 
 
 def call_vision_direct(
@@ -291,32 +372,76 @@ def call_json_llm(
     else:
         candidates.append((settings.default_seo_provider, settings.default_seo_model))
 
-    # Fallback chain
+    # Core fallback chain: a secondary Gemini model sits right after
+    # gemini-3.5-flash-lite so a single-model 503 doesn't kill Gemini entirely,
+    # and qwen/qwen3.8-27b gives Groq a separate 8K TPM bucket.
     candidates.extend([
         ("gemini", "gemini-3.5-flash-lite"),
+        ("gemini", "gemini-2.5-flash-lite"),
         ("groq", "openai/gpt-oss-120b"),
         ("groq", "openai/gpt-oss-20b"),
-        ("openrouter", "google/gemini-3.5-flash-lite"),
+        ("groq", "qwen/qwen3.8-27b"),
     ])
 
+    # Tail: env-configured providers only, always last in the chain.
+    if get_channel_api_key(None, "openrouter") or os.environ.get("OPENROUTER_API_KEY"):
+        candidates.append(("openrouter", "google/gemini-3.5-flash-lite"))
+    if os.environ.get("NVIDIA_API_KEY"):
+        candidates.append(("nvidia", os.environ.get("NVIDIA_MODEL", "meta/llama-3.1-8b-instruct")))
+    if os.environ.get("OLLAMA_BASE_URL"):
+        candidates.append(("ollama", os.environ.get("OLLAMA_MODEL", "llama3.1")))
+
     errors: list[str] = []
-    seen = set()
-    for prov, mod in candidates:
-        key = (prov, mod)
-        if key in seen:
-            continue
-        seen.add(key)
-        try:
-            if prov == "groq":
-                data, tok = _call_groq(prompt, mod, temperature, max_tokens)
-            elif prov == "gemini":
-                data, tok = _call_gemini(prompt, mod, temperature, max_tokens)
-            elif prov == "openrouter":
-                data, tok = _call_openrouter(prompt, mod, temperature, max_tokens)
-            else:
+
+    def _run_once() -> tuple[tuple[dict[str, Any], str, str, int] | None, list[str]]:
+        pass_errors: list[str] = []
+        seen: set[tuple[str, str]] = set()
+        for prov, mod in candidates:
+            key = (prov, mod)
+            if key in seen:
                 continue
-            return data, mod, prov, tok
-        except Exception as e:
-            errors.append(f"{prov}/{mod}: {e}")
-            continue
+            seen.add(key)
+            try:
+                if prov == "groq":
+                    data, tok = _call_groq(prompt, mod, temperature, max_tokens)
+                elif prov == "gemini":
+                    data, tok = _call_gemini(prompt, mod, temperature, max_tokens)
+                elif prov == "openrouter":
+                    data, tok = _call_openrouter(prompt, mod, temperature, max_tokens)
+                elif prov == "nvidia":
+                    data, tok = _call_nvidia(prompt, mod, temperature, max_tokens)
+                elif prov == "ollama":
+                    data, tok = _call_ollama(prompt, mod, temperature, max_tokens)
+                else:
+                    continue
+                return (data, mod, prov, tok), pass_errors
+            except Exception as e:
+                pass_errors.append(f"{prov}/{mod}: {e}")
+                continue
+        return None, pass_errors
+
+    result, errors = _run_once()
+    if result is not None:
+        return result
+
+    # One transient-retry pass: only when every first-pass failure is a
+    # transient 503/429 with an advertised short retry window. Sleep
+    # min(retry_after + 0.5, 15.0), retry all providers once, then raise.
+    retry_windows: list[float] = []
+    for err in errors:
+        window = _retry_sleep_seconds(err)
+        if window is None:
+            retry_windows = []
+            break
+        retry_windows.append(window)
+
+    if retry_windows:
+        sleep_s = min(max(retry_windows) + 0.5, _MAX_RETRY_SLEEP)
+        log.warning("All LLM providers failed with transient errors; retrying once after %.2fs", sleep_s)
+        time.sleep(sleep_s)
+        result, retry_errors = _run_once()
+        if result is not None:
+            return result
+        errors.extend(retry_errors)
+
     raise LLMError("All LLM providers failed: " + " | ".join(errors[:3]))

@@ -7,6 +7,7 @@ The real Remotion/Colab render is replaced by a controllable fake executor and t
 """
 from __future__ import annotations
 
+import socket
 import sys
 import threading
 import time
@@ -260,3 +261,67 @@ def test_auto_routes_to_shorter_queue(farm):
     fake.release.set()
     assert manager.wait_idle(timeout=5)
     assert ("vm2", "job-c") in fake.starts()
+
+
+# --------------------------------------------------------------------------------------
+# (6) Polling resilience: survives transient gaierror, recovers on success
+# --------------------------------------------------------------------------------------
+
+
+def test_poll_survives_3_gaierror_then_succeeds(tmp_path, monkeypatch):
+    from backend.app.engines import colab_client
+
+    props_file = tmp_path / "remotion_props.json"
+    props_file.write_text("{}", encoding="utf-8")
+    audio_wav = tmp_path / "mix.wav"
+    audio_wav.write_bytes(b"RIFF....WAVE....")
+    out_mp4 = tmp_path / "out.mp4"
+
+    call_count = {"n": 0}
+
+    class _Resp:
+        def __init__(self, status_code=200, json_data=None, content=b""):
+            self.status_code = status_code
+            self._json = dict(json_data or {})
+            self.content = content
+
+        def json(self):
+            return dict(self._json)
+
+        def read(self):
+            return self.content
+
+        def iter_bytes(self, chunk_size=1024 * 256):
+            yield b"x" * 20000
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_post(*args, **kwargs):
+        return _Resp(status_code=200, json_data={"job_id": "render-abc"})
+
+    def fake_get(*args, **kwargs):
+        call_count["n"] += 1
+        if call_count["n"] <= 3:
+            raise socket.gaierror(-2, "Name or service not known")
+        return _Resp(status_code=200, json_data={"status": "done"})
+
+    def fake_stream(*args, **kwargs):
+        return _Resp(status_code=200, content=b"fake mp4 data " * 1000)
+
+    monkeypatch.setattr(colab_client.httpx, "post", fake_post)
+    monkeypatch.setattr(colab_client.httpx, "get", fake_get)
+    monkeypatch.setattr(colab_client.httpx, "stream", fake_stream)
+
+    result = colab_client.render_on_colab(
+        props_file=props_file,
+        audio_wav=audio_wav,
+        out_mp4=out_mp4,
+        url="https://example.trycloudflare.com",
+    )
+    assert result == out_mp4
+    assert out_mp4.is_file()
+    assert call_count["n"] == 4  # 3 transient gaierror failures + 1 success

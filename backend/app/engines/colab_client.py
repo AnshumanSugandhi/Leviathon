@@ -1,6 +1,7 @@
 """HTTP bridge to offload Layer 2 (Free GPU TTS: XTTS-v2 / Indic-Parler-TTS) and Layer 3 (Remotion 3D) to Google Colab T4 GPU."""
 from __future__ import annotations
 
+import socket
 import threading
 import time
 from pathlib import Path
@@ -328,9 +329,9 @@ def render_on_colab(
                 headers=_tunnel_headers(base),
                 timeout=30,
             )
-        except Exception as e:  # transient tunnel/network blip; keep polling
+        except (socket.gaierror, httpx.ConnectError, httpx.ReadTimeout) as e:  # transient tunnel/network blip; keep polling
             consecutive_errors += 1
-            if consecutive_errors >= 20:
+            if consecutive_errors >= 6 or "11001" in str(e):
                 raise RuntimeError(f"Colab GPU worker unreachable while polling job {render_id}.") from e
             time.sleep(3)
             continue
