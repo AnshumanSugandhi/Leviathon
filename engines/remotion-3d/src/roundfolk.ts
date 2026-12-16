@@ -530,6 +530,8 @@ export interface RoundfolkActorProps {
   position: Vec3;
   actorCount?: number;
   actorIndex?: number;
+  /** Explicit conversational body yaw (rad); positive turns toward +X/screen-right. */
+  facingYaw?: number;
   frame: number;
   localFrame: number;
   fps: number;
@@ -550,6 +552,9 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
   const actorCount = props.actorCount ?? 1;
   const actorIndex = props.actorIndex ?? 0;
   const isSolo = actorCount <= 1;
+  const explicitFacingYaw =
+    typeof props.facingYaw === "number" && Number.isFinite(props.facingYaw) ? props.facingYaw : null;
+  const rawFacing = String(actor.facing || "camera").toLowerCase();
   const seed = hashSeed(actor.cast_id);
   const scale = member?.scale ?? 1.0;
   const outfitHex = resolveOutfitColor(actor.cast_id, member?.outfit_color);
@@ -572,11 +577,17 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
   const expr = String(actor.expression || "neutral").toLowerCase();
   const facing = isSolo
     ? "camera"
-    : actorCount === 2
-      ? actorIndex === 0
-        ? "right"
-        : "left"
-      : String(actor.facing || "camera").toLowerCase();
+    : explicitFacingYaw !== null
+      ? Math.abs(explicitFacingYaw) < 0.05
+        ? "camera"
+        : explicitFacingYaw > 0
+          ? "right"
+          : "left"
+      : actorCount === 2
+        ? actorIndex === 0
+          ? "right"
+          : "left"
+        : rawFacing;
   const walkOffsetX = (primaryAction === "walk" || primaryAction === "march" || primaryAction === "run") && isOpenWalkAnchor ? (t - 0.5) * 1.6 : 0;
   const worldX = position[0] + walkOffsetX;
 
@@ -608,86 +619,97 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
   const walkBob = isWalking ? Math.abs(Math.sin(localFrame * 0.28)) * 0.055 : 0;
 
   const idleTurn = Math.sin(timeSec * 0.7 + seed) * 0.05;
+  // Solo actors (and explicit camera overrides) stay square to 0 rad; multi-actor shots use the
+  // conversational yaw computed by EpisodePlayer (falling back to legacy +/-0.28 directional yaw).
   const bodyYaw = isSolo
-    ? Math.max(-0.14, Math.min(0.14, idleTurn))
-    : facing === "right"
-      ? 0.28
-      : facing === "left"
-        ? -0.28
-        : idleTurn;
+    ? 0
+    : explicitFacingYaw !== null
+      ? explicitFacingYaw
+      : facing === "right"
+        ? 0.28
+        : facing === "left"
+          ? -0.28
+          : idleTurn;
   const headYaw = isSolo
     ? Math.sin(timeSec * 1.1 + seed) * 0.05
-    : facing === "right"
-      ? 0.06
-      : facing === "left"
-        ? -0.06
-        : Math.sin(timeSec * 1.1 + seed) * 0.05;
+    : explicitFacingYaw !== null
+      ? Math.abs(explicitFacingYaw) < 0.05
+        ? Math.sin(timeSec * 1.1 + seed) * 0.05
+        : Math.max(-0.06, Math.min(0.06, explicitFacingYaw * 0.12))
+      : facing === "right"
+        ? 0.06
+        : facing === "left"
+          ? -0.06
+          : Math.sin(timeSec * 1.1 + seed) * 0.05;
   const headNod = (isSpeaking || actions.includes("talk") || actions.includes("shout"))
     ? Math.sin(frame * 0.45) * 0.065
     : expr === "shocked" || expr === "panicked"
       ? -0.12
       : (actions.includes("nod") ? Math.sin(frame * 0.35) * 0.15 : Math.sin(timeSec * 1.8 + seed) * 0.025);
   const headTilt = expr === "confused" ? 0.18 : expr === "smug" ? -0.08 : 0;
-  const headShake = actions.includes("head_shake") ? Math.sin(frame * 0.6) * 0.2 : 0;
 
-  // Arm/hand channel: layer multiple arm actions
-  let leftArmRot: [number, number, number] = [0, 0, 0.12];
-  let rightArmRot: [number, number, number] = [0, 0, -0.12];
-  
-  // Base arm position (idle). The z swing is capped at +-0.12 so the arm capsule never swings
-  // back inside the torso (at +-0.34 the sleeve keeps >= 0.045 clearance from the chest).
-  if (isWalking) {
-    leftArmRot = [walkSwing * 0.55, 0, 0.13];
-    rightArmRot = [-walkSwing * 0.55, 0, -0.13];
-  } else {
-    leftArmRot = [0, 0, 0.12];
-    rightArmRot = [0, 0, -0.12];
-  }
-
-  // Layer arm actions additively (right arm priority for pointing/waving)
-  if (actions.includes("point")) {
-    rightArmRot = [-1.15, 0, -0.22];
-    leftArmRot = [0.05, 0, 0.15];
-  }
-  if (actions.includes("wave")) {
-    // Arm raised forward/up (rx) with an outward wave sweep (rz >= 0): never crosses the
-    // torso, so the sleeve cannot graze the sweater.
-    rightArmRot = [-1.2, 0, 0.3 + Math.sin(frame * 0.35) * 0.25];
-    leftArmRot = [0.05, 0, 0.14];
-  }
-  if (actions.includes("shrug")) {
-    // Both arms abducted outward (left arm mirrors the right), >= 0.045 clear of the torso.
-    leftArmRot = [-0.75, 0, -0.45];
-    rightArmRot = [-0.75, 0, 0.45];
-  }
-  if (actions.includes("crossed_arms")) {
-    leftArmRot = [-0.8, 0, 0.5];
-    rightArmRot = [-0.8, 0, -0.5];
-  }
-  if (actions.includes("holding_phone")) {
-    leftArmRot = [-0.3, -0.2, 0.17];
-    rightArmRot = [-1.0, 0, -0.1];
-  }
-  if (actions.includes("typing")) {
-    leftArmRot = [-0.5, 0.3, 0.2];
-    rightArmRot = [-0.5, -0.3, -0.2];
-  }
-  if (actions.includes("fist_pump")) {
-    const pump = Math.sin(frame * 0.5) * 0.8;
-    rightArmRot = [-1.2 + pump, 0, -0.2];
-    leftArmRot = [0.1, 0, 0.2];
-  }
-  const gestureSet = new Set(["point", "wave", "shrug", "crossed_arms", "typing", "holding_phone", "fist_pump"]);
-  const hasGesture = actions.some((a) => gestureSet.has(a));
-  if (primaryAction === "shock" || expr === "shocked" || expr === "panicked") {
-    leftArmRot = [-0.88, 0, 0.17];
-    rightArmRot = [-0.88, 0, -0.17];
-  } else if (!hasGesture && (primaryAction === "talk" || isSpeaking || actions.includes("talk"))) {
-    const g1 = Math.sin(frame * 0.25 + seed) * 0.24;
-    const g2 = Math.cos(frame * 0.22 + seed) * 0.22;
-    leftArmRot = [-0.42 + g1, 0, 0.16];
-    rightArmRot = [-0.52 + g2, 0, -0.17];
-  }
+  // Arm/hand channel: single shared resolver used by both the initial mesh build and update()
+  // so the two paths can never drift. Z-rotations point OUTWARD (left z < 0, right z > 0) so
+  // the flush arms clear the torso and every chest detail in every pose.
+  const armGestureSet = new Set(["point", "wave", "shrug", "crossed_arms", "typing", "holding_phone", "fist_pump"]);
+  const resolveArmPose = (
+    nFrame: number,
+    walkSwingValue: number,
+    speaking: boolean,
+  ): { left: [number, number, number]; right: [number, number, number] } => {
+    let left: [number, number, number] = [0, 0, -0.13];
+    let right: [number, number, number] = [0, 0, 0.13];
+    if (isWalking) {
+      left = [walkSwingValue * 0.55, 0, -0.14];
+      right = [-walkSwingValue * 0.55, 0, 0.14];
+    }
+    // Layer arm actions (right arm priority for pointing/waving)
+    if (actions.includes("point")) {
+      right = [-1.15, 0, 0.08];
+      left = [0.05, 0, -0.16];
+    }
+    if (actions.includes("wave")) {
+      // Raised outward wave sweep (positive z on the right arm keeps it clear of the torso).
+      right = [-0.25, 0, 2.25 + Math.sin(nFrame * 0.35) * 0.34];
+      left = [0.05, 0, -0.16];
+    }
+    if (actions.includes("shrug")) {
+      left = [-0.75, 0, -0.45];
+      right = [-0.75, 0, 0.45];
+    }
+    if (actions.includes("crossed_arms")) {
+      // Folded forward in front of the sides (clear of the torso and chest details).
+      left = [-1.0, 0, -0.18];
+      right = [-1.0, 0, 0.18];
+    }
+    if (actions.includes("holding_phone")) {
+      left = [-1.25, -0.15, -0.10];
+      right = [-1.0, 0, 0.12];
+    }
+    if (actions.includes("typing")) {
+      left = [-0.5, 0.3, -0.15];
+      right = [-0.5, -0.3, 0.15];
+    }
+    if (actions.includes("fist_pump")) {
+      const pump = Math.sin(nFrame * 0.5) * 0.8;
+      right = [-1.2 + pump, 0, 0.12];
+      left = [0.1, 0, -0.16];
+    }
+    const hasGesture = actions.some((a) => armGestureSet.has(a));
+    if (primaryAction === "shock" || expr === "shocked" || expr === "panicked") {
+      left = [-0.88, 0, -0.30];
+      right = [-0.88, 0, 0.30];
+    } else if (!hasGesture && (primaryAction === "talk" || speaking || actions.includes("talk"))) {
+      const g1 = Math.sin(nFrame * 0.25 + seed) * 0.24;
+      const g2 = Math.cos(nFrame * 0.22 + seed) * 0.22;
+      left = [-0.42 + g1, 0, -0.20];
+      right = [-0.52 + g2, 0, 0.20];
+    }
+    return { left, right };
+  };
+  const initialArmPose = resolveArmPose(frame, walkSwing, isSpeaking);
+  const leftArmRot = initialArmPose.left;
+  const rightArmRot = initialArmPose.right;
 
   const bodyGroup = new THREE.Group();
   bodyGroup.rotation.y = bodyYaw;
@@ -824,11 +846,14 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
       torsoGroup.add(btn);
     }
   } else {
-    // T-shirt/sweater crew neckline in accent or crisp white (flat chest oval, see coat collar)
-    const crewGeo = cachedGeometry("TorusGeometry|0.10, 0.028, 10, 26", () => new THREE.TorusGeometry(0.10, 0.028, 10, 26));
-    const crewMesh = noink(new THREE.Mesh(crewGeo, accentMat));
-    crewMesh.position.set(0, 0.30, 0.244);
-    crewMesh.scale.set(1.0, 0.62, 1.0);
+    // Clean, subtle crew neckline tucked under the head at the neck base, using the sweater's
+    // own material. This replaces the flat white chest oval (z ~ 0.244) that read like a
+    // pasted sticker ring floating on the chest.
+    const crewGeo = cachedGeometry("TorusGeometry|0.145, 0.03, 10, 24", () => new THREE.TorusGeometry(0.145, 0.03, 10, 24));
+    const crewMesh = noink(new THREE.Mesh(crewGeo, outfitMat));
+    crewMesh.position.set(0, 0.382, 0);
+    crewMesh.rotation.x = Math.PI / 2;
+    crewMesh.scale.set(1.0, 0.8, 1.0);
     torsoGroup.add(crewMesh);
   }
 
@@ -864,24 +889,32 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
     torsoGroup.add(strip);
   }
 
-  // 3D Tube Arms + Round Mitten Hands.
-  // The arm capsules are the meshes that used to cut through the torso (~0.018 overlap, nearly
-  // tangent along the whole upper arm, so the two orange surfaces fought and flickered
-  // brown/orange). They now sit at +-0.34 with a 0.062 radius: every arm vertex stays >= 0.045
-  // outside the torso surface for every animation pose (idle, walk, talk, shock, point, wave,
-  // shrug, crossed_arms, phone, typing, fist_pump), so no sleeve face can intersect the chest.
+  // 3D Tube Arms + Round Mitten Hands + Rounded Shoulder Caps.
+  // Upper arms are pulled in flush against the torso sides (center +-0.272, sleeve radius 0.062;
+  // the upper-arm sphere tucks ~0.004 into the torso side) and each shoulder gets a matching
+  // rounded cap sharing the sleeve/torso `outfitMat`, closing the Rayman shoulder gap without
+  // adding any coplanar surface near the chest details. Resting z-angles (+-0.13 rad, outward)
+  // and all gesture poses stay clear of the torso and every chest detail.
   const armGeo = cachedGeometry("CapsuleGeometry|0.062, 0.28, 6, 12", () => new THREE.CapsuleGeometry(0.062, 0.28, 6, 12));
   const handGeo = cachedGeometry("SphereGeometry|0.095, 16, 12", () => new THREE.SphereGeometry(0.095, 16, 12));
+  const shoulderCapGeo = cachedGeometry("SphereGeometry|0.086, 18, 14", () => new THREE.SphereGeometry(0.086, 18, 14));
   let leftArmGroup: THREE.Group | null = null;
   let rightArmGroup: THREE.Group | null = null;
   for (const [ax, rot] of [
-    [-0.34, leftArmRot],
-    [0.34, rightArmRot],
+    [-0.272, leftArmRot],
+    [0.272, rightArmRot],
   ] as const) {
     const armGroup = new THREE.Group();
     armGroup.position.set(ax, 0.24, 0);
     armGroup.rotation.set(rot[0], rot[1], rot[2]);
     if (ax < 0) leftArmGroup = armGroup; else rightArmGroup = armGroup;
+
+    // Sphere centered on the shoulder pivot: rotation never moves it, so it always bridges the
+    // sleeve-to-torso joint from every arm pose.
+    const shoulderCap = noink(new THREE.Mesh(shoulderCapGeo, outfitMat));
+    shoulderCap.position.set(0, 0, 0);
+    shoulderCap.castShadow = true;
+    armGroup.add(shoulderCap);
 
     const arm = noink(new THREE.Mesh(armGeo, outfitMat));
     arm.position.y = -0.19;
@@ -1137,11 +1170,17 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
     const walkBob = isWalking ? Math.abs(Math.sin(nLocalFrame * 0.28)) * 0.055 : 0;
     const idleTurn = Math.sin(timeSec * 0.7 + seed) * 0.05;
     const bodyYaw = isSolo
-      ? Math.max(-0.14, Math.min(0.14, idleTurn))
-      : facing === "right" ? 0.28 : facing === "left" ? -0.28 : idleTurn;
+      ? 0
+      : explicitFacingYaw !== null
+        ? explicitFacingYaw
+        : facing === "right" ? 0.28 : facing === "left" ? -0.28 : idleTurn;
     const headYaw = isSolo
       ? Math.sin(timeSec * 1.1 + seed) * 0.05
-      : facing === "right" ? 0.06 : facing === "left" ? -0.06 : Math.sin(timeSec * 1.1 + seed) * 0.05;
+      : explicitFacingYaw !== null
+        ? Math.abs(explicitFacingYaw) < 0.05
+          ? Math.sin(timeSec * 1.1 + seed) * 0.05
+          : Math.max(-0.06, Math.min(0.06, explicitFacingYaw * 0.12))
+        : facing === "right" ? 0.06 : facing === "left" ? -0.06 : Math.sin(timeSec * 1.1 + seed) * 0.05;
     const headNod = (nIsSpeaking || actions.includes("talk") || actions.includes("shout"))
       ? Math.sin(nFrame * 0.45) * 0.065
       : expr === "shocked" || expr === "panicked"
@@ -1158,29 +1197,11 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
       group.rotation.x = walkSwing * (side < 0 ? 0.52 : -0.52);
     });
 
-    // Arm action priority: explicit gestures (point/wave/shrug/crossed_arms/typing/holding_phone/fist_pump)
-    // take precedence over the default isSpeaking talk wave, so a gesturing character keeps its pose.
-    let lRot: [number, number, number] = [0, 0, 0.14];
-    let rRot: [number, number, number] = [0, 0, -0.14];
-    if (isWalking) { lRot = [walkSwing * 0.55, 0, 0.16]; rRot = [-walkSwing * 0.55, 0, -0.16]; }
-    else { lRot = [0, 0, 0.14]; rRot = [0, 0, -0.14]; }
-    const gestureSet = new Set(["point", "wave", "shrug", "crossed_arms", "typing", "holding_phone", "fist_pump"]);
-    const hasGesture = actions.some((a) => gestureSet.has(a));
-    if (actions.includes("point")) { rRot = [-1.15, 0, -0.22]; lRot = [0.05, 0, 0.18]; }
-    if (actions.includes("wave")) { rRot = [-0.25, 0, -2.25 + Math.sin(nFrame * 0.35) * 0.34]; lRot = [0.05, 0, 0.16]; }
-    if (actions.includes("shrug")) { lRot = [-0.62, 0, 0.82]; rRot = [-0.62, 0, -0.82]; }
-    if (actions.includes("crossed_arms")) { lRot = [-0.8, 0, 0.5]; rRot = [-0.8, 0, -0.5]; }
-    if (actions.includes("holding_phone")) { lRot = [-0.3, -0.2, 0.4]; rRot = [-1.0, 0, -0.1]; }
-    if (actions.includes("typing")) { lRot = [-0.5, 0.3, 0.2]; rRot = [-0.5, -0.3, -0.2]; }
-    if (actions.includes("fist_pump")) { const pump = Math.sin(nFrame * 0.5) * 0.8; rRot = [-1.2 + pump, 0, -0.2]; lRot = [0.1, 0, 0.2]; }
-    if (primaryAction === "shock" || expr === "shocked" || expr === "panicked") { lRot = [-0.88, 0, 0.44]; rRot = [-0.88, 0, -0.44]; }
-    else if (!hasGesture && (primaryAction === "talk" || nIsSpeaking || actions.includes("talk"))) {
-      const g1 = Math.sin(nFrame * 0.25 + seed) * 0.24;
-      const g2 = Math.cos(nFrame * 0.22 + seed) * 0.22;
-      lRot = [-0.42 + g1, 0, 0.24]; rRot = [-0.52 + g2, 0, -0.26];
-    }
-    if (leftArmGroup) leftArmGroup.rotation.set(lRot[0], lRot[1], lRot[2]);
-    if (rightArmGroup) rightArmGroup.rotation.set(rRot[0], rRot[1], rRot[2]);
+    // Shared arm-pose resolver keeps per-frame gesture animation in sync with the build-time
+    // pose and guarantees outward clearance from the torso and chest details.
+    const nextArmPose = resolveArmPose(nFrame, walkSwing, nIsSpeaking);
+    if (leftArmGroup) leftArmGroup.rotation.set(nextArmPose.left[0], nextArmPose.left[1], nextArmPose.left[2]);
+    if (rightArmGroup) rightArmGroup.rotation.set(nextArmPose.right[0], nextArmPose.right[1], nextArmPose.right[2]);
 
     // Face: repaint mouth/expression imperatively on the existing rig texture
     const faceTex = faceTextureFor(actor.cast_id, expr, facing, nFrame, seed, nIsSpeaking, primaryAction);
@@ -1254,6 +1275,7 @@ export const RoundfolkActor: React.FC<RoundfolkActorProps> = (props) => {
       props.position[2],
       props.actorCount,
       props.actorIndex,
+      props.facingYaw,
       props.fps,
       props.t,
       props.isSpeaking,

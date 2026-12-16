@@ -1440,6 +1440,35 @@ interface ActorPlacement {
   position: Vec3;
 }
 
+/** Max conversational inward turn (rad) for multi-actor shots: ~28.6deg, inside the 24-33deg readability window. */
+const TWO_SHOT_FACING_CLAMP = 0.5;
+
+/**
+ * Conversational 3/4 facing for multi-actor shots: turn each actor inward toward their
+ * partner(s) using atan2(other.x - self.x, other.z - self.z), clamped to ±0.5 rad so Bunty and
+ * Boss clearly address each other while both sticker faces stay readable from the camera.
+ * Solo shots stay square to the lens (0 rad). Explicit `facing: "camera"` or a numeric
+ * `facing_yaw` / `facingYaw` override is respected as-is.
+ */
+function resolveConversationalFacingYaw(
+  actor: ShotActor,
+  selfPos: Vec3,
+  partnerPositions: Vec3[],
+): number {
+  if (partnerPositions.length === 0) return 0;
+  const numericOverride =
+    (actor as any).facing_yaw ?? (actor as any).facingYaw ?? (actor as any).facing_angle;
+  if (typeof numericOverride === "number" && Number.isFinite(numericOverride)) {
+    return numericOverride;
+  }
+  const facingRaw = String(actor.facing || "").trim().toLowerCase();
+  if (facingRaw === "camera") return 0;
+  const otherX = partnerPositions.reduce((sum, p) => sum + p[0], 0) / partnerPositions.length;
+  const otherZ = partnerPositions.reduce((sum, p) => sum + p[2], 0) / partnerPositions.length;
+  const rawYaw = Math.atan2(otherX - selfPos[0], otherZ - selfPos[2]);
+  return Math.max(-TWO_SHOT_FACING_CLAMP, Math.min(TWO_SHOT_FACING_CLAMP, rawYaw));
+}
+
 function computeShotSceneState(
   shot: ShotSpec,
   cast: CastMember[],
@@ -2130,6 +2159,10 @@ const WorldStage: React.FC<WorldStageProps> = ({
           actorCount === 1
             ? { ...actor, expression: effectiveExpression, facing: "camera" }
             : { ...actor, expression: effectiveExpression };
+        const partnerPositions = actorPlacements
+          .filter((_, otherIdx) => otherIdx !== idx)
+          .map((p) => p.position);
+        const facingYaw = resolveConversationalFacingYaw(actor, position, partnerPositions);
         if (useRoundfolk) {
           return (
             <RoundfolkActor
@@ -2139,6 +2172,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
               position={position}
               actorCount={actorCount}
               actorIndex={idx}
+              facingYaw={facingYaw}
               frame={frame}
               localFrame={localFrame}
               fps={fps}
