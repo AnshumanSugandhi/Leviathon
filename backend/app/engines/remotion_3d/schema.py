@@ -203,6 +203,13 @@ def normalize_hero_prop(raw: Any) -> dict[str, Any] | None:
     value = str(raw.get("value") or "").strip()[:MAX_HERO_PROP_VALUE_LEN]
     subtitle = str(raw.get("subtitle") or "").strip()[:MAX_HERO_PROP_SUBTITLE_LEN]
     accent = str(raw.get("accent") or "").strip()[:MAX_HERO_PROP_ACCENT_LEN]
+    # Concise prop label cap: clock_pie lines must stay <= 7 chars to prevent edge clipping
+    # on the 3D pie dial. Other hero prop types keep the standard 48-char caps above.
+    if prop_type == "clock_pie":
+        title = title[:7]
+        value = value[:7]
+        subtitle = subtitle[:7]
+        accent = accent[:7]
     try:
         progress = float(raw.get("progress", 0.0))
     except (TypeError, ValueError):
@@ -242,6 +249,26 @@ def normalize_hero_prop(raw: Any) -> dict[str, Any] | None:
     if pos is not None:
         out["position"] = pos
     return out
+
+
+def _closest_camera_preset(requested: str, valid_cams: set[str]) -> str | None:
+    """Longest-substring match to prevent silent 'medium_two_shot' collapse.
+    Returns the valid camera with the longest common substring with `requested`,
+    or None if no reasonable match found (fallback to default applies)."""
+    if not requested:
+        return None
+    best: str | None = None
+    best_len = 0
+    for cam in valid_cams:
+        # Find longest common substring
+        for i in range(len(requested)):
+            for j in range(i + 1, len(requested) + 1):
+                sub = requested[i:j]
+                if sub in cam and len(sub) > best_len:
+                    best_len = len(sub)
+                    best = cam
+    # Require at least 4 chars overlap to avoid random matches
+    return best if best_len >= 4 else None
 
 
 def normalize_office_mood(raw: Any, fallback: str | None = DEFAULT_OFFICE_MOOD) -> str | None:
@@ -361,7 +388,7 @@ ASSET_CATALOG = {
             "default_light": "golden",
         },
     },
-    "lighting_presets": ["day", "golden"],
+    "lighting_presets": ["day", "golden", "night"],
     "visual_styles": list(VISUAL_STYLES),
     "lighting_modes": list(LIGHTING_MODES),
     "pov_actions": list(POV_ACTIONS),
@@ -390,6 +417,7 @@ ASSET_CATALOG = {
     "camera_presets": [
         "establishing_wide", "medium_two_shot", "closeup_eyes", "low_hero",
         "tracking_side", "over_shoulder", "aerial_drop", "dramatic_push",
+        "prop_pullback", "ots_sparring", "punch_in", "parallax_track", "iso_sweep",
     ],
     "sfx_cues": [
         "whoosh_cut", "march_drum", "wood_creak", "metal_snap", "splash_big",
@@ -1675,11 +1703,14 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             set_id = default_set
         anchors = ASSET_CATALOG["sets"][set_id]["anchors"]
         light = str(s.get("light") or ASSET_CATALOG["sets"][set_id]["default_light"]).strip().lower()
+        # Normalize legacy alias dim_amber -> golden (dim_amber is a LightingMode, not a ShotSpec.light).
+        if light == "dim_amber":
+            light = "golden"
         if light not in valid_lights:
             light = "day"
         cam = str(s.get("camera_preset") or "medium_two_shot").strip()
         if cam not in valid_cams:
-            cam = "medium_two_shot"
+            cam = _closest_camera_preset(cam, valid_cams) or "medium_two_shot"
 
         if win is not None and part is not None:
             # Scene-bound shot: use the part's own [start_sec, end_sec].

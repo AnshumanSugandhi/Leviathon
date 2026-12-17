@@ -54,7 +54,7 @@ def _build_pipeline() -> tuple[dict, list[dict]]:
     blueprint = {
         "title": script["title"],
         "fps": FPS,
-        "total_frames": int(round((TOTAL_DUR + 0.35) * FPS)),
+        "total_frames": int(round((TOTAL_DUR + renderer.EPISODE_TAIL_SEC) * FPS)),
         "aspect": "9:16",
         "shots": schema.build_scene_shots(windows, words=tagged, total_duration=TOTAL_DUR),
     }
@@ -77,7 +77,7 @@ def test_every_shot_gets_captions_across_the_full_episode():
 
     # Windows are contiguous and cover the whole 51.5s episode.
     assert shots[0]["start_sec"] == pytest.approx(0.0, abs=0.01)
-    assert shots[-1]["end_sec"] == pytest.approx(TOTAL_DUR + 0.35, abs=0.05)
+    assert shots[-1]["end_sec"] == pytest.approx(TOTAL_DUR + renderer.EPISODE_TAIL_SEC, abs=0.05)
     for prev, cur in zip(shots, shots[1:]):
         assert cur["a"] == prev["b"], "shot cuts must stay frame-contiguous"
 
@@ -326,7 +326,7 @@ def _mp2_blueprint(with_dialogue: bool = False) -> dict:
     return {
         "title": "Salary Negotiation Ke Beech Boss Ne Maanga Discount | Law 8",
         "fps": FPS,
-        "total_frames": int(round((TOTAL_DUR + 0.35) * FPS)),
+        "total_frames": int(round((TOTAL_DUR + renderer.EPISODE_TAIL_SEC) * FPS)),
         "aspect": "9:16",
         "shots": shots,
     }

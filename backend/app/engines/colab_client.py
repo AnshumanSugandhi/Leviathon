@@ -24,12 +24,18 @@ def _base_url(url: str | None = None) -> str:
 
 
 def _tunnel_headers(base: str) -> dict[str, str]:
-    """ngrok's free tier serves an HTML warning page unless this header is present."""
+    """Headers required on every outbound request to the remote GPU worker:
+    - ngrok-skip-browser-warning: bypasses ngrok's free-tier HTML warning page.
+    - X-Pinggy-No-Screen: true — disables Pinggy's browser screen overlay on headless GPU workers.
+    """
     try:
         host = httpx.URL(base).host or ""
     except Exception:
         host = ""
-    return {"ngrok-skip-browser-warning": "true"} if "ngrok" in str(host) else {}
+    headers: dict[str, str] = {"X-Pinggy-No-Screen": "true"}
+    if "ngrok" in str(host):
+        headers["ngrok-skip-browser-warning"] = "true"
+    return headers
 
 
 def _ping_alive(base: str, timeout_s: float = 6.0) -> bool | None:
@@ -242,7 +248,7 @@ def render_on_colab(
     audio_wav: Path,
     out_mp4: Path,
     scale: float = 1.0,
-    concurrency: int = 0,
+    concurrency: int = 1,
     url: str | None = None,
     on_progress: Callable[[float], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
@@ -285,7 +291,8 @@ def render_on_colab(
                 frame_files.append((len(frame_files), handle))
                 frame_uploads.append(("frames", (fh.name, handle, "application/octet-stream")))
             files.extend(frame_uploads)
-            data = {"scale": str(scale), "concurrency": str(int(concurrency or 0))}
+            # Remote GPU dispatch is locked to concurrency=1 — never 0 or 2.
+            data = {"scale": str(scale), "concurrency": "1"}
             if composition_id:
                 data["composition_id"] = str(composition_id)
             start_resp = httpx.post(

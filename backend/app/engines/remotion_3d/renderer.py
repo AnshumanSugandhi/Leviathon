@@ -30,6 +30,7 @@ from ...core.media import (
 )
 from .. import worker_client
 from . import director
+from . import qa
 from .schema import (
     DEFAULT_ASPECT_RATIO,
     lint_and_repair_storyboard,
@@ -73,9 +74,9 @@ FRAME_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 BED_AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".ogg", ".flac")
 BED_VOLUME_DB = -18
 # The narration owns the timeline: every shot starts ~0.12s before its first spoken word so the
-# lead-in breath/pickup is visible, and the episode keeps a 0.35s tail after the final word.
+# lead-in breath/pickup is visible, and the episode keeps a 0.8s tail after the final word.
 SHOT_LEAD_IN_SEC = 0.12
-EPISODE_TAIL_SEC = 0.35
+EPISODE_TAIL_SEC = 0.8
 
 
 def composition_for_visual_mode(visual_render_mode: Any = None, blueprint: dict[str, Any] | None = None) -> str:
@@ -1355,6 +1356,17 @@ def render_from_props(
         ])
         if mux.returncode != 0:
             raise RuntimeError(f"Audio mux failed: {mux.stderr[:300]}")
+        # --- Post-render QA gate (3-part) ---
+        if on_stage:
+            on_stage("Running post-render QA...")
+        voice_wav = voice_master_path(job_dir)
+        qa_results = qa.run_full_qa(final_mp4, voice_wav)
+        if not qa_results.get("ok"):
+            failures = qa_results.get("hard_failures", [])
+            error_msg = " | ".join(failures)
+            raise RuntimeError(f"Post-render QA failed: {error_msg}")
+        if on_stage:
+            on_stage("QA passed")
         if on_progress:
             on_progress(1.0)
         return {
@@ -1394,6 +1406,17 @@ def render_from_props(
                 composition_id=composition_id,
                 frames=sorted_frame_files(job_dir) if resolved_vrm == "2d_frames" else None,
             )
+            # --- Post-render QA gate (3-part) ---
+            if on_stage:
+                on_stage("Running post-render QA...")
+            voice_wav = voice_master_path(job_dir)
+            qa_results = qa.run_full_qa(final_mp4, voice_wav)
+            if not qa_results.get("ok"):
+                failures = qa_results.get("hard_failures", [])
+                error_msg = " | ".join(failures)
+                raise RuntimeError(f"Post-render QA failed: {error_msg}")
+            if on_stage:
+                on_stage("QA passed")
         except Exception as exc:
             # Explicit colab/kaggle always surfaces the remote error. `auto` may fall back to this
             # PC only when the caller opted out of strict GPU mode.

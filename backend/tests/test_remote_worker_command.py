@@ -208,7 +208,8 @@ def test_render_on_colab_uses_colab_worker_routes(tmp_path, monkeypatch):
     files_arg = start_call[2]["files"]
     keys = {item[0] for item in files_arg}
     assert keys == {"props", "audio"}
-    assert start_call[2]["data"] == {"scale": "1.0", "concurrency": "0"}
+    # Phase A: Remote GPU dispatch locked to concurrency=1 (never 0 or 2)
+    assert start_call[2]["data"] == {"scale": "1.0", "concurrency": "1"}
 
     assert out_mp4.is_file()
     assert out_mp4.stat().st_size >= 10_000

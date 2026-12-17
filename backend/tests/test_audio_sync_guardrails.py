@@ -33,6 +33,7 @@ import pytest
 from backend.app.core.media import NO_WINDOW, probe
 from backend.app.engines.remotion_3d import qa as remotion_qa
 from backend.app.engines.remotion_3d import renderer
+from backend.app.engines.remotion_3d.renderer import EPISODE_TAIL_SEC
 
 RATE = 48000
 
@@ -284,14 +285,15 @@ def test_draft_to_hd_reprobes_full_voice_duration(tmp_path, monkeypatch):
     monkeypatch.setattr(renderer, "synthesize_shot_sfx_track", lambda *a, **k: None)
     monkeypatch.setattr(renderer, "run_ffmpeg", _fake_ffmpeg)
     monkeypatch.setattr(renderer, "_local_render", _fake_local_render)
+    monkeypatch.setattr(renderer.qa, "run_full_qa", lambda *a, **k: {"ok": True})
 
     result = renderer.render_from_props(job_dir=job_dir, quality="hd", render_mode="local")
     blueprint = result["blueprint"]
-    expected_frames = math.ceil((voice_dur + 0.35) * 30)
+    expected_frames = math.ceil((voice_dur + EPISODE_TAIL_SEC) * 30)
 
     assert blueprint["total_frames"] == expected_frames
     assert blueprint["shots"][-1]["b"] == expected_frames
-    assert blueprint["shots"][-1]["end_sec"] == round(voice_dur + 0.35, 3)
+    assert blueprint["shots"][-1]["end_sec"] == round(voice_dur + EPISODE_TAIL_SEC, 3)
     # Contiguous + ordered after the re-snap.
     assert blueprint["shots"][0]["a"] == 0
     for prev, cur in zip(blueprint["shots"], blueprint["shots"][1:]):
@@ -336,10 +338,10 @@ def test_shots_align_to_first_word_and_stay_contiguous():
     ep = renderer.sync_episode_to_voiceovers({"fps": 30, "shots": shots}, [], audio_dur, words=words)
 
     fps = 30
-    assert ep["total_frames"] == math.ceil((audio_dur + 0.35) * fps)
+    assert ep["total_frames"] == math.ceil((audio_dur + EPISODE_TAIL_SEC) * fps)
     assert ep["shots"][0]["a"] == 0 and ep["shots"][0]["start_sec"] == 0.0
     assert ep["shots"][-1]["b"] == ep["total_frames"]
-    assert ep["shots"][-1]["end_sec"] == round(audio_dur + 0.35, 3)
+    assert ep["shots"][-1]["end_sec"] == round(audio_dur + EPISODE_TAIL_SEC, 3)
 
     for prev, cur in zip(ep["shots"], ep["shots"][1:]):
         assert cur["a"] == prev["b"], "shots must stay frame-contiguous"
