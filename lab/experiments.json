@@ -1,1 +1,12 @@
-{"episodes": []}
+{
+  "episodes": [
+    {
+      "episode_id": "day-09",
+      "episode_dir": "lab/episodes/remotion-3d/day-09",
+      "channel": "chupchaap",
+      "style": "remotion-3d",
+      "hook_type": "counter_intuitive",
+      "metrics": null
+    }
+  ]
+}

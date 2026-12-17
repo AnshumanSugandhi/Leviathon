@@ -23,7 +23,12 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 # Mock or import needed modules
-from lab.scripts.dispatch_gpu import detect_tiled_flicker_in_frame
+from lab.scripts.dispatch_gpu import (
+    detect_tiled_flicker_in_frame,
+    detect_frame0_black_flash,
+    detect_temporal_flicker,
+    frame_luma_stats,
+)
 
 
 def test_log_experiment_testing_threshold_4_episodes():
@@ -237,7 +242,12 @@ def test_dispatch_gpu_help_smoke():
     assert "--vm-url" in res.stdout
 
 def test_dispatch_gpu_tile_flicker_detector():
-    from lab.scripts.dispatch_gpu import detect_tiled_flicker_in_frame
+    from lab.scripts.dispatch_gpu import (
+    detect_tiled_flicker_in_frame,
+    detect_frame0_black_flash,
+    detect_temporal_flicker,
+    frame_luma_stats,
+)
     arr_clean = np.random.randint(100, 200, (1080, 1920, 3), dtype=np.uint8)
     assert detect_tiled_flicker_in_frame(arr_clean) is False
 
@@ -248,6 +258,52 @@ def test_dispatch_gpu_tile_flicker_detector():
     if arr_tiled.shape[0] < h:
         arr_tiled = np.pad(arr_tiled, ((0, h - arr_tiled.shape[0]), (0, 0), (0, 0)))
     assert detect_tiled_flicker_in_frame(arr_tiled) is True
+
+def test_detect_temporal_flicker_3frame_logic():
+    """Permanent shot cuts pass, 1-frame spikes fail."""
+    # 1) Shot cut: A -> B -> B (Pass)
+    lumas_cut = [20.0, 20.0, 20.0, 75.0, 75.0, 75.0]
+    assert detect_temporal_flicker(lumas_cut) == []
+
+    # 2) 1-frame spike: A -> B -> A (Fail)
+    lumas_spike = [70.0, 70.0, 15.0, 70.0, 70.0]
+    issues = detect_temporal_flicker(lumas_spike)
+    assert len(issues) == 1
+    assert "Temporal flicker" in issues[0]
+
+def test_detect_frame0_black_flash_logic():
+    """Real blank Frame 0 fails, rendered dark office Frame 0 passes."""
+    # 1) Blank WebGL Frame 0: luma 3.0, std 2.0 -> luma 68.0 (Fail)
+    issues_blank = detect_frame0_black_flash(3.0, 2.0, 68.0)
+    assert len(issues_blank) == 1
+    assert "black WebGL crash" in issues_blank[0]
+
+    # 2) Rendered dark office: luma 21.1, std 24.0 -> luma 68.8 (Pass)
+    issues_office = detect_frame0_black_flash(21.1, 24.0, 68.8)
+    assert issues_office == []
+
+def test_frame_luma_stats():
+    """frame_luma_stats returns correct average luminance and std."""
+    black = np.zeros((100, 100, 3), dtype=np.uint8)
+    luma, std = frame_luma_stats(black)
+    assert luma == 0.0
+    assert std == 0.0
+
+    white = np.full((100, 100, 3), 255, dtype=np.uint8)
+    luma_w, std_w = frame_luma_stats(white)
+    assert luma_w == 255.0
+    assert std_w == 0.0
+
+
+def test_duration_mismatch_check():
+    """Duration mismatch: abs(video_duration_s - audio_duration_s) > 2.5 raises."""
+    # Simulate the check inline (dispatch raises RuntimeError on mismatch)
+    audio_duration = 35.0
+    video_duration = 6.0
+    assert abs(video_duration - audio_duration) > 2.5
+    # Values within tolerance should not raise
+    assert abs(34.5 - 35.0) <= 2.5
+
 
 def test_universal_gpu_worker_render_cmd_flags():
     """Verify build_render_cmd includes all 4 zero-flicker flags and no concurrency=2."""

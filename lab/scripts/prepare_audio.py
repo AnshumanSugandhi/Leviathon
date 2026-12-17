@@ -26,6 +26,21 @@ from app.layers.voice import (
 )
 
 
+def _convert_to_mp3(input_path: Path, output_path: Path) -> None:
+    """Convert audio file to MP3 using ffmpeg."""
+    import subprocess
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(input_path),
+        "-codec:a", "libmp3lame",
+        "-b:a", "192k",
+        str(output_path)
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg conversion failed: {result.stderr}")
+
+
 def process_audio(episode_dir: str, voice_file: str | None = None) -> dict[str, Any]:
     ep_dir = Path(episode_dir)
     script_path = ep_dir / "script.json"
@@ -33,17 +48,46 @@ def process_audio(episode_dir: str, voice_file: str | None = None) -> dict[str, 
         raise FileNotFoundError(f"script.json missing in {episode_dir}")
 
     with open(script_path, "r", encoding="utf-8") as f:
-        scenes = json.load(f)
+        script_data = json.load(f)
+
+    # Convert script.json beats to format expected by align_audio_groq_whisper
+    # Expected format: list of dicts with 'voiceover' (or 'dialogue') and 'speaker' keys
+    scenes = []
+    for beat in script_data.get("beats", []):
+        scenes.append({
+            "voiceover": beat.get("text", ""),
+            "speaker": beat.get("speaker", "narrator"),
+            "expr": beat.get("expr", "neutral"),
+        })
 
     target_audio = ep_dir / "voice.mp3"
+    
+    # If voice_file is provided, copy it and convert if needed
     if voice_file:
-        shutil.copy2(voice_file, target_audio)
+        voice_path = Path(voice_file)
+        if voice_path.suffix.lower() in ('.wav', '.m4a', '.ogg', '.flac', '.aac'):
+            # Convert to mp3
+            _convert_to_mp3(voice_path, target_audio)
+        else:
+            shutil.copy2(voice_file, target_audio)
+    elif not target_audio.is_file():
+        # Check for existing voice.wav, voice.m4a, voice.ogg etc.
+        for ext in ('.wav', '.m4a', '.ogg', '.flac', '.aac'):
+            alt = ep_dir / f"voice{ext}"
+            if alt.is_file():
+                _convert_to_mp3(alt, target_audio)
+                break
 
     if not target_audio.is_file():
-        raise FileNotFoundError("voice.mp3 not found in episode directory")
+        raise FileNotFoundError("voice.mp3 not found in episode directory (and no voice.wav/.m4a/.ogg to convert)")
 
-    clean_audio = ep_dir / "voice_clean.mp3"
+    clean_audio = ep_dir / "voice_clean.wav"
     _polish_clip(target_audio, clean_audio)
+
+    # Convert cleaned WAV to MP3 for downstream compatibility
+    clean_audio_mp3 = ep_dir / "voice_clean.mp3"
+    _convert_to_mp3(clean_audio, clean_audio_mp3)
+    clean_audio = clean_audio_mp3
 
     # Alignment with Groq Whisper
     vo_entries, tagged_words = align_audio_groq_whisper(clean_audio, scenes)

@@ -21,5 +21,12 @@
   - *Acceptance:* Directory structure matches `docs/ARCHITECTURE.md` and `docs/DESIGN.md`; `git status -s` shows zero modifications in `backend/`, `frontend/`, `engines/remotion-3d/`, `colab/`.
 
 **Sprint 0 Status: COMPLETE**
-- [ ] `EP1-1` **(Human + Hydrogen)** Kick off Control Proof Day 9 (`remotion-3d` omniscient Kabir) L1 script + `tts_devanagari.txt`.
+
+---
+
+# Sprint 1 Backlog — Control Proof (`remotion-3d`) & Lab Validation
+
+**Sprint Goal:** Run the first full 5-layer Lab episode (`EP1-1`: ChupChaap Day 9 on `remotion-3d`) to validate L1–L5 end-to-end without touching production code.
+
+- [x] `EP1-1` **(Human + Hydrogen)** Kick off Control Proof Day 9 (`remotion-3d` omniscient Kabir) L1 script + `tts_devanagari.txt`.
   - *Acceptance:* `script.json` (clean Romanized Hinglish) and `tts_devanagari.txt` (pure Devanagari) generated and paused for human VO.
