@@ -1698,6 +1698,15 @@ function computeShotSceneState(
     });
   }
 
+  // Perspective-aware per-character expressions win over both the actor field and scene poses.
+  // Each character resolves independently, so a composed listener never mirrors a shocked speaker.
+  if (shot.char_expressions) {
+    actorsWithBlocking = actorsWithBlocking.map((a) => {
+      const explicit = resolveCharExpression(shot, a.cast_id, cast);
+      return explicit ? { ...a, expression: explicit } : a;
+    });
+  }
+
   const actorPlacements: ActorPlacement[] = actorsWithBlocking.map((actor, idx) => ({
     actor,
     member: cast.find((c) => c.id === actor.cast_id) || cast[0],
@@ -1821,30 +1830,57 @@ function formatCharacterLabel(member: CastMember | undefined, castId: string): s
 }
 
 /**
- * Fallback reaction preset for a listener whose shot carries no explicit expression. Mirrors
- * director.py::_infer_reaction_expression so hand-authored blueprints also react visibly to the
- * speaker instead of freezing on a neutral face.
+ * Highest-priority per-character expression. A director or the Shot Director strip can pin each
+ * visible character's face by cast id (or name) in `shot.char_expressions`; this map wins over the
+ * actor's own field and over any inference below. Returns "" when the shot has no explicit entry.
+ * Blueprints without the map resolve exactly as before (fully backward compatible).
+ */
+function resolveCharExpression(shot: ShotSpec, castId: string, cast: CastMember[]): string {
+  const map = shot.char_expressions;
+  if (!map || typeof map !== "object") return "";
+  const member = cast.find((c) => c.id === castId);
+  const keys = [castId, member?.id, member?.name].filter(Boolean).map((k) => String(k).trim().toLowerCase());
+  for (const key of keys) {
+    const value = map[key];
+    if (typeof value === "string" && value.trim()) return value.trim().toLowerCase();
+  }
+  // Hand-authored maps may use display casing ("Boss", "Bunty") — match keys case-insensitively.
+  for (const [key, value] of Object.entries(map)) {
+    if (keys.includes(key.trim().toLowerCase()) && typeof value === "string" && value.trim()) {
+      return value.trim().toLowerCase();
+    }
+  }
+  return "";
+}
+
+/**
+ * Fallback reaction preset for a listener whose shot carries no explicit expression. Perspective
+ * aware (mirrors director.py::_infer_reaction_expression): the listener reads THEIR side of the
+ * power dynamic and never mirrors the speaker's shock or defaults to "shocked".
  */
 function reactionExpression(listenerId: string, dialogue: string, speakerExpr: string): string {
   const low = String(dialogue || "").toLowerCase();
   const lid = String(listenerId || "").trim().toLowerCase();
-  if (/\?|\brival\b|\bkab\b|\bruko\b|\barey\b|\bzero\b|\bshock/.test(low)) {
-    return lid === "boss" ? "stern" : "shocked";
-  }
-  if (/\b(good\s+boy|discount|40\s*%|5\s*%|hike|zero|offer|deal|smart)\b/.test(low)) {
-    return lid === "boss" ? "confident" : "panicked";
-  }
   const se = String(speakerExpr || "").trim().toLowerCase();
-  if (["shocked", "panicked", "worried", "scared", "nervous"].includes(se)) {
-    return lid === "boss" ? "smug" : "confident";
+  const leverageHolder = lid === "boss" || lid === "manager";
+
+  // 1) Speaker losing control -> the listener holding leverage stays calm/smug (NEVER shocked).
+  if (["shocked", "panicked", "worried", "scared", "nervous", "angry"].includes(se)) {
+    return leverageHolder ? "smug" : "calm";
   }
-  if (["smug", "confident", "proud", "happy", "relieved"].includes(se)) {
-    return lid === "boss" ? "stern" : "shocked";
+  // 2) Confident smug/twist dropping a rival counter-offer -> authority is caught off guard.
+  if (["smug", "confident", "proud", "happy", "relieved", "determined"].includes(se)
+      && /\brival\b|\b40\s*%|\bcounter[- ]?offer\b|\btwist\b/.test(low)) {
+    return leverageHolder ? "shocked" : "calm";
   }
-  if (["angry", "stern"].includes(se)) {
-    return lid === "boss" ? "skeptical" : "worried";
+  // 3) Condescending offer or a rattled question -> composed poker face, not wide-eyed shock.
+  if (["smug", "confident", "proud", "happy", "relieved", "determined"].includes(se)
+      || /\?|\boffer\b|\bdiscount\b|\b5\s*%/.test(low)) {
+    if (leverageHolder) return "skeptical";
+    return /\b(please|sorry|humble)\b/.test(low) ? "humble" : "calm";
   }
-  return lid === "boss" ? "stern" : "curious";
+  if (["angry", "stern"].includes(se)) return leverageHolder ? "skeptical" : "worried";
+  return leverageHolder ? "stern" : "curious";
 }
 
 const labelCamera = new THREE.PerspectiveCamera(42, 1, 0.2, 900);
@@ -2536,11 +2572,13 @@ const WorldStage: React.FC<WorldStageProps> = ({
           (p) => p.actor.cast_id.toLowerCase() === speakerId,
         );
         const speakerExpr = String(speakerActor?.actor.expression || "").trim().toLowerCase();
-        let effectiveExpression = actor.expression;
-        if (!actorSpeaking) {
-          // Reaction shot: keep the director-inferred listener face (shocked / smug / stern …).
-          // Only fall back to keyword inference when the shot left the listener flat/neutral —
-          // the old code forced EVERY non-speaker to neutral, which is why reactions stayed dead.
+        // Highest priority: an explicit per-character entry (even "neutral") is never overridden.
+        const explicitCharExpr = resolveCharExpression(shot, actor.cast_id, cast);
+        let effectiveExpression = explicitCharExpr || actor.expression;
+        if (!actorSpeaking && !explicitCharExpr) {
+          // Reaction shot: keep the director-inferred listener face (smug / calm / skeptical …).
+          // Only fall back to perspective-aware inference when neither a char_expressions entry nor
+          // the actor/scene fields gave a readable face. The listener never mirrors shock.
           const current = String(effectiveExpression || "").trim().toLowerCase();
           if (!current || current === "neutral" || current === "deadpan") {
             effectiveExpression = reactionExpression(

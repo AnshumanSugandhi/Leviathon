@@ -153,6 +153,45 @@ def normalize_shot_text_fields(shot: Any = None) -> dict[str, str]:
     }
 
 
+def normalize_char_expressions(raw: Any) -> dict[str, str]:
+    """Validate an optional per-character expression map (additive, backward compatible).
+
+    Keys are cast ids / character names, values must be catalog expression presets. Invalid
+    entries are dropped so a corrupt map can never paint an unknown face. An absent/empty map
+    normalizes to ``{}`` and is omitted from the shot, preserving the pre-existing shot shape.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    valid = set(ASSET_CATALOG["expressions"])
+    out: dict[str, str] = {}
+    for key, value in raw.items():
+        cid = str(key or "").strip().lower()[:40]
+        expr = str(value or "").strip().lower()
+        if cid and expr in valid:
+            out[cid] = expr
+    return out
+
+
+def resolve_office_mood_from_light(
+    default_light: Any = None,
+    persisted_mood: Any = None,
+    requested_mood: Any = None,
+) -> str:
+    """Resolve office dressing mood with explicit LIGHT precedence (ChupChaap day fix).
+
+    An explicit ``day``/``golden`` light always resolves to a sunlit ``day`` office, even when the
+    job's persisted mood is the lamp-lit ``evening`` default. Only an explicit ``night`` light
+    resolves to ``evening``; a directly chosen ``office_mood`` wins over both. With no explicit
+    light the persisted mood is kept unchanged (100% backward compatible).
+    """
+    if requested_mood is not None:
+        return normalize_office_mood(requested_mood) or DEFAULT_OFFICE_MOOD
+    light = str(default_light or "").strip().lower()
+    if light in ("day", "golden", "night"):
+        return "evening" if light == "night" else "day"
+    return normalize_office_mood(persisted_mood) or DEFAULT_OFFICE_MOOD
+
+
 def normalize_camera_move(raw: Any) -> str:
     """Validate a Sprint-1 camera move preset; fall back to ``static`` for anything unknown."""
     mv = str(raw or "").strip().lower()
@@ -526,6 +565,10 @@ EPISODE_BLUEPRINT_JSON_SCHEMA = {
                             },
                             "required": ["cast_id", "anchor", "expression"],
                         },
+                    },
+                    "char_expressions": {
+                        "type": "OBJECT",
+                        "additionalProperties": {"type": "STRING"},
                     },
                     "sfx": {"type": "ARRAY", "items": {"type": "STRING"}},
                     "beat_note": {"type": "STRING"},
@@ -2008,6 +2051,10 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
         # Sprint 3: modular stage archetype config (optional, backward compatible).
         stage_config = normalize_stage_config(s.get("stage_config"))
 
+        # Perspective-aware per-character expressions (optional, backward compatible). Kept only
+        # when non-empty so shots without a map retain their exact pre-existing key set.
+        char_expressions = normalize_char_expressions(s.get("char_expressions"))
+
         kinetic_text = (
             normalize_shot_text_fields()
             if reused_src
@@ -2044,6 +2091,7 @@ def validate_blueprint(raw: dict, total_duration: float, words: list[dict] | Non
             "ui_card": ui_card,
             "hero_prop": hero_prop,
             "stage_config": stage_config,
+            **({"char_expressions": char_expressions} if char_expressions else {}),
             **kinetic_text,
             "_win_voiceover": (str(part.get("dialogue") or "") if part is not None else (str(win.get("voiceover") or "").strip() if win is not None else None)),
         })

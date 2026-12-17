@@ -86,6 +86,12 @@ _FALLBACK_EXPRESSIONS = ("curious", "determined", "smug", "worried", "proud", "c
 # Reaction cues shared by the speaker and listener inference passes.
 _SHOCK_CUE_RE = re.compile(r"(\?|\brival\b|\bkab\b|\bruko\b|\barey\b|\bzero\b|\bshock)", re.I)
 _SMUG_CUE_RE = re.compile(r"\b(good\s+boy|discount|40\s*%|5\s*%|hike|zero|offer|deal|smart)\b", re.I)
+# Perspective contrast: a confident counter-offer/rival reveal flips the power dynamic to the
+# lower-power speaker, so the authority listener is the one who gets caught off guard.
+_RIVAL_TWIST_RE = re.compile(r"\brival\b|\b40\s*%|\bcounter[- ]?offer\b|\btwist\b|\bcompeting\b", re.I)
+_CONDESCEND_RE = re.compile(r"\b(5\s*%|zero|no\s+hike|good\s+boy|discount|final\s+offer|take\s+it)\b", re.I)
+_LOSE_CONTROL_EXPR = frozenset({"shocked", "panicked", "worried", "scared", "nervous", "angry"})
+_SELF_ASSURED_EXPR = frozenset({"smug", "confident", "proud", "happy", "relieved", "determined"})
 
 
 def _infer_beat_expression(text: str, speaker: str, idx: int) -> str:
@@ -107,23 +113,67 @@ def _infer_beat_expression(text: str, speaker: str, idx: int) -> str:
     return _FALLBACK_EXPRESSIONS[idx % len(_FALLBACK_EXPRESSIONS)]
 
 
-def _infer_reaction_expression(text: str, listener: str, speaker_expr: str, idx: int) -> str:
-    """Distinct, readable expression for the LISTENER in a two-shot (reaction shot)."""
+def _infer_reaction_expression(
+    text: str,
+    listener: str,
+    speaker_expr: str,
+    idx: int,
+    speaker: str = "",
+) -> str:
+    """Perspective-aware expression for the LISTENER in a two-shot (reaction shot).
+
+    The listener reads THEIR OWN side of the power dynamic — never a mirror of the speaker's
+    shock. ``speaker`` is optional so older 4-arg callers stay backward compatible.
+    """
     low = str(text or "").lower()
     listener = str(listener or "").strip().lower()
+    speaker = str(speaker or "").strip().lower()
+    se = str(speaker_expr or "").strip().lower()
+    authority_listener = listener in ("boss", "manager")
+    authority_speaker = speaker in ("boss", "manager")
+
+    # 1) Speaker losing control (shocked/panicked/angry — "Rival company?!", "Arey ruko Bunty!"):
+    #    the listener who holds leverage stays calm/smug and NEVER mirrors the shock.
+    if se in _LOSE_CONTROL_EXPR:
+        return "smug" if authority_listener else "calm"
+
+    # 2) Confident/smug twist or counter-offer from the lower-power side (Bunty's "0%, 40% hike
+    #    rival offer"): the authority listener is caught off guard -> shocked / panicked.
+    if _RIVAL_TWIST_RE.search(low) and se in _SELF_ASSURED_EXPR and not authority_speaker:
+        return "panicked" if authority_listener and idx % 2 == 0 else "shocked"
+
+    # 3) Condescending power move (Boss offering 5% / zero / "good boy"): the listener keeps a
+    #    composed calm / skeptical / humble poker face, never a wide-eyed shocked reaction.
+    if (_CONDESCEND_RE.search(low) or authority_speaker) and se in _SELF_ASSURED_EXPR:
+        if authority_listener:
+            return "skeptical"
+        return "humble" if _CONDESCEND_RE.search(low) and idx % 2 == 0 else "calm"
+
+    # Default: a distinct, power-aware reaction with no shock mirroring.
     if _SHOCK_CUE_RE.search(low):
-        return "stern" if listener == "boss" else "shocked"
+        return "calm" if authority_listener else "curious"
     if _SMUG_CUE_RE.search(low):
-        return "confident" if listener == "boss" else "panicked"
-    if speaker_expr in ("shocked", "panicked", "worried", "scared", "nervous"):
-        return "smug" if listener == "boss" else "confident"
-    if speaker_expr in ("smug", "confident", "proud", "happy", "relieved"):
-        return "stern" if listener == "boss" else "shocked"
-    if speaker_expr in ("angry", "stern"):
-        return "skeptical" if listener == "boss" else "worried"
-    if listener == "boss":
+        return "skeptical" if authority_listener else "confident"
+    if se in ("stern", "serious"):
+        return "skeptical" if authority_listener else "worried"
+    if authority_listener:
         return "stern" if idx % 2 == 0 else "skeptical"
-    return "shocked" if idx % 3 == 0 else "curious"
+    return "curious"
+
+
+def _shot_char_expressions(actors: list[dict[str, Any]]) -> dict[str, str]:
+    """Per-character expression map for every visible actor in a shot (additive, backward
+    compatible). The renderer resolves these FIRST, so each face matches its own perspective.
+    """
+    out: dict[str, str] = {}
+    for act in actors or []:
+        if not isinstance(act, dict):
+            continue
+        cid = str(act.get("cast_id") or "").strip().lower()
+        expr = str(act.get("expression") or "").strip().lower()
+        if cid and expr:
+            out[cid] = expr
+    return out
 
 
 def _infer_beat_props(text: str, set_id: str) -> list[str]:
@@ -281,7 +331,11 @@ def _apply_director_variety(
             if cid == speaker or (speaker and speaker not in speaker_ids and ai == 0):
                 act["expression"] = speaker_expr
             else:
-                act["expression"] = _infer_reaction_expression(beat_text, cid, speaker_expr, i)
+                act["expression"] = _infer_reaction_expression(
+                    beat_text, cid, speaker_expr, i, speaker=speaker
+                )
+        # Perspective map travels with the shot; schema.py preserves it through validation.
+        sh["char_expressions"] = _shot_char_expressions(actors)
 
     if needs_narrator_in_cast:
         cast_list = raw.get("cast") if isinstance(raw.get("cast"), list) else []
@@ -803,7 +857,12 @@ def enrich_cinematography(blueprint: dict[str, Any], scenes: list[dict[str, Any]
                 if cur_expr in ("", "neutral", "deadpan"):
                     act["expression"] = speaker_expr
             else:
-                act["expression"] = _infer_reaction_expression(dialogue, cid, speaker_expr, i)
+                act["expression"] = _infer_reaction_expression(
+                    dialogue, cid, speaker_expr, i, speaker=speaker_id
+                )
+        # Perspective map is the final word on painted faces: one entry per visible character,
+        # resolved independently by the renderer, so listeners never mirror the speaker's shock.
+        shot["char_expressions"] = _shot_char_expressions(expr_actors)
         # Keep scene_direction.character_poses in sync — computeShotSceneState applies those
         # over the actor expression, so a stale pose must never revert a freshly inferred face.
         sd = shot.get("scene_direction")
@@ -1061,7 +1120,7 @@ STAGING RULES:
 
 ACTING RULES:
 11. NEVER default to `neutral` across the episode! Match expressive faces per beat (`shocked`/`panicked` on "Rival company?" / "kab?" / "arey ruko!" / zero-hike reveals, `smug`/`confident` when Boss offers 5% or Bunty drops the 40% rival offer / "good boy" / "discount", `angry`/`stern` on scolding / warnings / Law notices, `humble`/`calm`/`skeptical` on apologies and careful pushback, `happy`/`relieved` on wins, `curious`/`determined` on hooks & Laws). Keep `deadpan` and `neutral` to at most twice total in the whole episode.
-11b. REACTIONS ARE MANDATORY: in every two-shot, set a DISTINCT readable `expression` on the LISTENER too — they must visibly react to the speaker (e.g. Boss smug-offers 5% -> Bunty `shocked`; Bunty drops the 40% rival offer -> Boss `stern`; Boss scolds -> Bunty `worried`; a shocked line -> the other actor `confident`/`smug`). Never leave the non-speaking actor `neutral`.
+11b. REACTIONS ARE PERSPECTIVE-AWARE & MANDATORY: in every two-shot set a DISTINCT `expression` on the LISTENER based on THEIR OWN power position, never a mirror of the speaker: (a) Speaker panicked/shocked/angry and losing control ("Rival company?!", "Arey ruko Bunty!") -> the leverage-holding listener stays `calm`/`smug`, NEVER `shocked`; (b) Speaker smug/condescending with authority (Boss offering 5% / zero / "good boy") -> listener keeps a composed `calm`/`skeptical`/`humble` poker face, NOT wide-eyed `shocked`; (c) Speaker confident/smug dropping a twist or counter-offer (Bunty: "0%, 40% hike rival offer") -> listener (Boss) reacts `shocked`/`panicked`. Optionally mirror the final per-character faces into `char_expressions` (an object mapping cast id -> expression preset, one entry per visible actor); the renderer treats it as the highest-priority face source. Never leave the non-speaking actor `neutral`.
 12. Give each actor a fitting `action` per beat (`talk`, `point`, `wave`, `shock`, `idle`, `sit`; use `walk` on walking/street beats and `point` on Law/CTA callouts) and keep `facing` consistent with screen direction (`"right"` for left actor, `"left"` for right actor, `"camera"` for solo narrator/monologue).
 
 MOTION HUD BADGES (hud_badge):
@@ -1249,10 +1308,13 @@ DIRECTOR RULES:
 
 MANDATORY:
 1. Return ALL shots in the original order with the SAME `id` and the SAME `start_sec`/`end_sec`.
-2. Change only `camera_preset`, `actors` (anchor/expression/action/facing), `light`, `sfx`,
-   `impact_kick`, `flash_at_start`, `dof_blur_px`, `camera_roll_deg`, `foreground_prop`, `beat_note`.
+2. Change only `camera_preset`, `actors` (anchor/expression/action/facing), `char_expressions`,
+   `light`, `sfx`, `impact_kick`, `flash_at_start`, `dof_blur_px`, `camera_roll_deg`,
+   `foreground_prop`, `beat_note`.
 3. A pin like "move boss left" means pick a different anchor from that set's anchor list.
-   "change expression to shocked" means set that actor's `expression` to `shocked`.
+   "change expression to shocked" means set that actor's `expression` to `shocked` AND mirror it
+   in `char_expressions` for that cast id. Keep one `char_expressions` entry per visible actor:
+   listeners must reflect their own perspective (never mirror the speaker's shock).
    "switch camera to closeup_eyes" means set that shot's `camera_preset`.
 4. Never put two actors on one anchor in a shot; never reuse an anchor inside one shot.
 5. Return ONLY one JSON object: {{"shots": [...]}}.

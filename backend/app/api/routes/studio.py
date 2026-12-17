@@ -30,6 +30,7 @@ from ...engines.remotion_3d import renderer as remotion_renderer
 from ...engines.remotion_3d.schema import (
     ASSET_CATALOG,
     DEFAULT_OFFICE_MOOD,
+    resolve_office_mood_from_light,
     normalize_director_score,
     normalize_episode_aspect_ratio,
     normalize_office_mood,
@@ -1683,15 +1684,11 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
     # job's persisted mood is the lamp-lit "evening" default; "night" keeps the midnight room.
     # A directly chosen `office_mood` still wins over the derived value. Blueprints directed
     # without an explicit light keep their persisted mood (100% backward compatible).
-    derived_mood = ""
-    explicit_light = str(req.default_light or "").strip().lower()
-    if explicit_light in ASSET_CATALOG["lighting_presets"]:
-        derived_mood = "evening" if explicit_light == "night" else "day"
-    blueprint["office_mood"] = normalize_office_mood(
-        req.office_mood
-        if req.office_mood is not None
-        else (derived_mood or (job.get("blueprint") or {}).get("office_mood", DEFAULT_OFFICE_MOOD))
-    ) or DEFAULT_OFFICE_MOOD
+    blueprint["office_mood"] = resolve_office_mood_from_light(
+        default_light=req.default_light,
+        persisted_mood=(job.get("blueprint") or {}).get("office_mood", DEFAULT_OFFICE_MOOD),
+        requested_mood=req.office_mood,
+    )
     # Keep every office shot's stage_config.mood in sync with the resolved episode mood so a
     # re-render from the persisted blueprint is byte-identical to the original directed look.
     for shot in blueprint.get("shots") or []:

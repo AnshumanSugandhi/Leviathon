@@ -741,7 +741,9 @@ function dialFaceTexture(value: string, title: string, accent: string): THREE.Ca
   // Readout: value + caption auto-fit to a hard pixel width INSIDE the hub. The fit function
   // applies the same font it measures, so "DEADLINE" / "40% HIKE" scale down cleanly with no
   // "DEADLI" truncation and no text running over the bright wedge edge.
-  const hubMaxWidth = S * 0.35;
+  // ~14% tighter than the old 0.35S so 8-character labels ("DEADLINE", "40% HIKE") keep a full
+  // character of breathing room inside the hub instead of kissing/clipping the dark rim.
+  const hubMaxWidth = S * 0.3;
   const valueText = truncate(value, 14);
   const titleText = truncate(title, 16).toUpperCase();
   fitHubText(g, valueText, hubMaxWidth, HERO_PROP_FONT_MIN * 0.95, 16);

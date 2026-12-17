@@ -520,20 +520,41 @@ function dressOfficeInterior(root: THREE.Group, evening: boolean): void {
     officeBox(root, lam(null, evening ? "#f5a04a" : "#64748b"), 0.16, 0.05, 0.03, 9.6, 0.26 + d * 0.34, -5.6);
   }
 
-  // --- Wall clock (self-lit face so it stays readable in the evening dressing). ---
-  const clockBody = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 20), darkMat);
+  // --- Wall clock: cream SELF-LIT face behind a distinct dark bezel, with ticks/hands offset in
+  //     +z. The old dark cylinder cap sat almost flush with the dial and read as a flat black
+  //     disc in day light; the new stack reads crisply in day, golden and night dressing. ---
+  const clockX = -0.6;
+  const clockY = 4.6;
+  const clockZ = -6.06;
+  const bezelMat = lam(null, "#1e2632");
+  const clockInkMat = lam(null, "#161c25");
+  const clockBody = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.1, 32), bezelMat);
   clockBody.rotation.x = Math.PI / 2;
-  clockBody.position.set(-0.6, 4.6, -6.14);
+  clockBody.position.set(clockX, clockY, clockZ - 0.11);
   root.add(clockBody);
+  const clockRim = new THREE.Mesh(new THREE.TorusGeometry(0.395, 0.03, 8, 32), bezelMat);
+  clockRim.position.set(clockX, clockY, clockZ - 0.005);
+  root.add(clockRim);
   const clockFace = new THREE.Mesh(
-    new THREE.CircleGeometry(0.34, 20),
-    new THREE.MeshBasicMaterial({ color: untone("#f6efe2") }),
+    new THREE.CircleGeometry(0.36, 32),
+    new THREE.MeshBasicMaterial({ color: "#F4F1EA", toneMapped: false }),
   );
-  clockFace.position.set(-0.6, 4.6, -6.09);
+  clockFace.position.set(clockX, clockY, clockZ);
   clockFace.layers.set(NOINK);
   root.add(clockFace);
-  officeBox(root, darkMat, 0.03, 0.22, 0.01, -0.6, 4.68, -6.08);
-  officeBox(root, darkMat, 0.15, 0.03, 0.01, -0.53, 4.57, -6.08);
+  // 12 tick marks + two hands sit strictly in front of the cream face (+z) — no z-fighting.
+  for (let t = 0; t < 12; t++) {
+    const ang = (t / 12) * Math.PI * 2;
+    const tick = officeBox(
+      root, clockInkMat, 0.018, 0.07, 0.012,
+      clockX + Math.sin(ang) * 0.29, clockY + Math.cos(ang) * 0.29, clockZ + 0.016,
+    );
+    tick.rotation.z = -ang;
+  }
+  const hourHand = officeBox(root, clockInkMat, 0.028, 0.17, 0.014, clockX + 0.04, clockY + 0.055, clockZ + 0.026);
+  hourHand.rotation.z = -0.55;
+  const minuteHand = officeBox(root, clockInkMat, 0.02, 0.25, 0.014, clockX - 0.07, clockY + 0.07, clockZ + 0.03);
+  minuteHand.rotation.z = 0.85;
 
   // --- Framed minimalist wall art (back wall + right side wall). ---
   const artSpecs: Array<[number, number, number, number, string]> = [

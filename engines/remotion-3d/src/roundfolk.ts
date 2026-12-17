@@ -854,7 +854,9 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
     legGroups.push({ group: legGroup, side });
 
     const leg = noink(new THREE.Mesh(legGeo, pantsMat));
-    leg.position.y = -0.22;
+    // Dark trouser/hip capsule sat flush at z=0 and poked through the rounded bottom-front of
+    // the shirt on front-facing shots; inset 0.035 in -z so the shirt hem always reads clean.
+    leg.position.set(0, -0.22, -0.035);
     leg.castShadow = true;
     leg.receiveShadow = true;
     legGroup.add(leg);

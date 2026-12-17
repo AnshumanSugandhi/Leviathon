@@ -311,23 +311,47 @@ export const ShotDirectorStrip: React.FC<ShotDirectorStripProps> = ({
                         ))}
                       </select>
                     </div>
-                    {shot.actors?.[0] && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 140 }}>
-                        <label className="tiny">Expression (lead actor)</label>
-                        <select
-                          value={shot.actors[0].expression || "neutral"}
-                          onChange={(e) => onUpdateShotActor(sIdx, 0, { expression: e.target.value })}
-                          style={{ padding: "6px 10px", fontSize: 13, borderRadius: 6, border: "1px solid var(--line)", background: "var(--bg)", color: "var(--fg)", minWidth: 160 }}
-                        >
-                          {EXPRESSION_OPTIONS.map((expr) => (
-                            <option key={expr} value={expr}>
-                              {expr.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
                   </div>
+
+                  {/* Per-character expressions — each visible character tuned independently */}
+                  {(shot.actors?.length || 0) > 0 && (
+                    <div className="row" style={{ gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+                      {shot.actors.map((actor, aIdx) => {
+                        const cid = actor.cast_id;
+                        const member = blueprint.cast?.find(
+                          (c) => String(c.id || "").toLowerCase() === String(cid || "").toLowerCase(),
+                        );
+                        const label = String(member?.name || cid || aIdx + 1)
+                          .replace(/[_-]+/g, " ")
+                          .replace(/\b\w/g, (l) => l.toUpperCase());
+                        const explicit = Object.entries(shot.char_expressions || {}).find(
+                          ([k]) => String(k).toLowerCase() === String(cid).toLowerCase(),
+                        )?.[1];
+                        const value = explicit || actor.expression || "neutral";
+                        return (
+                          <div key={`${shot.id || sIdx}-expr-${aIdx}`} style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 150 }}>
+                            <label className="tiny">{label}</label>
+                            <select
+                              value={value}
+                              onChange={(e) => onUpdateShot(sIdx, {
+                                char_expressions: {
+                                  ...(shot.char_expressions || {}),
+                                  [cid]: e.target.value,
+                                },
+                              })}
+                              style={{ padding: "6px 10px", fontSize: 13, borderRadius: 6, border: "1px solid var(--line)", background: "var(--bg)", color: "var(--fg)", minWidth: 160 }}
+                            >
+                              {EXPRESSION_OPTIONS.map((expr) => (
+                                <option key={expr} value={expr}>
+                                  {expr.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Hero Prop row */}
                   <div className="row-between" style={{ flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>

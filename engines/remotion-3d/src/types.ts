@@ -215,6 +215,12 @@ export interface ShotSpec {
   props?: string[];
   crowd_mode: string;
   actors: ShotActor[];
+  /**
+   * Optional per-character expression map, keyed by cast id (or character name). Each visible
+   * character resolves their face from this map FIRST, independently of the speaker/listener
+   * fields. Additive: blueprints without it render exactly as before.
+   */
+  char_expressions?: Record<string, string>;
   sfx: string[];
   beat_note: string;
   hud_badge?: HudBadge | null;

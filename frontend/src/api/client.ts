@@ -265,6 +265,8 @@ export interface BlueprintShot {
   speaker_role?: SpeakerRole;
   set_sign_text?: string;
   actors: BlueprintActor[];
+  /** Optional per-character expression map (cast id/name -> preset). Wins over actor.expression. */
+  char_expressions?: Record<string, string>;
   sfx?: string[];
   beat_note?: string;
   /** Per-shot kinetic on-screen headline (renders even on silent shots with 0 words). */
