@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { EnginePreviewCard, type EngineMeta } from "./EnginePreviewCard";
+import { ShotDirectorStrip } from "./ShotDirectorStrip";
+import { OverlayLayerPanel } from "./OverlayLayerPanel";
 import {
   api,
   type ActiveChannel,
@@ -17,6 +19,7 @@ import {
   type DirectorScore,
   type EpisodeBlueprint,
   type FarmSnapshot,
+  type FxConfig,
   type HookOption,
   type HumanizeResult,
   type ScoredHook,
@@ -30,6 +33,7 @@ import {
   type SkillItem,
   type StoryboardScene,
   type StudioJob,
+  type TopCardConfig,
   type VisualRenderMode,
   type VoiceoverScene,
 } from "../api/client";
@@ -127,6 +131,26 @@ const DEFAULT_CAPTION: CaptionConfig = {
   wordsPerLine: 3,
   uppercase: true,
   outlineWidth: 4,
+};
+
+/** Mirrors engines/remotion-3d/src/types.ts DEFAULT_FX_CONFIG. */
+const DEFAULT_FX_CONFIG: FxConfig = {
+  vignette: true,
+  filmGrain: true,
+  zoomPunch: true,
+  flashOnCuts: true,
+  impactShake: true,
+  showHudBadges: true,
+  showStyleOverlay: true,
+  showVisualInserts: true,
+};
+
+/** Mirrors engines/remotion-3d/src/types.ts DEFAULT_TOP_CARD_CONFIG. */
+const DEFAULT_TOP_CARD_CONFIG: TopCardConfig = {
+  enabled: true,
+  topPct: 9,
+  widthPct: 88,
+  opacity: 1.0,
 };
 
 const CAPTION_STYLES: Array<{ id: CaptionStyle; name: string; hint: string }> = [
@@ -866,6 +890,8 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [strictGpu, setStrictGpu] = useState(false);
   const [videoBust, setVideoBust] = useState(() => Date.now());
   const [caption, setCaption] = useState<CaptionConfig>({ ...DEFAULT_CAPTION });
+  const [fxConfig, setFxConfig] = useState<FxConfig>({ ...DEFAULT_FX_CONFIG });
+  const [topCardConfig, setTopCardConfig] = useState<TopCardConfig>({ ...DEFAULT_TOP_CARD_CONFIG });
   const [layer3Mode, setLayer3Mode] = useState<"standard" | "stitcher">("standard");
   const [externalClips, setExternalClips] = useState<Array<JobClipInfo & { localId: string }>>([]);
   const [stitchWatermarkCrop, setStitchWatermarkCrop] = useState(true);
@@ -1655,6 +1681,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       script: scenes.length > 0 ? { title: scriptTitle || topic, thumbnail_text: thumbnailText, scenes } : undefined,
       notes,
       caption_config: caption,
+      fx_config: fxConfig,
+      top_card_config: topCardConfig,
       run: false,
     });
     setStudioJobId(job.id);
@@ -1680,6 +1708,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       script: scenes.length > 0 ? { title: scriptTitle || topic || fallbackTitle, thumbnail_text: thumbnailText, scenes } : undefined,
       notes,
       caption_config: caption,
+      fx_config: fxConfig,
+      top_card_config: topCardConfig,
       run: false,
     });
     setStudioJobId(job.id);
@@ -2915,6 +2945,8 @@ export const StudioWorkspace: React.FC<Props> = ({
         visual_render_mode: visualRenderMode,
         strict_gpu: showRemoteGpu ? strictGpu : undefined,
         caption_config: caption,
+        fx_config: fxConfig,
+        top_card_config: topCardConfig,
       });
       if (res.blueprint) setBlueprint(res.blueprint);
       setBlueprintDirty(false);
@@ -2960,6 +2992,8 @@ export const StudioWorkspace: React.FC<Props> = ({
         aspect_ratio: aspectRatio,
         visual_render_mode: visualRenderMode,
         caption_config: caption,
+        fx_config: fxConfig,
+        top_card_config: topCardConfig,
       });
       void refreshFarm();
       notify(`Queued on ${res.item.worker_id} — keep working, watch it in the Render Farm.`, "ok");
@@ -2992,6 +3026,8 @@ export const StudioWorkspace: React.FC<Props> = ({
         visual_render_mode: visualRenderMode,
         strict_gpu: showRemoteGpu ? strictGpu : undefined,
         caption_config: caption,
+        fx_config: fxConfig,
+        top_card_config: topCardConfig,
         use_remote: useRemote,
         lane: useRemote === true ? "colab" : useRemote === false ? "local" : undefined,
         episode_title: scriptTitle || topic || undefined,
@@ -3408,6 +3444,8 @@ export const StudioWorkspace: React.FC<Props> = ({
           script: payloadScript,
           notes,
           caption_config: caption,
+          fx_config: fxConfig,
+          top_card_config: topCardConfig,
         });
         onLaunched(job);
         notify(`Running all 5 layers for "${job.title}" (${quality.toUpperCase()}).`, "ok");
@@ -3429,6 +3467,8 @@ export const StudioWorkspace: React.FC<Props> = ({
           script: payloadScript,
           notes,
           caption_config: caption,
+          fx_config: fxConfig,
+          top_card_config: topCardConfig,
           run: true,
         });
         setStudioJobId(job.id);
@@ -5651,6 +5691,25 @@ export const StudioWorkspace: React.FC<Props> = ({
               )}
             </Card>
 
+            {/* ShotDirectorStrip: per-shot Set/Mood/Camera/Light/Facing/HeroProp + TopCard overrides */}
+            {!is2dMode && blueprint && (
+              <ShotDirectorStrip
+                blueprint={blueprint}
+                catalog={catalog}
+                selectedShotIdx={selectedShotIdx}
+                onSelectShot={setSelectedShotIdx}
+                onUpdateShot={updateShot}
+                onUpdateShotActor={updateShotActor}
+                onUpdateShotHeroProp={(shotIdx, heroProp) => updateShot(shotIdx, { hero_prop: heroProp })}
+                onUpdateShotTopCard={(shotIdx, topCard) => {
+                  const patch = topCard.enabled
+                    ? { ui_card: { variant: "law" as const, badge: topCard.badge || "LIVE", title: topCard.title, subtitle: topCard.subtitle, body: "", accent: "#facc15" } }
+                    : { ui_card: null };
+                  persistShotPatch(shotIdx, patch);
+                }}
+              />
+            )}
+
             {/* Rendered MP4 Output Card (shown compactly once rendered) */}
             {(outputVideoUrl) || isRunning ? (
               <Card
@@ -5870,6 +5929,19 @@ export const StudioWorkspace: React.FC<Props> = ({
                 Queue Render · Farm {farmSummary(farmSnapshot).label.replace("Farm: ", "")}
               </Btn>
             </Card>
+
+            {/* OverlayLayerPanel: global TopCard / Captions / FX & HUD controls */}
+            {!is2dMode && (
+              <OverlayLayerPanel
+                caption={caption}
+                onCaptionChange={(patch: Partial<CaptionConfig>) => setCaption((c) => ({ ...c, ...patch }))}
+                fxConfig={fxConfig}
+                onFxConfigChange={(patch: Partial<FxConfig>) => setFxConfig((c) => ({ ...c, ...patch }))}
+                topCardConfig={topCardConfig}
+                onTopCardConfigChange={(patch: Partial<TopCardConfig>) => setTopCardConfig((c) => ({ ...c, ...patch }))}
+              />
+            )}
+
           </div>
         </div>
         )}

@@ -248,6 +248,7 @@ export interface BlueprintShot {
   set_id?: string;
   light: string;
   camera_preset: string;
+  camera_move?: string;
   camera_roll_deg?: number;
   dof_blur_px?: number;
   xfade?: boolean;
@@ -280,6 +281,12 @@ export interface BlueprintShot {
   text?: string;
   /** 2D Frames mode: backend-stamped still path for this shot ("jobs/{jobId}/frames/..."). */
   frame_src?: string | null;
+  /** Sprint 1: top-half floating proof card (chat / email / law). Renders in the upper third of 9:16. */
+  ui_card?: { variant: "chat" | "email" | "law"; badge?: string; title?: string; subtitle?: string; body?: string; accent?: string } | null;
+  /** Sprint 2: parametric canvas-textured 3D hero prop rendered as a mid-foreground 3D object. */
+  hero_prop?: { type: string; title?: string; value?: string; subtitle?: string; accent?: string; progress?: number; count?: number; position?: [number, number, number]; scale?: number } | null;
+  /** Sprint 3: optional modular stage archetype config (reskinnable room, transit strip, iso minimap, metaphor void). */
+  stage_config?: { archetype: string; palette?: string; accent?: string; wall_text?: string; speed?: number; mood?: "day" | "evening" } | null;
 }
 
 export type VisualInsertType = "whatsapp_chat" | "notification" | "checklist_card" | "law_card";
