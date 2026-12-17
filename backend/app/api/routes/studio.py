@@ -213,6 +213,8 @@ class RunJobRequest(BaseModel):
     script: dict[str, Any] | None = None
     notes: str | None = None
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
+    fx_config: dict[str, Any] | None = None  # Layer 03 FX style, burned at render time
+    top_card_config: dict[str, Any] | None = None  # Layer 03 top card overlay config
     strict_gpu: bool | None = None  # fail fast on GPU errors instead of silently rendering on CPU
     script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
     cta_template: str | None = None
@@ -229,6 +231,9 @@ class Layer3DirectRequest(BaseModel):
     # MP3: office Day/Evening dressing chosen in Layer 03. Persisted on the job so a re-direct
     # (which regenerates the blueprint) keeps the lamp-lit / sunlit look the user picked.
     office_mood: str | None = None
+    caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
+    fx_config: dict[str, Any] | None = None  # Layer 03 FX style, burned at render time
+    top_card_config: dict[str, Any] | None = None  # Layer 03 top card overlay config
 
 
 class SaveDirectorScoreRequest(BaseModel):
@@ -262,6 +267,8 @@ class Layer3RenderRequest(BaseModel):
     quality: str = "hd"
     render_mode: str = "auto"  # auto | local | colab | kaggle
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
+    fx_config: dict[str, Any] | None = None  # Layer 03 FX style, burned at render time
+    top_card_config: dict[str, Any] | None = None  # Layer 03 top card overlay config
     force: bool = False
     strict_gpu: bool | None = None  # fail fast on GPU errors instead of falling back to local CPU
 
@@ -345,6 +352,8 @@ class CreateJobRequest(BaseModel):
     script: dict[str, Any] | None = None
     notes: str = ""
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
+    fx_config: dict[str, Any] | None = None  # Layer 03 FX style, burned at render time
+    top_card_config: dict[str, Any] | None = None  # Layer 03 top card overlay config
     strict_gpu: bool | None = None  # fail fast on GPU errors instead of silently rendering on CPU
     script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
     cta_template: str | None = None
@@ -996,6 +1005,13 @@ def api_create_job(req: CreateJobRequest):
     _store_aspect(options, _aspect_from(req))
     if req.visual_render_mode:
         options["visual_render_mode"] = normalize_visual_render_mode(req.visual_render_mode, channel_id=req.channel_id)
+    # Persist Phase B config fields
+    if req.caption_config is not None:
+        options["caption_config"] = req.caption_config
+    if req.fx_config is not None:
+        options["fx_config"] = req.fx_config
+    if req.top_card_config is not None:
+        options["top_card_config"] = req.top_card_config
     if not req.run:
         # Draft-only: create the job record (storyboard can be saved via /api/script with job_id)
         # without submitting anything to the render pool.
@@ -1059,6 +1075,12 @@ def api_run_job(job_id: str, req: RunJobRequest):
     if req.caption_config is not None:
         o["caption_config"] = req.caption_config
         job["options"]["caption_config"] = req.caption_config
+    if req.fx_config is not None:
+        o["fx_config"] = req.fx_config
+        job["options"]["fx_config"] = req.fx_config
+    if req.top_card_config is not None:
+        o["top_card_config"] = req.top_card_config
+        job["options"]["top_card_config"] = req.top_card_config
     if req.strict_gpu is not None:
         o["strict_gpu"] = req.strict_gpu
     if req.script_style is not None:
@@ -1659,11 +1681,11 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
     # MP3: the director regenerates the blueprint, so re-stamp the Layer-03 office mood here.
     # An explicit request value wins; otherwise keep whatever the job already had.
     blueprint["office_mood"] = normalize_office_mood(
-        req.office_mood if req.office_mood else job.get("blueprint", {}).get("office_mood")
+        req.office_mood if req.office_mood is not None else (job.get("blueprint") or {}).get("office_mood", DEFAULT_OFFICE_MOOD)
     ) or DEFAULT_OFFICE_MOOD
     job["office_mood"] = blueprint["office_mood"]
     job["options"]["office_mood"] = blueprint["office_mood"]
-    job["layers"]["visuals"].update(status="done", model=blueprint.get("_meta", {}).get("model"), visual_render_mode=vrm)
+    job["layers"]["visuals"].update(status="done", model=(blueprint.get("_meta") or {}).get("model"), visual_render_mode=vrm)
     job["blueprint"] = blueprint
     if blueprint.get("director_score"):
         job["director_score"] = blueprint["director_score"]
@@ -1677,7 +1699,7 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
         "shots": blueprint.get("shots", []),
         "set_id": blueprint.get("set_id"),
         "total_frames": blueprint.get("total_frames"),
-        "meta": blueprint.get("_meta", {}),
+        "meta": blueprint.get("_meta") or {},
         "catalog": ASSET_CATALOG,
     }
 
@@ -1723,6 +1745,12 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
     if req.caption_config is not None:
         # Persist the Layer 03 caption choice so a later "Run All" / re-render keeps it.
         job["options"]["caption_config"] = req.caption_config
+    if req.fx_config is not None:
+        # Persist the Layer 03 FX choice so a later "Run All" / re-render keeps it.
+        job["options"]["fx_config"] = req.fx_config
+    if req.top_card_config is not None:
+        # Persist the Layer 03 top card choice so a later "Run All" / re-render keeps it.
+        job["options"]["top_card_config"] = req.top_card_config
     if req.strict_gpu is not None:
         # Persist so a later pipeline-run / rerender keeps the same fail-fast behavior.
         job["options"]["strict_gpu"] = req.strict_gpu
@@ -1730,7 +1758,8 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
     job["render_mode"] = vrm
     job["options"]["visual_render_mode"] = vrm
     caption_config = job["options"].get("caption_config") or None
-
+    fx_config = job["options"].get("fx_config") or None
+    top_card_config = job["options"].get("top_card_config") or None
     words_file = jdir / "words.json"
     words: list[dict[str, Any]] = []
     if words_file.is_file():
@@ -1798,6 +1827,8 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
             voiceovers=voiceovers,
             aligner=str(job["layers"]["voice"].get("engine") or "custom-vo"),
             caption_config=caption_config,
+            fx_config=fx_config,
+            top_card_config=top_card_config,
             strict_gpu=req.strict_gpu,
             aspect_ratio=aspect,
             visual_render_mode=vrm,
@@ -1850,6 +1881,8 @@ class FarmEnqueueRequest(BaseModel):
     aspect_ratio: str | None = None
     visual_render_mode: str | None = None
     caption_config: dict[str, Any] | None = None
+    fx_config: dict[str, Any] | None = None
+    top_card_config: dict[str, Any] | None = None
 
 
 # --------------------------------------------------------------------------------------------
@@ -1902,6 +1935,10 @@ def api_farm_enqueue(req: FarmEnqueueRequest):
             jdir = Path(job["dir"])
             if req.caption_config is not None:
                 job.setdefault("options", {})["caption_config"] = req.caption_config
+            if req.fx_config is not None:
+                job.setdefault("options", {})["fx_config"] = req.fx_config
+            if req.top_card_config is not None:
+                job.setdefault("options", {})["top_card_config"] = req.top_card_config
             aspect = _aspect_from(req, fallback=_job_aspect(job))
             _store_aspect(job["options"], aspect)
             if req.episode is not None:
@@ -1976,6 +2013,8 @@ class RenderQueueEnqueueRequest(BaseModel):
     quality: str = "hd"
     render_mode: str = "auto"  # auto | local | colab | kaggle
     caption_config: dict[str, Any] | None = None
+    fx_config: dict[str, Any] | None = None
+    top_card_config: dict[str, Any] | None = None
     force: bool = False
     strict_gpu: bool | None = None
     scale: float | None = None
@@ -2052,6 +2091,10 @@ def api_enqueue_render_queue(req: RenderQueueEnqueueRequest):
         options = job.setdefault("options", {})
         if req.caption_config is not None:
             options["caption_config"] = req.caption_config
+        if req.fx_config is not None:
+            options["fx_config"] = req.fx_config
+        if req.top_card_config is not None:
+            options["top_card_config"] = req.top_card_config
         if req.strict_gpu is not None:
             options["strict_gpu"] = req.strict_gpu
         aspect = _aspect_from(req, fallback=_job_aspect(job))
@@ -2769,7 +2812,7 @@ def api_render_still(req: RenderStillRequest):
             except Exception:
                 words = []
         if caption_config is None:
-            caption_config = job.get("options", {}).get("caption_config")
+            caption_config = (job.get("options") or {}).get("caption_config")
 
         shots = blueprint["shots"]
         s_idx = max(0, min(len(shots) - 1, int(req.shot_index or 0)))

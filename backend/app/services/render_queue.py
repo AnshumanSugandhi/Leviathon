@@ -709,7 +709,7 @@ class RenderFarmManager:
             if probed_dur > 0.0:
                 blueprint = remotion_renderer.sync_episode_to_voiceovers(
                     blueprint, list(voiceovers or []), probed_dur,
-                    aligner=str((job.get("layers") or {}).get("voice", {}).get("engine") or "custom-vo")
+                    aligner=str(((job.get("layers") or {}).get("voice") or {}).get("engine") or "custom-vo")
                     if isinstance((job.get("layers") or {}).get("voice"), dict) else "custom-vo",
                 )
                 frames_total = int(blueprint.get("total_frames") or frames_total)

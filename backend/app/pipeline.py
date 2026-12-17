@@ -173,6 +173,8 @@ def run_pipeline(job: dict[str, Any]) -> None:
             on_progress=lambda f: _update(progress=LAYER3_START + LAYER3_SPAN * f),
             on_stage=lambda s: _update(stage=f"Layer 3 - {s}"),
             caption_config=o.get("caption_config") or None,
+            top_card_config=o.get("top_card_config") or None,
+            fx_config=o.get("fx_config") or None,
             snap_to_beat=bool(o.get("snap_to_beat", False)),
             add_sfx=bool(o.get("procedural_sfx", True)),
             bgm_path=str(o.get("bgm_path") or ""),

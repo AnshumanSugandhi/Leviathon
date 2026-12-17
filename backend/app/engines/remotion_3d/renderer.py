@@ -850,6 +850,7 @@ def _write_props(
     reset_style: bool = False,
     caption_config: dict[str, Any] | None = None,
     top_card_config: dict[str, Any] | None = None,
+    fx_config: dict[str, Any] | None = None,
     add_sfx: bool = True,
     bgm: bool = True,
     bgm_wav: Path | None = None,
@@ -897,6 +898,8 @@ def _write_props(
         caption = {**caption, **{k: v for k, v in caption_config.items() if v is not None}}
     if isinstance(top_card_config, dict) and top_card_config:
         top_card = {**top_card, **{k: v for k, v in top_card_config.items() if v is not None}}
+    if isinstance(fx_config, dict) and fx_config:
+        fx = {**fx, **{k: v for k, v in fx_config.items() if v is not None}}
     # Re-attach the Layer-01 Roman line to shots that lost it, so the caption track (and any
     # later re-sync / reprobe) is rebuilt from the full spoken line instead of Whisper's partial
     # transcript. Without this, `dialogue`-less director blueprints render whatever Whisper heard.
@@ -1226,6 +1229,8 @@ def render_blueprint(
     voiceovers: list[dict[str, Any]] | None = None,
     aligner: str = "custom-vo",
     caption_config: dict[str, Any] | None = None,
+    top_card_config: dict[str, Any] | None = None,
+    fx_config: dict[str, Any] | None = None,
     snap_to_beat: bool = False,
     add_sfx: bool = True,
     bgm_path: str = "",
@@ -1262,7 +1267,8 @@ def render_blueprint(
     )
     _write_props(
         blueprint, words, job_dir, master_wav=master_wav, reset_style=False,
-        caption_config=caption_config, top_card_config=top_card_config, add_sfx=add_sfx, bgm=True, bgm_wav=bgm_wav,
+        caption_config=caption_config, top_card_config=top_card_config, fx_config=fx_config,
+        add_sfx=add_sfx, bgm=True, bgm_wav=bgm_wav,
         aspect_ratio=aspect_ratio, visual_render_mode=visual_render_mode,
     )
     return render_from_props(
@@ -1483,6 +1489,7 @@ def render_episode(
     aligner: str = "custom-vo",
     caption_config: dict[str, Any] | None = None,
     top_card_config: dict[str, Any] | None = None,
+    fx_config: dict[str, Any] | None = None,
     snap_to_beat: bool = False,
     add_sfx: bool = True,
     bgm_path: str = "",
@@ -1555,6 +1562,7 @@ def render_episode(
         reset_style=True,
         caption_config=caption_config,
         top_card_config=top_card_config,
+        fx_config=fx_config,
         add_sfx=add_sfx,
         bgm=True,
         bgm_wav=bgm_wav,
