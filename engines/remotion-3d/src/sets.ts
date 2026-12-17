@@ -533,11 +533,17 @@ function dressOfficeInterior(root: THREE.Group, evening: boolean): void {
   clockBody.position.set(clockX, clockY, clockZ - 0.11);
   root.add(clockBody);
   const clockRim = new THREE.Mesh(new THREE.TorusGeometry(0.395, 0.03, 8, 32), bezelMat);
-  clockRim.position.set(clockX, clockY, clockZ - 0.005);
+  // Keep the whole torus (incl. its tube's front half) BEHIND the face plane: no bezel can cover
+  // the cream dial from any camera angle.
+  clockRim.position.set(clockX, clockY, clockZ - 0.08);
   root.add(clockRim);
   const clockFace = new THREE.Mesh(
     new THREE.CircleGeometry(0.36, 32),
-    new THREE.MeshBasicMaterial({ color: "#F4F1EA", toneMapped: false }),
+    new THREE.MeshBasicMaterial({
+      color: "#F4F1EA",
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    }),
   );
   clockFace.position.set(clockX, clockY, clockZ);
   clockFace.layers.set(NOINK);

@@ -384,20 +384,48 @@ function dressOfficeRoom(group: THREE.Group, pal: PaletteEntry, evening: boolean
     addBox(group, accentMat, 0.16, 0.05, 0.03, 7.9, 0.26 + d * 0.34, -5.6);
   }
 
-  // --- Wall clock (self-lit face so it reads in the evening dressing). ---
-  const clock = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.09, 24), darkMat);
+  // --- Wall clock: cream self-lit face strictly IN FRONT of the dark backing/bezel, with dark
+  //     ticks/hands strictly in front of the face. The old face sat 0.005 in front of the dark
+  //     cylinder cap (z-fighting) and used a single-sided MeshBasic with no DoubleSide, so it read
+  //     as a solid black disc in office stage shots. DoubleSide + toneMapped:false keeps the dial
+  //     crisp and unshaded in day, golden and evening dressings from any camera angle. ---
+  const clockX = -0.5;
+  const clockY = 4.8;
+  const clockZ = -6.06;
+  const clockInkMat = lam("#161c25");
+  const clock = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.1, 32), darkMat);
   clock.rotation.x = Math.PI / 2;
-  clock.position.set(-0.5, 4.8, -6.14);
+  // Front cap of the 0.1-deep cylinder sits at clockZ - 0.06; the dial is 0.06 in front of it.
+  clock.position.set(clockX, clockY, clockZ - 0.11);
   group.add(clock);
+  const clockRim = new THREE.Mesh(new THREE.TorusGeometry(0.395, 0.03, 8, 32), darkMat);
+  // Whole torus (incl. its tube's front half) stays behind the face plane — no bezel occlusion.
+  clockRim.position.set(clockX, clockY, clockZ - 0.08);
+  group.add(clockRim);
   const clockFace = new THREE.Mesh(
-    new THREE.CircleGeometry(0.36, 24),
-    basic(evening ? "#f6efe2" : "#fbfaf6"),
+    new THREE.CircleGeometry(0.36, 32),
+    new THREE.MeshBasicMaterial({
+      color: "#F4F1EA",
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    }),
   );
-  clockFace.position.set(-0.5, 4.8, -6.09);
+  clockFace.position.set(clockX, clockY, clockZ);
   clockFace.layers.set(1);
   group.add(clockFace);
-  addBox(group, darkMat, 0.03, 0.24, 0.01, -0.5, 4.9, -6.08);
-  addBox(group, darkMat, 0.16, 0.03, 0.01, -0.43, 4.76, -6.08);
+  // 12 tick marks + two hands sit strictly in front of the cream face (+z) — no z-fighting.
+  for (let t = 0; t < 12; t++) {
+    const ang = (t / 12) * Math.PI * 2;
+    const tick = addBox(
+      group, clockInkMat, 0.018, 0.07, 0.012,
+      clockX + Math.sin(ang) * 0.29, clockY + Math.cos(ang) * 0.29, clockZ + 0.016,
+    );
+    tick.rotation.z = -ang;
+  }
+  const hourHand = addBox(group, clockInkMat, 0.028, 0.17, 0.014, clockX + 0.04, clockY + 0.055, clockZ + 0.026);
+  hourHand.rotation.z = -0.55;
+  const minuteHand = addBox(group, clockInkMat, 0.02, 0.25, 0.014, clockX - 0.07, clockY + 0.07, clockZ + 0.03);
+  minuteHand.rotation.z = 0.85;
 
   // --- Framed minimalist wall art. ---
   const artSpecs: Array<[number, number, number, number, string]> = [
