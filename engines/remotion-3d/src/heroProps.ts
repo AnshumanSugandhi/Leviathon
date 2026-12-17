@@ -85,6 +85,33 @@ function fitText(
   return px;
 }
 
+/**
+ * The clock-pie hub is only ~0.4 of the 512px canvas wide, so its centre label needs type well
+ * below the 48px hero-face floor. `boldFont()` clamps at HERO_PROP_FONT_MIN, which made the old
+ * readout fit loop shrink the numeric size while the actual font stayed 48px — short labels
+ * like "DEADLINE" overflowed the inner ring and clipped to "DEADLI". This variant honours small
+ * sizes so the text is measured AND drawn at the fitted size, with zero edge clipping.
+ */
+function hubFont(px: number): string {
+  return `bold ${Math.max(12, Math.round(px))}px ${FONT_STACK}`;
+}
+
+function fitHubText(
+  g: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  size: number,
+  minSize = 14,
+): number {
+  let px = Math.max(minSize, size);
+  g.font = hubFont(px);
+  while (px > minSize && g.measureText(text).width > maxWidth) {
+    px -= 1;
+    g.font = hubFont(px);
+  }
+  return px;
+}
+
 /** Crisp text on any resolution (hero props are read on a phone, so mipmaps blur them away). */
 function canvasTexture(cv: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(cv);
@@ -699,24 +726,30 @@ function dialFaceTexture(value: string, title: string, accent: string): THREE.Ca
     g.fillText(text, cx + dx * S * 0.31, cy + dy * S * 0.31);
   }
 
-  // Dark hub behind the readout so the value has contrast over the accent wedge.
+  // Dark hub behind the readout so the value has contrast over the accent wedge. Radius 0.215
+  // keeps the hub inside the wedge's 0.30 inner ring while leaving room for a short label.
   g.fillStyle = "#0f172a";
   g.beginPath();
-  g.arc(cx, cy, S * 0.19, 0, Math.PI * 2);
+  g.arc(cx, cy, S * 0.215, 0, Math.PI * 2);
   g.fill();
   g.strokeStyle = accent;
   g.lineWidth = S * 0.016;
   g.beginPath();
-  g.arc(cx, cy, S * 0.19, 0, Math.PI * 2);
+  g.arc(cx, cy, S * 0.215, 0, Math.PI * 2);
   g.stroke();
 
-  // Readout: big value + caption, both inside the hub.
-  fitText(g, value, S * 0.32, HERO_PROP_FONT_MIN * 1.15, HERO_PROP_FONT_MIN * 0.7);
+  // Readout: value + caption auto-fit to a hard pixel width INSIDE the hub. The fit function
+  // applies the same font it measures, so "DEADLINE" / "40% HIKE" scale down cleanly with no
+  // "DEADLI" truncation and no text running over the bright wedge edge.
+  const hubMaxWidth = S * 0.35;
+  const valueText = truncate(value, 14);
+  const titleText = truncate(title, 16).toUpperCase();
+  fitHubText(g, valueText, hubMaxWidth, HERO_PROP_FONT_MIN * 0.95, 16);
   g.fillStyle = "#ffffff";
-  g.fillText(truncate(value, 10), cx, cy - S * 0.035);
-  g.font = boldFont(HERO_PROP_FONT_MIN * 0.72);
+  g.fillText(valueText, cx, cy - S * 0.038);
+  fitHubText(g, titleText, hubMaxWidth, HERO_PROP_FONT_MIN * 0.62, 14);
   g.fillStyle = accent;
-  g.fillText(truncate(title, 12).toUpperCase(), cx, cy + S * 0.075);
+  g.fillText(titleText, cx, cy + S * 0.072);
 
   return canvasTexture(cv);
 }
@@ -732,8 +765,9 @@ export function buildClockPie(spec: HeroPropSpec): HeroProp {
 
   const accent = spec.accent || ACCENT_DEFAULT;
   const progress = clampv(spec.progress ?? 0, 0, 1);
-  const title = truncate(spec.title, 12);
-  const value = truncate(spec.value, 10);
+  // Hold the full short label ("DEADLINE", "40% HIKE") — dialFaceTexture auto-fits it to the hub.
+  const title = truncate(spec.title, 16);
+  const value = truncate(spec.value, 14);
 
   // Dial face: self-lit printed plate (bezel ring, ticks, numerals, hub, readout).
   const faceTex = dialFaceTexture(value, title, accent);

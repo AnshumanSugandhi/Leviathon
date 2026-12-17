@@ -58,6 +58,13 @@ const FACING_OPTIONS = [
   "profile_right",
 ] as const;
 
+// Expression presets understood by both the director and the 3D face rig (roundfolk.ts).
+const EXPRESSION_OPTIONS = [
+  "neutral", "smug", "confident", "shocked", "panicked", "angry", "stern",
+  "worried", "skeptical", "humble", "calm", "happy", "relieved", "proud",
+  "curious", "determined",
+] as const;
+
 interface ShotDirectorStripProps {
   blueprint: EpisodeBlueprint | null;
   catalog: AssetCatalog;
@@ -304,6 +311,22 @@ export const ShotDirectorStrip: React.FC<ShotDirectorStripProps> = ({
                         ))}
                       </select>
                     </div>
+                    {shot.actors?.[0] && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 140 }}>
+                        <label className="tiny">Expression (lead actor)</label>
+                        <select
+                          value={shot.actors[0].expression || "neutral"}
+                          onChange={(e) => onUpdateShotActor(sIdx, 0, { expression: e.target.value })}
+                          style={{ padding: "6px 10px", fontSize: 13, borderRadius: 6, border: "1px solid var(--line)", background: "var(--bg)", color: "var(--fg)", minWidth: 160 }}
+                        >
+                          {EXPRESSION_OPTIONS.map((expr) => (
+                            <option key={expr} value={expr}>
+                              {expr.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase())}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
 
                   {/* Hero Prop row */}

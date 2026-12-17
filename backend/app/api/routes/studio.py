@@ -1678,11 +1678,28 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
         raise HTTPException(500, str(e)) from e
 
     blueprint["visual_render_mode"] = vrm
-    # MP3: the director regenerates the blueprint, so re-stamp the Layer-03 office mood here.
-    # An explicit request value wins; otherwise keep whatever the job already had.
+    # MP3 + ChupChaap day-light fix: an explicit `default_light` is the authoritative signal for
+    # office dressing. Selecting "day" (or "golden") must yield a sunlit office even when the
+    # job's persisted mood is the lamp-lit "evening" default; "night" keeps the midnight room.
+    # A directly chosen `office_mood` still wins over the derived value. Blueprints directed
+    # without an explicit light keep their persisted mood (100% backward compatible).
+    derived_mood = ""
+    explicit_light = str(req.default_light or "").strip().lower()
+    if explicit_light in ASSET_CATALOG["lighting_presets"]:
+        derived_mood = "evening" if explicit_light == "night" else "day"
     blueprint["office_mood"] = normalize_office_mood(
-        req.office_mood if req.office_mood is not None else (job.get("blueprint") or {}).get("office_mood", DEFAULT_OFFICE_MOOD)
+        req.office_mood
+        if req.office_mood is not None
+        else (derived_mood or (job.get("blueprint") or {}).get("office_mood", DEFAULT_OFFICE_MOOD))
     ) or DEFAULT_OFFICE_MOOD
+    # Keep every office shot's stage_config.mood in sync with the resolved episode mood so a
+    # re-render from the persisted blueprint is byte-identical to the original directed look.
+    for shot in blueprint.get("shots") or []:
+        if not isinstance(shot, dict):
+            continue
+        stage = shot.get("stage_config")
+        if isinstance(stage, dict) and str(stage.get("palette") or "") in ("office", "office_evening"):
+            stage["mood"] = blueprint["office_mood"]
     job["office_mood"] = blueprint["office_mood"]
     job["options"]["office_mood"] = blueprint["office_mood"]
     job["layers"]["visuals"].update(status="done", model=(blueprint.get("_meta") or {}).get("model"), visual_render_mode=vrm)

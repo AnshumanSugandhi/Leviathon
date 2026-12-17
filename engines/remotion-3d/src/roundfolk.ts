@@ -6,6 +6,20 @@ import type { Vec3 } from "./sets";
 
 const INK_HEX = "#1e2030";
 
+/**
+ * Canonicalise the director's expressive vocabulary onto the painted-face presets. This is the
+ * single seam between script synonyms and the 3D face rig, so a "confident" Boss and a "smirk"
+ * Bunty get the same readable half-lidded / asymmetric-smirk face without touching every caller.
+ */
+function faceExpr(raw: string): string {
+  const e = String(raw || "neutral").trim().toLowerCase();
+  if (e === "confident" || e === "smirk" || e === "cocky") return "smug";
+  if (e === "skeptical" || e === "suspicious" || e === "doubtful") return "skeptical";
+  if (e === "humble" || e === "calm" || e === "composed" || e === "deadpan") return "calm";
+  if (e === "relieved") return "happy";
+  return e;
+}
+
 export type { HairStyle, OutfitStyle };
 
 const VALID_HAIR_STYLES = new Set<string>(["none", "short", "messy", "slick", "bun", "long", "curly", "bald"]);
@@ -172,7 +186,7 @@ function facePaintKey(
   isSpeaking: boolean,
   action: string,
 ): string {
-  const expr = String(exprRaw || "neutral").toLowerCase();
+  const expr = faceExpr(exprRaw);
   return `${expr}|${facing}|${blinkFactor(frame, seed)}|${Math.floor((frame + seed * 7) / 45) % 4}|${action}|${
     isSpeaking ? frame : "idle"
   }`;
@@ -190,7 +204,7 @@ function paintRoundfolkFace(
 ): void {
   g.clearRect(0, 0, 512, 512);
 
-  const expr = String(exprRaw || "neutral").toLowerCase();
+  const expr = faceExpr(exprRaw);
   const blink = blinkFactor(frame, seed);
 
   const baseLook = facing === "right" ? 12 : facing === "left" ? -12 : 0;
@@ -220,12 +234,39 @@ function paintRoundfolkFace(
       g.arc(ex, eyeY + 10, 20, Math.PI * 1.12, Math.PI * 1.88);
       g.stroke();
     } else if (expr === "shocked" || expr === "panicked") {
+      // Wide white sclera + a TINY pupil is the readable "omg" look; a solid black blob was
+      // indistinguishable from the neutral dot at 9:16 thumbnail size.
+      g.fillStyle = "#f8fafc";
+      g.beginPath();
+      g.ellipse(ex, eyeY, 23, 28, 0, 0, Math.PI * 2);
+      g.fill();
       g.fillStyle = INK_HEX;
       g.beginPath();
-      g.ellipse(ex, eyeY, 22, 26, 0, 0, Math.PI * 2);
+      g.ellipse(ex, eyeY + 2, 6, 9, 0, 0, Math.PI * 2);
       g.fill();
+      g.strokeStyle = INK_HEX;
+      g.lineWidth = 8;
+      g.beginPath();
+      g.ellipse(ex, eyeY, 23, 28, 0, 0, Math.PI * 2);
+      g.stroke();
+    } else if (expr === "smug" || expr === "skeptical" || expr === "calm") {
+      // Half-lidded eyes: a shallow ellipse under a heavy lid line reads as "i know better" /
+      // "really?" instead of the same wide neutral dot.
+      const ry = expr === "skeptical" ? 15 : expr === "calm" ? 17 : 12;
+      g.fillStyle = INK_HEX;
+      g.beginPath();
+      g.ellipse(ex, eyeY + 3, 18, ry, 0, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = INK_HEX;
+      g.lineWidth = 13;
+      g.lineCap = "round";
+      g.beginPath();
+      g.moveTo(ex - 19, eyeY - (expr === "calm" ? 2 : 7));
+      g.lineTo(ex + 19, eyeY - (expr === "skeptical" ? 1 : 6));
+      g.stroke();
     } else {
-      const ry = blink > 0 ? 11 : 21;
+      // Anger narrows the eye; everyone else keeps the classic roundfolk dot.
+      const ry = expr === "angry" || expr === "stern" ? 13 : blink > 0 ? 11 : 21;
       g.fillStyle = INK_HEX;
       g.beginPath();
       g.ellipse(ex, eyeY, 18, ry, 0, 0, Math.PI * 2);
@@ -233,11 +274,11 @@ function paintRoundfolkFace(
     }
 
     // --- Short thick expressive brows
-    const browBaseY = eyeY - (expr === "shocked" || expr === "panicked" ? 48 : 38);
+    const browBaseY = eyeY - (expr === "shocked" || expr === "panicked" ? 56 : 38);
     let dyInner = 0;
     let dyOuter = 0;
     if (expr === "angry" || expr === "stern") {
-      dyInner = 13;
+      dyInner = 13; // steep V-brows
       dyOuter = -8;
     } else if (
       expr === "worried" ||
@@ -249,12 +290,22 @@ function paintRoundfolkFace(
       dyInner = -12;
       dyOuter = 8;
     } else if (expr === "shocked" || expr === "panicked") {
-      dyInner = -12;
-      dyOuter = -6;
+      dyInner = -14; // high arched brows
+      dyOuter = -18;
+    } else if (expr === "smug") {
+      // One cocked brow: the asymmetric read of a smirking Boss / Bunty.
+      dyInner = side === 1 ? -11 : 3;
+      dyOuter = side === 1 ? -3 : 1;
+    } else if (expr === "skeptical") {
+      dyInner = side === 1 ? -8 : 5;
+      dyOuter = side === 1 ? -12 : 3;
+    } else if (expr === "calm" || expr === "humble") {
+      dyInner = 2; // subtle, composed tilt
+      dyOuter = -3;
     } else if (expr === "determined") {
       dyInner = 3;
       dyOuter = 0;
-    } else if (expr === "smug" || expr === "proud") {
+    } else if (expr === "proud") {
       dyInner = side === 1 ? -7 : 2;
       dyOuter = side === 1 ? -2 : 0;
     }
@@ -264,6 +315,20 @@ function paintRoundfolkFace(
     g.beginPath();
     g.moveTo(ex - side * 22, browBaseY + dyInner);
     g.lineTo(ex + side * 22, browBaseY + dyOuter);
+    g.stroke();
+  }
+
+  // Micro-accent: a tiny blue sweat drop by the temple sells panic at thumbnail size even when
+  // the mouth is mid lip-flap. Purely painted into the cached face texture (zero per-frame cost).
+  if (expr === "shocked" || expr === "panicked") {
+    g.fillStyle = "#7dd3fc";
+    g.beginPath();
+    g.ellipse(256 + 96, eyeY - 18, 7, 11, 0.45, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = INK_HEX;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.ellipse(256 + 96, eyeY - 18, 7, 11, 0.45, 0, Math.PI * 2);
     g.stroke();
   }
 
@@ -332,9 +397,25 @@ function paintRoundfolkFace(
     g.closePath();
     g.stroke();
   } else if (expr === "smug") {
-    g.lineWidth = 13;
+    // Asymmetric smirk: one corner lifted higher than the other.
+    g.lineWidth = 14;
     g.beginPath();
-    g.arc(mx + 6, my - 10, 26, Math.PI * 0.12, Math.PI * 0.72);
+    g.moveTo(mx - 24, my + 8);
+    g.quadraticCurveTo(mx + 4, my - 6, mx + 28, my - 14);
+    g.stroke();
+  } else if (expr === "skeptical") {
+    // Tight, off-centre pursed line: "i'm not buying it".
+    g.lineWidth = 12;
+    g.beginPath();
+    g.moveTo(mx - 20, my + 3);
+    g.quadraticCurveTo(mx + 2, my + 11, mx + 22, my - 2);
+    g.stroke();
+  } else if (expr === "calm" || expr === "humble") {
+    // Small composed closed mouth — a gentle, non-neutral read.
+    g.lineWidth = 10;
+    g.beginPath();
+    g.moveTo(mx - 13, my + 2);
+    g.quadraticCurveTo(mx, my + 7, mx + 13, my + 2);
     g.stroke();
   } else if (expr === "angry" || expr === "stern") {
     g.lineWidth = 13;
@@ -419,11 +500,11 @@ function drawContactShadowTexture(): THREE.CanvasTexture {
 type PopKind = "exclaim" | "question" | "sweat" | "anger" | "spark";
 
 function popKindFor(expr: string, impactKick: boolean): PopKind | null {
-  const e = String(expr || "").toLowerCase();
-  if (e === "worried" || e === "nervous" || e === "scared" || e === "awkward") return "sweat";
+  const e = faceExpr(expr);
+  if (e === "worried" || e === "nervous" || e === "scared" || e === "awkward" || e === "panicked") return "sweat";
   if (e === "angry" || e === "stern") return "anger";
-  if (e === "shocked" || e === "panicked") return "exclaim";
-  if (e === "confused") return "question";
+  if (e === "shocked") return "exclaim";
+  if (e === "confused" || e === "skeptical") return "question";
   if (e === "smug" || e === "proud") return "spark";
   if (impactKick) return "exclaim";
   return null;
@@ -588,7 +669,7 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
     ? (actor as any).actions.map((a: string) => String(a).toLowerCase())
     : [String(actor.action || "idle").toLowerCase()];
   const primaryAction = actions[0];
-  const expr = String(actor.expression || "neutral").toLowerCase();
+  const expr = faceExpr(String(actor.expression || "neutral"));
   const facing = isSolo
     ? "camera"
     : explicitFacingYaw !== null
@@ -660,7 +741,16 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
     : expr === "shocked" || expr === "panicked"
       ? -0.12
       : (actions.includes("nod") ? Math.sin(frame * 0.35) * 0.15 : Math.sin(timeSec * 1.8 + seed) * 0.025);
-  const headTilt = expr === "confused" ? 0.18 : expr === "smug" ? -0.08 : 0;
+  // Body language follows the face: skeptical/confused tilt, smug cock to one side, and a
+  // small forward lean for stern/angry so the emotion reads in silhouette, not just the mouth.
+  const headTilt =
+    expr === "confused" || expr === "skeptical"
+      ? 0.18
+      : expr === "smug"
+        ? -0.08
+        : expr === "angry" || expr === "stern"
+          ? -0.03
+          : 0;
 
   // Arm/hand channel: single shared resolver used by both the initial mesh build and update()
   // so the two paths can never drift. Z-rotations point OUTWARD (left z < 0, right z > 0) so
@@ -1210,7 +1300,16 @@ function buildRoundfolkRig(props: RoundfolkActorProps): {
       : expr === "shocked" || expr === "panicked"
         ? -0.12
         : (actions.includes("nod") ? Math.sin(nFrame * 0.35) * 0.15 : Math.sin(timeSec * 1.8 + seed) * 0.025);
-    const headTilt = expr === "confused" ? 0.18 : expr === "smug" ? -0.08 : 0;
+    // Body language follows the face: skeptical/confused tilt, smug cock to one side, and a
+  // small forward lean for stern/angry so the emotion reads in silhouette, not just the mouth.
+  const headTilt =
+    expr === "confused" || expr === "skeptical"
+      ? 0.18
+      : expr === "smug"
+        ? -0.08
+        : expr === "angry" || expr === "stern"
+          ? -0.03
+          : 0;
 
     bodyGroup.rotation.y = bodyYaw;
     bodyGroup.position.y = walkBob;

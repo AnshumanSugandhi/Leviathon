@@ -1704,6 +1704,24 @@ function computeShotSceneState(
     position: resolveAnchor(effectiveSetId, actor.anchor, idx, actorsWithBlocking.length),
   }));
 
+  // 9:16 portrait safe frame: a vertical canvas carries only ~56% of a landscape frame's
+  // horizontal field of view at the same distance. Side-placed anchors (bunty_desk -3.2 /
+  // boss_cabin +4.5) used to push the group >9 world units apart, slicing Boss off screen left
+  // and half-clipping Bunty right in the opening establishing_wide / medium_two_shot. Clamp each
+  // actor toward the group centroid so every nametag sits directly over a visible character.
+  const isPortrait = frameAspect < 0.8;
+  if (isPortrait && actorPlacements.length > 1) {
+    const cx = actorPlacements.reduce((s, p) => s + p.position[0], 0) / actorPlacements.length;
+    const PORTRAIT_ACTOR_X = 1.6;
+    for (const p of actorPlacements) {
+      p.position = [
+        Math.max(cx - PORTRAIT_ACTOR_X, Math.min(cx + PORTRAIT_ACTOR_X, p.position[0])),
+        p.position[1],
+        p.position[2],
+      ] as Vec3;
+    }
+  }
+
   // foreground_bg_blur: offset the background actor's Z cleanly instead of appending "_bg" to an
   // anchor key that doesn't exist (which teleported the actor to the first anchor).
   if (sceneDir?.blocking === "foreground_bg_blur" && actorPlacements.length >= 2) {
@@ -1756,20 +1774,35 @@ function computeShotSceneState(
     rig = { ...rig, fov: rig.fov + 5 };
   }
 
+  if (isPortrait) {
+    // A portrait rig's lateral pan/wide-pan offsets are the other half of the cropping bug:
+    // even with actors clamped, an offset camera pushes one of them past the narrow frame edge.
+    // Keep the lens horizontally centred on the group (a whisper of the original pan survives
+    // for parallax), then let the distance guard below frame both characters.
+    rig = {
+      ...rig,
+      pos: [focus[0] + (rig.pos[0] - focus[0]) * 0.18, rig.pos[1], rig.pos[2]] as Vec3,
+    };
+  }
+
   if (actorPlacements.length > 1) {
-    // Frame the whole group in the middle third: keep the furthest actor within ~45% of the
-    // screen half-width so neither Bunty nor Boss is sliced at the left/right edge. Pull the
-    // camera back (increase dz) when the current distance is too tight.
+    // Frame the whole group in the middle third: keep the furthest actor inside the screen
+    // half-width so neither Bunty nor Boss is sliced at the left/right edge. Pull the camera
+    // back (increase dz) when the current distance is too tight. 9:16 uses a smaller head
+    // margin and a higher usable-width budget than landscape so the pair still reads at a
+    // medium distance instead of being pushed into a far long shot.
+    const margin = isPortrait ? 0.45 : 0.85;
+    const usage = isPortrait ? 0.82 : 0.50;
     const maxDx = Math.max(
-      ...actorPlacements.map((p) => Math.abs(p.position[0] - focus[0]) + 0.85),
+      ...actorPlacements.map((p) => Math.abs(p.position[0] - focus[0]) + margin),
     );
     const tanHalfH = Math.tan((baseRig.fov * Math.PI) / 360) * frameAspect;
     const curDz = Math.max(1.0, baseRig.pos[2] - focus[2]);
-    const neededDz = Math.min(15.5, maxDx / Math.max(0.12, 0.50 * tanHalfH));
+    const neededDz = Math.min(isPortrait ? 16.0 : 15.5, maxDx / Math.max(0.12, usage * tanHalfH));
     if (neededDz > curDz) {
       rig = {
-        ...baseRig,
-        pos: [baseRig.pos[0], baseRig.pos[1], focus[2] + neededDz] as Vec3,
+        ...rig,
+        pos: [rig.pos[0], rig.pos[1], focus[2] + neededDz] as Vec3,
       };
     }
   }
@@ -1785,6 +1818,33 @@ function formatCharacterLabel(member: CastMember | undefined, castId: string): s
       : idLower || "Character";
   const raw = (member?.name || fallbackName).trim();
   return raw.replace(/[_-]+/g, " ").toUpperCase();
+}
+
+/**
+ * Fallback reaction preset for a listener whose shot carries no explicit expression. Mirrors
+ * director.py::_infer_reaction_expression so hand-authored blueprints also react visibly to the
+ * speaker instead of freezing on a neutral face.
+ */
+function reactionExpression(listenerId: string, dialogue: string, speakerExpr: string): string {
+  const low = String(dialogue || "").toLowerCase();
+  const lid = String(listenerId || "").trim().toLowerCase();
+  if (/\?|\brival\b|\bkab\b|\bruko\b|\barey\b|\bzero\b|\bshock/.test(low)) {
+    return lid === "boss" ? "stern" : "shocked";
+  }
+  if (/\b(good\s+boy|discount|40\s*%|5\s*%|hike|zero|offer|deal|smart)\b/.test(low)) {
+    return lid === "boss" ? "confident" : "panicked";
+  }
+  const se = String(speakerExpr || "").trim().toLowerCase();
+  if (["shocked", "panicked", "worried", "scared", "nervous"].includes(se)) {
+    return lid === "boss" ? "smug" : "confident";
+  }
+  if (["smug", "confident", "proud", "happy", "relieved"].includes(se)) {
+    return lid === "boss" ? "stern" : "shocked";
+  }
+  if (["angry", "stern"].includes(se)) {
+    return lid === "boss" ? "skeptical" : "worried";
+  }
+  return lid === "boss" ? "stern" : "curious";
 }
 
 const labelCamera = new THREE.PerspectiveCamera(42, 1, 0.2, 900);
@@ -2018,25 +2078,38 @@ const WorldStage: React.FC<WorldStageProps> = ({
   // animated imperatively via update() each frame. When stage_config is absent we
   // fall back to the legacy set/buildSet path below.
   const stageConfig: StageConfig | null = shot.stage_config ?? null;
+  // ChupChaap day-light fix: the explicit shot light is AUTHORITATIVE for office dressing. A
+  // shot pinned to "day" in ShotDirectorStrip must never inherit a pitch-black "evening" mood
+  // from the episode blueprint; "golden" keeps the bright room tinted by the warm key rig;
+  // "night" keeps the lamp-lit midnight office. Non-office palettes are left untouched.
+  const officePalette =
+    !stageConfig ||
+    ["office", "office_evening", ""].includes(String(stageConfig.palette || "").trim().toLowerCase());
+  const lightMood: OfficeMood = light === "night" ? "evening" : "day";
+  const effectiveStageConfig: StageConfig | null =
+    stageConfig && officePalette ? { ...stageConfig, mood: lightMood } : stageConfig;
   const stage = useMemo(() => {
-    if (!stageConfig) return null;
-    return buildStageArchetype(stageConfig);
-  }, [JSON.stringify(stageConfig)]);
+    if (!effectiveStageConfig) return null;
+    return buildStageArchetype(effectiveStageConfig);
+  }, [JSON.stringify(effectiveStageConfig)]);
 
   // MP3: metaphor_void is an abstract cyclorama — legacy ground/set props (the parked scooter,
   // crates, vehicles) have no business there, so they are suppressed for that archetype only.
   const suppressLegacyProps = stageConfig?.archetype === "metaphor_void";
 
   // MP3: the office mood only changes the office set; a shot-level stage_config.mood wins over the
-  // episode default so a single blueprint flip repaints every shot.
-  const resolvedOfficeMood = normalizeOfficeMood(stageConfig?.mood ?? officeMood);
+  // episode default so a single blueprint flip repaints every shot. Day/golden light now wins over
+  // a stale evening mood so the office sky/windows/walls and ambient fill actually read as daytime.
+  const resolvedOfficeMood = normalizeOfficeMood(effectiveStageConfig?.mood ?? officeMood);
+  const officeDressingMood: OfficeMood =
+    effectiveSetId === "office_interior" ? lightMood : resolvedOfficeMood;
 
   const setGroup = useMemo(
     () =>
       stageConfig || RegistrySet
         ? null
-        : buildSet(effectiveSetId, light, resolvedOfficeMood),
-    [RegistrySet, effectiveSetId, light, stageConfig, resolvedOfficeMood],
+        : buildSet(effectiveSetId, light, officeDressingMood),
+    [RegistrySet, effectiveSetId, light, stageConfig, officeDressingMood],
   );
 
   useEffect(() => {
@@ -2175,6 +2248,16 @@ const WorldStage: React.FC<WorldStageProps> = ({
       if (isVehicle && effectiveSetId === "indian_street_view") {
         px = Math.max(-3.4, Math.min(3.4, px));
       }
+      // 9:16: the actor-clearance push can shove a side prop (appraisal easel / whiteboard,
+      // smartphone, tabletop stand) past the narrow vertical frame edge. Clamp it back inside
+      // the portrait X safe bounds so no prop is half-cropped off the left/right edge.
+      if (frameAspect < 0.8) {
+        const PORTRAIT_PROP_X = 2.4;
+        px = Math.max(
+          staticFocus[0] - PORTRAIT_PROP_X,
+          Math.min(staticFocus[0] + PORTRAIT_PROP_X, px),
+        );
+      }
       if (isSpritePropKey(key)) {
         // Stand cutouts upright at ground level instead of floating like tabletop models.
         const spriteX = staticFocus[0] + (px - staticFocus[0]) * 0.72;
@@ -2218,37 +2301,46 @@ const WorldStage: React.FC<WorldStageProps> = ({
       return { key, kind: "mesh", meshGroup };
       })
       .filter((p): p is PropPlacement => p !== null);
-  }, [shot.id, effectiveSetId, cast, suppressLegacyProps, shot.hero_prop]);
+  }, [shot.id, effectiveSetId, cast, suppressLegacyProps, shot.hero_prop, frameAspect]);
 
   // Sprint 2: build the hero prop once per shot — keyed on shot id + serialized spec,
   // NEVER on frame — so the 3D mesh/textures are built once and animated imperatively.
   //
-  // MP3: the prop is placed in a collision-safe FOREGROUND/SIDE zone instead of dead centre on the
-  // actor: it sits chest-height, offset toward frame centre and 1.25 m toward the lens, so it never
-  // covers a face or a body, and its face is yawed to point straight at the shot camera (the old
-  // axis-aligned placement left document_slab / clock_pie reading edge-on from off-axis rigs).
+  // MP3/ChupChaap hero-prop fix: the old placement sat chest-high and 1.25 m TOWARD the lens,
+  // so clock_pie / document_slab regularly covered a speaker's face or torso. Hero props now sit
+  // in the horizontal GAP between actors, just above desk/waist height, and BEHIND them on Z
+  // (smaller Z = further from the camera) — visually floating in the upper-mid background, never
+  // occluding a character. 9:16 props are also scaled down ~35% so they fit the narrow safe frame.
+  // The face still yaws to point straight at the shot camera (off-axis rigs used to see it edge-on).
   const heroProp = useMemo(() => {
     const spec = shot.hero_prop;
     if (!spec) return null;
-    const scale = Math.max(0.4, Math.min(2.5, spec.scale ?? 1));
+    const baseScale = Math.max(0.4, Math.min(2.5, spec.scale ?? 1));
+    const portrait = frameAspect < 0.8;
+    const scale = portrait ? baseScale * 0.65 : baseScale;
     const staticState = computeShotSceneState(shot, cast, 0, 0, frameAspect);
-    const anchor = staticState.actorPlacements[0]?.position ?? staticState.focus;
     const cam = staticState.rig.pos;
+    const xs = staticState.actorPlacements.map((p) => p.position[0]);
+    const minZ = staticState.actorPlacements.length
+      ? Math.min(...staticState.actorPlacements.map((p) => p.position[2]))
+      : staticState.focus[2];
+    const centerX = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : staticState.focus[0];
     const explicit = spec.position;
     let pos: Vec3;
     if (explicit) {
       pos = [explicit[0], explicit[1], explicit[2]];
     } else {
-      const side = anchor[0] > 0.35 ? -1 : 1; // toward frame centre, or right when centred
-      const sideOffset = side * (1.05 + 0.35 * scale);
+      // Two-shot: dead centre of the horizontal gap. Solo: a small side step so the prop
+      // doesn't sit directly behind (and visually merge with) the only actor.
+      const gap = xs.length > 1 ? 0 : centerX > 0 ? -1.15 : 1.15;
       pos = [
-        Math.max(-6.5, Math.min(6.5, anchor[0] + sideOffset)),
-        Math.max(0.95, anchor[1] + 1.12),
-        anchor[2] + 1.25,
+        Math.max(portrait ? -2.4 : -6.5, Math.min(portrait ? 2.4 : 6.5, centerX + gap)),
+        Math.max(1.5, staticState.focus[1] + 1.6),
+        minZ - 0.55,
       ];
     }
     const yaw = Math.atan2(cam[0] - pos[0], cam[2] - pos[2]);
-    return buildHeroProp({ ...spec, position: pos, yaw });
+    return buildHeroProp({ ...spec, position: pos, scale, yaw });
   }, [shot.id, JSON.stringify(shot.hero_prop), cast, frameAspect]);
 
   const prevHeroPropRef = useRef<ReturnType<typeof buildHeroProp> | null>(null);
@@ -2440,18 +2532,22 @@ const WorldStage: React.FC<WorldStageProps> = ({
         const actorLipSync =
           Boolean(lipSyncId) && lipSyncId !== "narrator" && actor.cast_id.toLowerCase() === lipSyncId;
         const actorCount = actorPlacements.length;
-        const bossExpr =
-          actorPlacements.find((p) => p.actor.cast_id.toLowerCase() === "boss")?.actor.expression || "";
+        const speakerActor = actorPlacements.find(
+          (p) => p.actor.cast_id.toLowerCase() === speakerId,
+        );
+        const speakerExpr = String(speakerActor?.actor.expression || "").trim().toLowerCase();
         let effectiveExpression = actor.expression;
         if (!actorSpeaking) {
-          if (
-            actor.cast_id.toLowerCase() === "bunty" &&
-            speakerId === "boss" &&
-            /^(angry|worried|shocked)$/.test(String(bossExpr).toLowerCase())
-          ) {
-            effectiveExpression = "smug";
-          } else {
-            effectiveExpression = "neutral";
+          // Reaction shot: keep the director-inferred listener face (shocked / smug / stern …).
+          // Only fall back to keyword inference when the shot left the listener flat/neutral —
+          // the old code forced EVERY non-speaker to neutral, which is why reactions stayed dead.
+          const current = String(effectiveExpression || "").trim().toLowerCase();
+          if (!current || current === "neutral" || current === "deadpan") {
+            effectiveExpression = reactionExpression(
+              actor.cast_id,
+              `${String(shot.beat_note || "")} ${String(shot.on_screen_text || "")}`,
+              speakerExpr,
+            );
           }
         }
         const travels = actorTravels(actor);

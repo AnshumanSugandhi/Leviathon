@@ -66,26 +66,64 @@ _OFFICE_BEAT_RE = re.compile(
     r"\b(office|desk|cubicle|meeting|appraisal|cabin|boss|salary|bonus|laptop|presentation|conference|report|email|hr|team)\b",
     re.I,
 )
+# Ordered most-specific first. Hinglish keywords and punctuation are first-class cues so a
+# "Rival company?!" beat reads shocked/panicked instead of holding a flat neutral face.
 _EXPRESSION_RULES: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"\b(betray|shock|zero|unreliable|busted|exposed|scam|fired|kya|what!?|unbelievable|wait\s+what)\b", re.I), "shocked"),
-    (re.compile(r"\b(worry|worried|tension|nervous|fear|risk|problem|fail|mistake|caught|panic|scared|trouble)\b", re.I), "worried"),
-    (re.compile(r"\b(promot|comeback|win|won|success|nailed|smart|clever|raised|salary\s*hike|top|champion|respect|boom)\b", re.I), "proud"),
-    (re.compile(r"\b(smug|smirk|joke|laugh|haha|taunt|flex|easy|chuckle|enjoy|chill|chai)\b", re.I), "smug"),
+    (re.compile(r"\b(warning|law\s*#?\d*|legal|notice|strict|deadline|conceal|intention)\b", re.I), "stern"),
+    (re.compile(r"\b(good\s+boy|discount|40\s*%|5\s*%|hike|offer|deal|smirk|flex|easy|chuckle)\b", re.I), "confident"),
+    (re.compile(r"\b(ghabra|panic|scared|bachao|help|darr|ruko|arey)\b", re.I), "panicked"),
+    (re.compile(r"(\?|\brival\b|\bkab\b|\bkya\b|\bshock\b|\bbusted\b|unbeliev|wait\s+what|\bzero\b)", re.I), "shocked"),
+    (re.compile(r"\b(promot|comeback|win|won|success|nailed|salary\s*hike|champion|respect|boom)\b", re.I), "proud"),
+    (re.compile(r"\b(happy|relieved|finally|done|congrat|badhai|party)\b", re.I), "happy"),
+    (re.compile(r"\b(sorry|shukriya|thank|please|humble|calm|composed)\b", re.I), "humble"),
+    (re.compile(r"\b(smug|joke|laugh|haha|taunt|enjoy|chill|chai)\b", re.I), "smug"),
     (re.compile(r"\b(angry|furious|scold|shout|idiot|useless|yell|blast|mad)\b", re.I), "angry"),
-    (re.compile(r"\b(confus|kaise|why|huh|mystery|secret|clue|notice|law|rule)\b", re.I), "curious"),
+    (re.compile(r"\b(worry|worried|tension|nervous|fear|risk|problem|fail|mistake|caught|trouble)\b", re.I), "worried"),
+    (re.compile(r"\b(confus|kaise|why|huh|mystery|secret|clue|rule)\b", re.I), "skeptical"),
 ]
-_FALLBACK_EXPRESSIONS = ("curious", "determined", "smug", "worried", "proud")
+_FALLBACK_EXPRESSIONS = ("curious", "determined", "smug", "worried", "proud", "confident")
+
+# Reaction cues shared by the speaker and listener inference passes.
+_SHOCK_CUE_RE = re.compile(r"(\?|\brival\b|\bkab\b|\bruko\b|\barey\b|\bzero\b|\bshock)", re.I)
+_SMUG_CUE_RE = re.compile(r"\b(good\s+boy|discount|40\s*%|5\s*%|hike|zero|offer|deal|smart)\b", re.I)
 
 
 def _infer_beat_expression(text: str, speaker: str, idx: int) -> str:
+    """Readable expression for the SPEAKER, inferred from the beat's spoken keywords."""
+    low = str(text or "").lower()
+    speaker = str(speaker or "").strip().lower()
+    # "zero hike" flips by who says it: the boss hands it down smugly; Bunty takes it as a shock.
+    if _SMUG_CUE_RE.search(low) and re.search(r"\b(zero|no\s+hike|5\s*%)\b", low):
+        if speaker in ("boss", "manager") or re.search(r"\b(boss|sir|manager)\b", low):
+            return "smug" if idx % 2 == 0 else "confident"
+        return "shocked"
     for pat, expr in _EXPRESSION_RULES:
-        if pat.search(text):
+        if pat.search(low):
             return expr
     if speaker == "boss":
         return "smug" if idx % 2 == 0 else "stern"
-    if speaker == "narrator":
+    if _is_narrator_id(speaker):
         return "determined" if idx > 0 else "curious"
     return _FALLBACK_EXPRESSIONS[idx % len(_FALLBACK_EXPRESSIONS)]
+
+
+def _infer_reaction_expression(text: str, listener: str, speaker_expr: str, idx: int) -> str:
+    """Distinct, readable expression for the LISTENER in a two-shot (reaction shot)."""
+    low = str(text or "").lower()
+    listener = str(listener or "").strip().lower()
+    if _SHOCK_CUE_RE.search(low):
+        return "stern" if listener == "boss" else "shocked"
+    if _SMUG_CUE_RE.search(low):
+        return "confident" if listener == "boss" else "panicked"
+    if speaker_expr in ("shocked", "panicked", "worried", "scared", "nervous"):
+        return "smug" if listener == "boss" else "confident"
+    if speaker_expr in ("smug", "confident", "proud", "happy", "relieved"):
+        return "stern" if listener == "boss" else "shocked"
+    if speaker_expr in ("angry", "stern"):
+        return "skeptical" if listener == "boss" else "worried"
+    if listener == "boss":
+        return "stern" if idx % 2 == 0 else "skeptical"
+    return "shocked" if idx % 3 == 0 else "curious"
 
 
 def _infer_beat_props(text: str, set_id: str) -> list[str]:
@@ -223,12 +261,27 @@ def _apply_director_variety(
                         act["cast_id"] = on_screen
                         break
 
+        # Expressions: give the speaker a beat-matched face and the VISIBLE LISTENER a distinct
+        # reaction face instead of leaving every non-lead actor neutral.
+        speaker_expr = _infer_beat_expression(beat_text, speaker, i)
+        speaker_ids = {
+            str(act.get("cast_id") or "").strip().lower()
+            for act in actors if isinstance(act, dict)
+        }
         for ai, act in enumerate(actors):
             if not isinstance(act, dict):
                 continue
             if act.get("anchor") not in valid_anchors:
                 pool = street_anchors if target_set == "indian_street_view" else (office_anchors if target_set == "office_interior" else valid_anchors)
                 act["anchor"] = pool[(i + ai) % len(pool)]
+            cid = str(act.get("cast_id") or "").strip().lower()
+            cur_expr = str(act.get("expression") or "neutral").strip().lower()
+            if cur_expr not in ("", "neutral", "deadpan"):
+                continue  # preserve an already-expressive director / LLM choice
+            if cid == speaker or (speaker and speaker not in speaker_ids and ai == 0):
+                act["expression"] = speaker_expr
+            else:
+                act["expression"] = _infer_reaction_expression(beat_text, cid, speaker_expr, i)
 
     if needs_narrator_in_cast:
         cast_list = raw.get("cast") if isinstance(raw.get("cast"), list) else []
@@ -720,6 +773,52 @@ def enrich_cinematography(blueprint: dict[str, Any], scenes: list[dict[str, Any]
                 stage["mood"] = office_mood
             shot["stage_config"] = normalize_stage_config(stage)
 
+        # --- expressions: speaker + visible listener reaction ---
+        # This post-pass runs after schema validation, so it is the final word on the painted
+        # faces. The speaker gets the beat-matched preset; every other on-screen actor gets a
+        # distinct reaction preset so two-shots visibly emote to each other instead of holding
+        # a flat neutral face (the renderer also forces non-speakers neutral unless we fix it).
+        expr_actors = shot.get("actors") if isinstance(shot.get("actors"), list) else []
+        speaker_id = str(
+            (scene_src or {}).get("speaker") or shot.get("speaker") or ""
+        ).strip().lower()
+        dialogue = " ".join(
+            str((scene_src or {}).get(k) or "")
+            for k in ("voiceover", "dialogue", "chapter", "prompt")
+        ).strip()
+        if not dialogue:
+            dialogue = str(shot.get("beat_note") or "")
+        speaker_expr = _infer_beat_expression(dialogue, speaker_id, i)
+        speaker_ids = {
+            str(act.get("cast_id") or "").strip().lower()
+            for act in expr_actors if isinstance(act, dict)
+        }
+        for ai, act in enumerate(expr_actors):
+            if not isinstance(act, dict):
+                continue
+            cid = str(act.get("cast_id") or "").strip().lower()
+            is_speaker = cid == speaker_id or (speaker_id not in speaker_ids and ai == 0)
+            cur_expr = str(act.get("expression") or "neutral").strip().lower()
+            if is_speaker:
+                if cur_expr in ("", "neutral", "deadpan"):
+                    act["expression"] = speaker_expr
+            else:
+                act["expression"] = _infer_reaction_expression(dialogue, cid, speaker_expr, i)
+        # Keep scene_direction.character_poses in sync — computeShotSceneState applies those
+        # over the actor expression, so a stale pose must never revert a freshly inferred face.
+        sd = shot.get("scene_direction")
+        if isinstance(sd, dict) and isinstance(sd.get("character_poses"), dict):
+            for cid, pose in sd["character_poses"].items():
+                if not isinstance(pose, dict):
+                    continue
+                act = next(
+                    (a for a in expr_actors if isinstance(a, dict)
+                     and str(a.get("cast_id") or "").strip().lower() == str(cid).strip().lower()),
+                    None,
+                )
+                if act:
+                    pose["expression"] = act["expression"]
+
     return blueprint
 
 
@@ -790,6 +889,8 @@ def _build_offline_blueprint(
         start_sec = float(win.get("start_sec") or 0.0)
         end_sec = float(win.get("end_sec") or start_sec + 5.0)
         beat_text = " ".join(str(sc.get(k) or "") for k in ("chapter", "voiceover", "prompt")).strip()
+        raw_expr = str(sc.get("expr") or "neutral").strip().lower()
+        beat_expr = raw_expr if raw_expr not in ("", "neutral", "deadpan") else _infer_beat_expression(beat_text, speaker, i)
         is_street = bool(_STREET_CHAI_RE.search(beat_text))
         set_id = base_set if chosen_set else ("indian_street_view" if is_street else "office_interior")
         anchors = ASSET_CATALOG["sets"][set_id]["anchors"]
@@ -805,7 +906,7 @@ def _build_offline_blueprint(
                     {
                         "cast_id": speaker,
                         "anchor": anchors[i % len(anchors)],
-                        "expression": str(sc.get("expr") or "neutral").strip().lower(),
+                        "expression": beat_expr,
                         "action": str(sc.get("action") or "talk").strip().lower(),
                         "facing": "camera",
                     }
@@ -959,7 +1060,8 @@ STAGING RULES:
 10b. OMNISCIENT KABIR NARRATION STAGING: Most scenes are narrated by KABIR (`speaker: "narrator"`) as a third-person omniscient voiceover OVER the scene. While Kabir's VO plays, keep the scene's characters (`bunty` / `boss` / `coworker`) ON SCREEN, acting and emoting per the beat (match their `expr` / `action`) — NEVER park Kabir on camera for every narration beat. Cut to Kabir solo on camera (`facing: "camera"`) ONLY on Law payoff (`payoff_law`) and closing CTA (`closed_loop_cta`) beats.
 
 ACTING RULES:
-11. NEVER default to `neutral` across the episode! Match expressive faces per beat (`shocked`/`worried` on betrayal/zero/problem, `proud`/`happy` on promotion/comeback/win, `smug` on boss smirk/joke, `angry` on scolding, `curious`/`determined` on hooks & Laws). Keep `deadpan` and `neutral` to at most twice total in the whole episode.
+11. NEVER default to `neutral` across the episode! Match expressive faces per beat (`shocked`/`panicked` on "Rival company?" / "kab?" / "arey ruko!" / zero-hike reveals, `smug`/`confident` when Boss offers 5% or Bunty drops the 40% rival offer / "good boy" / "discount", `angry`/`stern` on scolding / warnings / Law notices, `humble`/`calm`/`skeptical` on apologies and careful pushback, `happy`/`relieved` on wins, `curious`/`determined` on hooks & Laws). Keep `deadpan` and `neutral` to at most twice total in the whole episode.
+11b. REACTIONS ARE MANDATORY: in every two-shot, set a DISTINCT readable `expression` on the LISTENER too — they must visibly react to the speaker (e.g. Boss smug-offers 5% -> Bunty `shocked`; Bunty drops the 40% rival offer -> Boss `stern`; Boss scolds -> Bunty `worried`; a shocked line -> the other actor `confident`/`smug`). Never leave the non-speaking actor `neutral`.
 12. Give each actor a fitting `action` per beat (`talk`, `point`, `wave`, `shock`, `idle`, `sit`; use `walk` on walking/street beats and `point` on Law/CTA callouts) and keep `facing` consistent with screen direction (`"right"` for left actor, `"left"` for right actor, `"camera"` for solo narrator/monologue).
 
 MOTION HUD BADGES (hud_badge):

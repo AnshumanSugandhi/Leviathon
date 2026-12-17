@@ -409,6 +409,9 @@ ASSET_CATALOG = {
         "neutral", "smug", "proud", "curious", "worried", "nervous", "scared",
         "shocked", "panicked", "deadpan", "happy", "angry", "stern",
         "confused", "determined", "relieved", "awkward",
+        # Readable reaction presets added by the director + 3D face rig. Additive: every
+        # pre-existing expression above keeps its exact meaning and value.
+        "confident", "skeptical", "humble", "calm", "smirk",
     ],
     "actions": [
         "idle", "talk", "march", "walk", "run", "point", "wave", "shrug", "shock", "jump", "fall", "sit", "swing",
