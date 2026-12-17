@@ -2694,17 +2694,19 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
         visualStyle={activeVisualStyle}
         directorScore={blueprint.director_score}
       />
-      <StyleOverlayLayer
-        visualStyle={activeVisualStyle}
-        shot={activeShot}
-        title={blueprint.title}
-        words={words}
-        shotStartSec={shotStartSec}
-        shotEndSec={shotEndSec}
-        localFrame={localFrame}
-        fps={fpsSafe}
-        height={height}
-      />
+      {fx.showStyleOverlay !== false && (
+        <StyleOverlayLayer
+          visualStyle={activeVisualStyle}
+          shot={activeShot}
+          title={blueprint.title}
+          words={words}
+          shotStartSec={shotStartSec}
+          shotEndSec={shotEndSec}
+          localFrame={localFrame}
+          fps={fpsSafe}
+          height={height}
+        />
+      )}
       {blueprint.show_character_labels !== false && (
         <CharacterLabelsLayer
           shot={activeShot}
@@ -2719,12 +2721,14 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
           speaker={shotSpeaker}
         />
       )}
-      <HudBadgeOverlay
-        badge={hudBadgeVisible ? activeShot.hud_badge : null}
-        localFrame={localFrame}
-        fps={fpsSafe}
-        height={height}
-      />
+      {fx.showHudBadges !== false && (
+        <HudBadgeOverlay
+          badge={hudBadgeVisible ? activeShot.hud_badge : null}
+          localFrame={localFrame}
+          fps={fpsSafe}
+          height={height}
+        />
+      )}
       <VisualInsertOverlay
         insert={activeShot.visual_insert}
         shotStartSec={shotStartSec}
@@ -2763,7 +2767,12 @@ const TopCard: React.FC<{
   localFrame: number;
   fps: number;
   shotLen: number;
-}> = ({ card, height, localFrame, fps, shotLen }) => {
+  topPct?: number;
+  widthPct?: number;
+  opacity?: number;
+  enabled?: boolean;
+}> = ({ card, height, localFrame, fps, shotLen, topPct = 9, widthPct = 88, opacity = 1, enabled = true }) => {
+  if (enabled === false) return null;
   // Spring entrance over the first frames of the shot; fade out over the last ~8 frames.
   const entry = spring({
     frame: Math.max(0, localFrame),
@@ -2772,7 +2781,8 @@ const TopCard: React.FC<{
   });
   const p = interpolate(entry, [0, 1], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   const exit = Math.max(0, Math.min(1, (shotLen - localFrame) / 8));
-  const opacity = p * exit;
+  const baseOpacity = p * exit;
+  const finalOpacity = baseOpacity * opacity;
   const accent = card.accent || "#3B82F6";
   // Every size below is authored for the 1920px-tall vertical frame and scales with the real
   // composition height, so the card reads at the same apparent weight on any output size.

@@ -66,6 +66,17 @@ DEFAULT_FX_CONFIG: dict[str, Any] = {
     "zoomPunch": False,
     "flashOnCuts": False,
     "impactShake": True,
+    "showHudBadges": True,
+    "showStyleOverlay": True,
+    "showVisualInserts": True,
+}
+
+# Mirrors engines/remotion-3d/src/types.ts TopCardConfig defaults
+DEFAULT_TOP_CARD_CONFIG: dict[str, Any] = {
+    "enabled": True,
+    "topPct": 9,
+    "widthPct": 88,
+    "opacity": 1.0,
 }
 
 COMPOSITION_3D = "Cartoon3DShort"
@@ -838,6 +849,7 @@ def _write_props(
     master_wav: str = "",
     reset_style: bool = False,
     caption_config: dict[str, Any] | None = None,
+    top_card_config: dict[str, Any] | None = None,
     add_sfx: bool = True,
     bgm: bool = True,
     bgm_wav: Path | None = None,
@@ -862,6 +874,7 @@ def _write_props(
     props_file = job_dir / "remotion_props.json"
     caption = dict(DEFAULT_CAPTION_CONFIG)
     fx = dict(DEFAULT_FX_CONFIG)
+    top_card = dict(DEFAULT_TOP_CARD_CONFIG)
     # A blueprint re-render from the Studio stepper must not wipe captions/FX the user already
     # restyled in the Frame Editor; a fresh full-pipeline render starts from the defaults.
     if not reset_style and props_file.is_file():
@@ -871,6 +884,8 @@ def _write_props(
                 caption = old["captionConfig"]
             if isinstance(old.get("fxConfig"), dict):
                 fx = old["fxConfig"]
+            if isinstance(old.get("topCardConfig"), dict):
+                top_card = old["topCardConfig"]
             if visual_render_mode is None and old.get("visualRenderMode"):
                 visual_render_mode = str(old.get("visualRenderMode"))
         except Exception:
@@ -880,6 +895,8 @@ def _write_props(
     )
     if isinstance(caption_config, dict) and caption_config:
         caption = {**caption, **{k: v for k, v in caption_config.items() if v is not None}}
+    if isinstance(top_card_config, dict) and top_card_config:
+        top_card = {**top_card, **{k: v for k, v in top_card_config.items() if v is not None}}
     # Re-attach the Layer-01 Roman line to shots that lost it, so the caption track (and any
     # later re-sync / reprobe) is rebuilt from the full spoken line instead of Whisper's partial
     # transcript. Without this, `dialogue`-less director blueprints render whatever Whisper heard.
@@ -897,6 +914,7 @@ def _write_props(
         "words": words,
         "captionConfig": caption,
         "fxConfig": fx,
+        "topCardConfig": top_card,
         "visualRenderMode": vrm,
         "jobId": Path(job_dir).name,
     }
@@ -1177,6 +1195,7 @@ def save_episode_blueprint(
     job_dir: Path,
     master_wav: str = "",
     caption_config: dict[str, Any] | None = None,
+    top_card_config: dict[str, Any] | None = None,
     aspect_ratio: str | None = None,
     visual_render_mode: str | None = None,
 ) -> Path:
@@ -1191,7 +1210,7 @@ def save_episode_blueprint(
     )
     return _write_props(
         blueprint, words, job_dir, master_wav=master_wav, reset_style=False,
-        caption_config=caption_config, aspect_ratio=aspect_ratio, visual_render_mode=visual_render_mode,
+        caption_config=caption_config, top_card_config=top_card_config, aspect_ratio=aspect_ratio, visual_render_mode=visual_render_mode,
     )
 
 
@@ -1243,7 +1262,7 @@ def render_blueprint(
     )
     _write_props(
         blueprint, words, job_dir, master_wav=master_wav, reset_style=False,
-        caption_config=caption_config, add_sfx=add_sfx, bgm=True, bgm_wav=bgm_wav,
+        caption_config=caption_config, top_card_config=top_card_config, add_sfx=add_sfx, bgm=True, bgm_wav=bgm_wav,
         aspect_ratio=aspect_ratio, visual_render_mode=visual_render_mode,
     )
     return render_from_props(
@@ -1463,6 +1482,7 @@ def render_episode(
     on_stage: Callable[[str], None] | None = None,
     aligner: str = "custom-vo",
     caption_config: dict[str, Any] | None = None,
+    top_card_config: dict[str, Any] | None = None,
     snap_to_beat: bool = False,
     add_sfx: bool = True,
     bgm_path: str = "",
@@ -1534,6 +1554,7 @@ def render_episode(
         master_wav=master_wav,
         reset_style=True,
         caption_config=caption_config,
+        top_card_config=top_card_config,
         add_sfx=add_sfx,
         bgm=True,
         bgm_wav=bgm_wav,

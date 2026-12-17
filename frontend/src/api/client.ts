@@ -1030,6 +1030,7 @@ export interface EpisodeFrames {
   video_url: string;
   captionConfig: Partial<CaptionConfig>;
   fxConfig: Partial<FxConfig>;
+  topCardConfig?: Partial<TopCardConfig>;
   quality: string;
 }
 
@@ -1058,11 +1059,30 @@ export interface FxConfig {
   zoomPunch: boolean;
   flashOnCuts: boolean;
   impactShake: boolean;
+  /** Phase B: master toggle for the HUD badge overlay (upper-third motion card). Defaults true. */
+  showHudBadges?: boolean;
+  /** Phase B: master toggle for the Nafay style overlay (chat_story / versus_split / evidence_board / creator_motion). Defaults true. */
+  showStyleOverlay?: boolean;
+  /** Phase B: master toggle for the timed 2D visual-insert overlay (WhatsApp chat, notification, checklist, law card). Defaults true. */
+  showVisualInserts?: boolean;
 }
 
 /** Layer 03 caption studio choice carried on job create / run / Layer 3 render calls. */
 export interface CaptionStudioPayload {
   caption_config?: Partial<CaptionConfig>;
+  fx_config?: Partial<FxConfig>;
+  top_card_config?: Partial<TopCardConfig>;
+}
+
+export interface TopCardConfig {
+  /** Master toggle: hide every top-of-frame card cleanly (TopCard + HUD badge + style cards). */
+  enabled?: boolean;
+  /** Vertical anchor of the card in % of frame height (replaces the hardcoded 9%). Clamped 4–35. */
+  topPct?: number;
+  /** Card width in % of frame width (replaces the hardcoded 88%). Clamped 60–94. */
+  widthPct?: number;
+  /** Layer opacity multiplier 0.5–1.0 applied on top of the entrance/exit spring opacity. */
+  opacity?: number;
 }
 
 export interface Annotation {
@@ -1238,6 +1258,8 @@ export interface RenderQueueEnqueuePayload {
   composition_id?: string;
   episode_title?: string;
   caption_config?: Partial<CaptionConfig>;
+  fx_config?: Partial<FxConfig>;
+  top_card_config?: Partial<TopCardConfig>;
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1483,7 +1505,7 @@ export const api = {
     }>(`/api/jobs/${jobId}/layer3-direct`, jsonInit(payload)),
   layer3Render: (
     jobId: string,
-    payload: { episode?: EpisodeBlueprint; quality?: string; aspect?: string; aspect_ratio?: string; render_mode?: string; visual_render_mode?: VisualRenderMode; strict_gpu?: boolean } & CaptionStudioPayload,
+    payload: { episode?: EpisodeBlueprint; quality?: string; aspect?: string; aspect_ratio?: string; render_mode?: string; visual_render_mode?: VisualRenderMode; strict_gpu?: boolean; caption_config?: Partial<CaptionConfig>; fx_config?: Partial<FxConfig>; top_card_config?: Partial<TopCardConfig> },
   ) =>
     req<{
       ok: boolean;
@@ -1599,7 +1621,7 @@ export const api = {
   // --- frame editor
   frames: (jobId: string, fps = 2, force = false) =>
     req<EpisodeFrames>(`/api/jobs/${jobId}/frames?fps=${fps}${force ? "&force=1" : ""}`),
-  restyle: (jobId: string, payload: { captionConfig?: Partial<CaptionConfig>; fxConfig?: Partial<FxConfig>; quality?: string }) =>
+  restyle: (jobId: string, payload: { captionConfig?: Partial<CaptionConfig>; fxConfig?: Partial<FxConfig>; topCardConfig?: Partial<TopCardConfig>; quality?: string }) =>
     req<{ ok: boolean; quality: string }>(`/api/jobs/${jobId}/restyle`, jsonInit(payload)),
   aiEdits: (jobId: string, annotations: Annotation[], notes: string) =>
     req<{ ok: boolean; patched_shots: unknown[]; meta: Record<string, unknown> }>(
@@ -1676,6 +1698,8 @@ export const api = {
     aspect_ratio?: string;
     visual_render_mode?: VisualRenderMode;
     caption_config?: Partial<CaptionConfig>;
+    fx_config?: Partial<FxConfig>;
+    top_card_config?: Partial<TopCardConfig>;
   }) => req<{ ok: boolean; item: FarmQueueItem }>("/api/studio/farm/enqueue", jsonInit(payload)),
   deleteFarmQueueItem: (queueId: string) =>
     req<{ ok: boolean; queue_id: string; status: string; item?: FarmQueueItem | null }>(

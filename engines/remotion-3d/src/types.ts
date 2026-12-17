@@ -241,6 +241,7 @@ export interface ShotSpec {
   stage_config?: StageConfig | null;
 }
 
+/** Per-shot kinetic on-screen headline card (renders even on silent shots with 0 words). */
 export type Shot = ShotSpec;
 
 export interface SceneDirection {
@@ -319,10 +320,10 @@ export type CaptionStyle = "pill" | "bold" | "karaoke" | "minimal";
 
 /** Burned-in caption styling, editable from the Frame Editor without re-running Layers 1-2. */
 export interface CaptionConfig {
-  enabled: boolean;
+  enabled?: boolean;
   position: CaptionPosition;
   /** Vertical inset in % of frame height (bottom offset for "bottom", top offset for "top"/"middle"). */
-  bottomPct: number;
+  bottomPct?: number;
   style: CaptionStyle;
   fontSize: number;
   highlightColor: string;
@@ -342,6 +343,12 @@ export interface FxConfig {
   zoomPunch: boolean;
   flashOnCuts: boolean;
   impactShake: boolean;
+  /** Phase B: master toggle for the HUD badge overlay (upper-third motion card). Defaults true. */
+  showHudBadges?: boolean;
+  /** Phase B: master toggle for the Nafay style overlay (chat_story / versus_split / evidence_board / creator_motion). Defaults true. */
+  showStyleOverlay?: boolean;
+  /** Phase B: master toggle for the timed 2D visual-insert overlay (WhatsApp chat, notification, checklist, law card). Defaults true. */
+  showVisualInserts?: boolean;
 }
 
 export const DEFAULT_CAPTION_CONFIG: CaptionConfig = {
@@ -363,7 +370,46 @@ export const DEFAULT_FX_CONFIG: FxConfig = {
   zoomPunch: false,
   flashOnCuts: false,
   impactShake: true,
+  showHudBadges: true,
+  showStyleOverlay: true,
+  showVisualInserts: true,
 };
+
+/**
+ * Phase B: External UI Overlay Layer config for the top-half proof/HUD cards (TopCard,
+ * HudBadgeOverlay, StyleOverlayLayer cards). All fields optional — when the whole config is
+ * omitted the player renders the exact pre-Phase-B look: enabled, top 9%, width 88%, opacity 1.
+ */
+export interface TopCardConfig {
+  /** Master toggle: hide every top-of-frame card cleanly (TopCard + HUD badge + style cards). */
+  enabled?: boolean;
+  /** Vertical anchor of the card in % of frame height (replaces the hardcoded 9%). Clamped 4–35. */
+  topPct?: number;
+  /** Card width in % of frame width (replaces the hardcoded 88%). Clamped 60–94. */
+  widthPct?: number;
+  /** Layer opacity multiplier 0.5–1.0 applied on top of the entrance/exit spring opacity. */
+  opacity?: number;
+}
+
+export const DEFAULT_TOP_CARD_CONFIG: Required<TopCardConfig> = {
+  enabled: true,
+  topPct: 9,
+  widthPct: 88,
+  opacity: 1,
+};
+
+/** Clamp helper so out-of-range slider input can never push cards off the 9:16 frame. */
+export function clampTopCardConfig(config?: Partial<TopCardConfig> | null): Required<TopCardConfig> {
+  const c = config || {};
+  const num = (v: unknown, fallback: number) =>
+    typeof v === "number" && Number.isFinite(v) ? v : fallback;
+  return {
+    enabled: typeof c.enabled === "boolean" ? c.enabled : DEFAULT_TOP_CARD_CONFIG.enabled,
+    topPct: Math.max(4, Math.min(35, num(c.topPct, DEFAULT_TOP_CARD_CONFIG.topPct))),
+    widthPct: Math.max(60, Math.min(94, num(c.widthPct, DEFAULT_TOP_CARD_CONFIG.widthPct))),
+    opacity: Math.max(0.5, Math.min(1, num(c.opacity, DEFAULT_TOP_CARD_CONFIG.opacity))),
+  };
+}
 
 // Type alias (not interface) so Remotion's `Composition` generic constraint
 // `Record<string, unknown>` is satisfied without losing prop typing.
@@ -374,6 +420,8 @@ export type EpisodeProps = {
   words: WordTiming[];
   captionConfig?: Partial<CaptionConfig>;
   fxConfig?: Partial<FxConfig>;
+  /** Phase B: External UI Overlay Layer config for the top-of-frame card stack. */
+  topCardConfig?: Partial<TopCardConfig>;
   /**
    * Render quality from the backend ("draft" | "hd"). `--scale` shrinks the output pixels but
    * Remotion's `useVideoConfig()` still reports the composition size, so this prop is the only
