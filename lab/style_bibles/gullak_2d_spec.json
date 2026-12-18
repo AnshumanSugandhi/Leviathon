@@ -147,7 +147,7 @@
       "default_set": "office_evening",
       "mood": "Warm-nostalgia Indian slice-of-life film. Sunset/turmeric balconies, evening tube lights, chai stalls and office corners drawn with paper grain and thick ink outlines.",
       "palette": {
-        "ink": "#1B1725",
+        "ink": "#231B22",
         "paper_cream": "#F4E4C1",
         "chai_orange": "#F08A3C",
         "turmeric_gold": "#F2B33D",
@@ -520,6 +520,8 @@
   "expression_rig": {
     "calm": { "brow_y": 0, "brow_tilt_deg": 0, "eye_open": 0.86, "eye_shape": "dot", "mouth": "soft_smile", "mouth_open": 0.08, "head_tilt_deg": 0, "lean_px": 0, "extras": [], "tone": "neutral" },
     "smug": { "brow_y": -1, "brow_tilt_deg": 8, "eye_open": 0.55, "eye_shape": "half_lid", "mouth": "crooked_smirk", "mouth_open": 0.05, "head_tilt_deg": 5, "lean_px": 2, "extras": ["raised_brow_left"], "tone": "confident" },
+    "stern": { "brow_y": 2, "brow_tilt_deg": 3, "eye_open": 0.62, "eye_shape": "half_lid", "mouth": "tight_smirk", "mouth_open": 0.04, "head_tilt_deg": 1, "lean_px": 0, "extras": [], "tone": "calm_confident" },
+    "composed": { "brow_y": 0, "brow_tilt_deg": 1, "eye_open": 0.78, "eye_shape": "dot", "mouth": "tight_smirk", "mouth_open": 0.03, "head_tilt_deg": 0, "lean_px": 0, "extras": [], "tone": "composed" },
     "shocked": { "brow_y": -10, "brow_tilt_deg": 0, "eye_open": 1.25, "eye_shape": "wide", "mouth": "o_gasp", "mouth_open": 0.8, "head_tilt_deg": -4, "lean_px": -4, "extras": ["sweat_drop", "speed_lines"], "tone": "alarm" },
     "dread": { "brow_y": -4, "brow_tilt_deg": -6, "eye_open": 0.92, "eye_shape": "dot", "mouth": "flat_tight", "mouth_open": 0.05, "head_tilt_deg": -3, "lean_px": 1, "extras": ["under_eye_shadow"], "tone": "fear" },
     "angry": { "brow_y": 3, "brow_tilt_deg": -18, "eye_open": 0.82, "eye_shape": "narrow", "mouth": "snarl", "mouth_open": 0.25, "head_tilt_deg": 0, "lean_px": 5, "extras": ["vein_mark", "speed_lines"], "tone": "hostile" },

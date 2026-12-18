@@ -23,6 +23,8 @@ import type {
 export const EXPRESSION_ORDER: readonly GullakExpression[] = [
   "calm",
   "smug",
+  "stern",
+  "composed",
   "shocked",
   "dread",
   "angry",
@@ -128,7 +130,7 @@ export const PALETTES: Record<GullakVariant, GullakPalette> = {
     paper: "#EFE3C8",
   },
   chupchaap_2d_film: {
-    ink: "#1B1725",
+    ink: "#231B22",
     paper_cream: "#F4E4C1",
     chai_orange: "#F08A3C",
     turmeric_gold: "#F2B33D",
@@ -165,7 +167,7 @@ export const DEFAULT_EXPRESSION_TOKENS: Record<
     browTiltDeg: number;
     eyeOpen: number;
     eyeShape: "dot" | "wide" | "half_lid" | "narrow" | "arc_smile";
-    mouth: "soft_smile" | "crooked_smirk" | "o_gasp" | "flat_tight" | "snarl" | "open_smile" | "small_o";
+    mouth: "soft_smile" | "crooked_smirk" | "tight_smirk" | "o_gasp" | "flat_tight" | "snarl" | "open_smile" | "small_o";
     mouthOpen: number;
     headTiltDeg: number;
     leanPx: number;
@@ -174,6 +176,10 @@ export const DEFAULT_EXPRESSION_TOKENS: Record<
 > = {
   calm: { browY: 0, browTiltDeg: 0, eyeOpen: 0.86, eyeShape: "dot", mouth: "soft_smile", mouthOpen: 0.08, headTiltDeg: 0, leanPx: 0, extras: [] },
   smug: { browY: -1, browTiltDeg: 8, eyeOpen: 0.55, eyeShape: "half_lid", mouth: "crooked_smirk", mouthOpen: 0.05, headTiltDeg: 5, leanPx: 2, extras: ["raised_brow_left"] },
+  // Calm strategist: focused flat brows, confident half-lidded eyes, subtle closed
+  // smirk. No vein mark / stress lines (extras stay empty) — quiet authority.
+  stern: { browY: 2, browTiltDeg: 3, eyeOpen: 0.62, eyeShape: "half_lid", mouth: "tight_smirk", mouthOpen: 0.04, headTiltDeg: 1, leanPx: 0, extras: [] },
+  composed: { browY: 0, browTiltDeg: 1, eyeOpen: 0.78, eyeShape: "dot", mouth: "tight_smirk", mouthOpen: 0.03, headTiltDeg: 0, leanPx: 0, extras: [] },
   shocked: { browY: -10, browTiltDeg: 0, eyeOpen: 1.25, eyeShape: "wide", mouth: "o_gasp", mouthOpen: 0.8, headTiltDeg: -4, leanPx: -4, extras: ["sweat_drop", "speed_lines"] },
   dread: { browY: -4, browTiltDeg: -6, eyeOpen: 0.92, eyeShape: "dot", mouth: "flat_tight", mouthOpen: 0.05, headTiltDeg: -3, leanPx: 1, extras: ["under_eye_shadow"] },
   angry: { browY: 3, browTiltDeg: -18, eyeOpen: 0.82, eyeShape: "narrow", mouth: "snarl", mouthOpen: 0.25, headTiltDeg: 0, leanPx: 5, extras: ["vein_mark", "speed_lines"] },
@@ -398,11 +404,11 @@ export function buildDefaultBlueprintProps(variant: GullakVariant = "deadlock_gu
           name: "Kabir",
           role: "narrator",
           outfit_style: variant === "deadlock_gullak_horror" ? "hoodie" : "kurta",
-          outfit_color: variant === "deadlock_gullak_horror" ? "#2B3566" : palette.chai_orange || "#F08A3C",
-          accent_color: palette.highlight,
-          hair_style: "short",
+          outfit_color: variant === "deadlock_gullak_horror" ? "#2B3566" : "#3D3430",
+          accent_color: variant === "deadlock_gullak_horror" ? palette.highlight : "#C9A86A",
+          hair_style: variant === "deadlock_gullak_horror" ? "short" : "messy",
           hair_color: palette.ink,
-          accessories: variant === "chupchaap_2d_film" ? ["moustache"] : [],
+          accessories: variant === "chupchaap_2d_film" ? ["glasses", "stubble"] : [],
           skin_color: palette.skin_warm || "#D9954A",
           voice_id: "",
           scale: 1,

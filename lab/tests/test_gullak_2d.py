@@ -151,6 +151,8 @@ def test_spec_has_all_camera_presets_expressions_and_parallax_ladder(spec):
     assert set(spec["expression_rig"]) == {
         "calm",
         "smug",
+        "stern",
+        "composed",
         "shocked",
         "dread",
         "angry",
@@ -231,7 +233,7 @@ def test_engine_source_files_are_pure_2d_and_decoupled():
     for symbol in ("TopCard", "Captions", "FxLayer", "OverlayStack", "topCardConfig", "captionConfig", "fxConfig"):
         assert symbol in overlays
     rig = (ENGINE_DIR / "src" / "CharacterRig.tsx").read_text(encoding="utf-8")
-    for expr in ("calm", "smug", "shocked", "dread", "angry", "warm", "whisper"):
+    for expr in ("calm", "smug", "stern", "composed", "shocked", "dread", "angry", "warm", "whisper"):
         assert expr in (ENGINE_DIR / "src" / "spec.ts").read_text(encoding="utf-8")
     assert "Math.random" not in rig
 

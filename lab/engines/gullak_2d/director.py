@@ -41,17 +41,28 @@ VALID_TOP_CARD_VARIANTS = ("horror", "law", "receipt", "nostalgia")
 VALID_FACINGS = ("left", "right", "camera")
 VALID_CAMERA_DIRECTIONS = (-1, 1)
 VALID_FRAMING_PRESETS = ("wide_2shot", "closeup_left", "closeup_right", "closeup_center")
-VALID_HAND_PROPS = ("envelope", "paper", "chai_cup")
+VALID_HAND_PROPS = (
+    "appraisal_paper",
+    "white_envelope",
+    "offer_letter",
+    "envelope",
+    "paper",
+    "chai_cup",
+)
 
 
 def _hand_prop_for(prop_name: str) -> str | None:
-    """Map a shot prop name to a pinned hand prop (envelope/paper/chai_cup)."""
+    """Map a prop name to a distinct pinned hand prop (checked most-specific first)."""
     p = str(prop_name or "").lower()
+    if "offer" in p:
+        return "offer_letter"
+    if "appraisal" in p:
+        return "appraisal_paper"
     if "envelope" in p or "lifafa" in p:
-        return "envelope"
+        return "white_envelope"
     if "chai" in p or "cup" in p or "tea" in p:
         return "chai_cup"
-    if any(k in p for k in ("paper", "letter", "appraisal", "resignation", "offer")):
+    if any(k in p for k in ("paper", "letter", "resignation")):
         return "paper"
     return None
 
@@ -1048,11 +1059,20 @@ def build_blueprint(
                     actors[aidx]["look_at"] = str(item["look_at"]).strip()
                 if isinstance(item.get("hand_prop"), str) and item["hand_prop"].strip():
                     actors[aidx]["hand_prop"] = str(item["hand_prop"]).strip()
+                # Explicit per-actor prop (preferred spelling) wins over shot.props.
+                explicit_prop = item.get("prop") or item.get("hand_prop")
+                if isinstance(explicit_prop, str) and explicit_prop.strip():
+                    actors[aidx]["prop"] = str(explicit_prop).strip()
+                    actors[aidx]["hand_prop"] = str(explicit_prop).strip()
         if len(actors) == 1 and not isinstance(raw_actors, list):
             if isinstance(beat.get("look_at"), str) and beat["look_at"].strip():
                 actors[0]["look_at"] = str(beat["look_at"]).strip()
             if isinstance(beat.get("hand_prop"), str) and beat["hand_prop"].strip():
                 actors[0]["hand_prop"] = str(beat["hand_prop"]).strip()
+            beat_prop = beat.get("prop") or beat.get("hand_prop")
+            if isinstance(beat_prop, str) and beat_prop.strip():
+                actors[0]["prop"] = str(beat_prop).strip()
+                actors[0]["hand_prop"] = str(beat_prop).strip()
 
         # Top card (strictly spoken-only receipt)
         card: dict[str, Any] | None = None
@@ -1139,12 +1159,14 @@ def build_blueprint(
                     actor["look_at"] = str(other.get("cast_id") or "camera")
                 else:
                     actor["look_at"] = "camera"
-        # Auto hand prop: first actor holds the hero shot prop when mappable.
+        # Auto hand prop: first actor holds the hero shot prop when mappable
+        # (explicit per-actor prop/hand_prop above always wins).
         if actors and not actors[0].get("hand_prop"):
             for prop_name in prop_list:
                 hp = _hand_prop_for(prop_name)
                 if hp:
                     actors[0]["hand_prop"] = hp
+                    actors[0]["prop"] = hp
                     break
 
         # Framing preset: explicit beat field / camera_preset alias / inferred.
@@ -1576,6 +1598,10 @@ def validate_blueprint(bp: dict[str, Any], spec: dict[str, Any] | None = None) -
                     not isinstance(actor["hand_prop"], str) or not actor["hand_prop"].strip()
                 ):
                     err(f"shots[{i}].actors[{ai}].hand_prop must be a non-empty string")
+                if "prop" in actor and (
+                    not isinstance(actor["prop"], str) or not actor["prop"].strip()
+                ):
+                    err(f"shots[{i}].actors[{ai}].prop must be a non-empty string")
 
         seq = shot.get("expression_sequence")
         if not isinstance(seq, list) or not seq:

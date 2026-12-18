@@ -19,8 +19,8 @@
       "name": "Bunty",
       "role": "protagonist",
       "outfit_style": "shirt",
-      "outfit_color": "#E05A36",
-      "accent_color": "#FFD166",
+      "outfit_color": "#C2603E",
+      "accent_color": "#D9B166",
       "hair_style": "curly",
       "hair_color": "#1B1725",
       "accessories": [],
@@ -33,8 +33,8 @@
       "name": "Boss",
       "role": "authority",
       "outfit_style": "shirt",
-      "outfit_color": "#2B4C7E",
-      "accent_color": "#F2B33D",
+      "outfit_color": "#47596B",
+      "accent_color": "#C9A86A",
       "hair_style": "short",
       "hair_color": "#1B1725",
       "accessories": [
@@ -49,12 +49,13 @@
       "name": "Kabir",
       "role": "narrator",
       "outfit_style": "kurta",
-      "outfit_color": "#F08A3C",
-      "accent_color": "#FFD166",
-      "hair_style": "short",
+      "outfit_color": "#3D3430",
+      "accent_color": "#C9A86A",
+      "hair_style": "messy",
       "hair_color": "#1B1725",
       "accessories": [
-        "moustache"
+        "glasses",
+        "stubble"
       ],
       "skin_color": "#E3A35D",
       "voice_id": "",
@@ -138,7 +139,9 @@
           },
           "layer_depth": 0.68,
           "talk": true,
-          "scale": 1.04
+          "scale": 1.04,
+          "prop": "appraisal_paper",
+          "hand_prop": "appraisal_paper"
         },
         {
           "cast_id": "bunty",
@@ -257,7 +260,9 @@
           },
           "layer_depth": 0.66,
           "talk": true,
-          "scale": 0.94
+          "scale": 0.94,
+          "prop": "white_envelope",
+          "hand_prop": "white_envelope"
         },
         {
           "cast_id": "boss",
@@ -380,7 +385,9 @@
           },
           "layer_depth": 0.68,
           "talk": true,
-          "scale": 0.94
+          "scale": 0.94,
+          "prop": "appraisal_paper",
+          "hand_prop": "appraisal_paper"
         },
         {
           "cast_id": "boss",
@@ -516,7 +523,6 @@
         }
       ],
       "props": [
-        "white_envelope",
         "office_desk"
       ],
       "expression_sequence": [
@@ -632,13 +638,13 @@
           },
           "layer_depth": 0.68,
           "talk": true,
-          "scale": 0.94
+          "scale": 0.94,
+          "prop": "offer_letter",
+          "hand_prop": "offer_letter"
         }
       ],
       "props": [
-        "resignation_letter",
-        "offer_letter",
-        "white_envelope"
+        "offer_letter"
       ],
       "expression_sequence": [
         {
@@ -735,7 +741,7 @@
           "action": "talk",
           "facing": "camera",
           "anchor": {
-            "x": 0.32,
+            "x": 0.7,
             "y": 0.9
           },
           "layer_depth": 0.68,
@@ -748,7 +754,7 @@
           "action": "point",
           "facing": "camera",
           "anchor": {
-            "x": 0.68,
+            "x": 0.3,
             "y": 0.9
           },
           "layer_depth": 0.64,
@@ -850,7 +856,7 @@
       "actors": [
         {
           "cast_id": "kabir",
-          "expression": "angry",
+          "expression": "stern",
           "action": "talk",
           "facing": "camera",
           "anchor": {
@@ -859,7 +865,7 @@
           },
           "layer_depth": 0.66,
           "talk": true,
-          "scale": 1.0
+          "scale": 0.88
         }
       ],
       "props": [
@@ -868,11 +874,11 @@
       "expression_sequence": [
         {
           "at_pct": 0.0,
-          "expression": "angry"
+          "expression": "stern"
         },
         {
-          "at_pct": 0.72,
-          "expression": "warm"
+          "at_pct": 0.74,
+          "expression": "composed"
         }
       ],
       "top_card": {
@@ -960,7 +966,7 @@
       "actors": [
         {
           "cast_id": "kabir",
-          "expression": "warm",
+          "expression": "composed",
           "action": "talk",
           "facing": "camera",
           "anchor": {
@@ -969,7 +975,7 @@
           },
           "layer_depth": 0.66,
           "talk": true,
-          "scale": 1.0
+          "scale": 0.88
         }
       ],
       "props": [
@@ -978,7 +984,11 @@
       "expression_sequence": [
         {
           "at_pct": 0.0,
-          "expression": "warm"
+          "expression": "composed"
+        },
+        {
+          "at_pct": 0.56,
+          "expression": "smug"
         }
       ],
       "top_card": {
@@ -2301,11 +2311,12 @@
         "dread"
       ],
       [
-        "angry",
-        "warm"
+        "stern",
+        "composed"
       ],
       [
-        "warm"
+        "composed",
+        "smug"
       ]
     ],
     "top_card_sequence": [

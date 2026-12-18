@@ -11,6 +11,8 @@ export type GullakAspect = "9:16" | "16:9";
 export type GullakExpression =
   | "calm"
   | "smug"
+  | "stern"
+  | "composed"
   | "shocked"
   | "dread"
   | "angry"
@@ -88,7 +90,13 @@ export interface GullakAnchor {
   y: number;
 }
 
-export type GullakHandProp = "envelope" | "paper" | "chai_cup";
+export type GullakHandProp =
+  | "appraisal_paper"
+  | "white_envelope"
+  | "offer_letter"
+  | "envelope"
+  | "paper"
+  | "chai_cup";
 
 export interface GullakActor {
   cast_id: string;
@@ -101,7 +109,13 @@ export interface GullakActor {
   scale?: number;
   /** Eye-gaze target: "camera" | "left" | "right" | another cast_id. */
   look_at?: string;
-  /** Pinned hand prop (or a raw shot-prop name like "white_envelope" / "appraisal_paper"). */
+  /**
+   * Explicit per-actor held prop (preferred spelling): "appraisal_paper" |
+   * "white_envelope" | "offer_letter" | legacy "envelope" / "paper" / "chai_cup".
+   * Only the named actor holds it — never inferred from shot.props at runtime.
+   */
+  prop?: GullakHandProp | string;
+  /** Legacy alias for `prop` (kept for director-built blueprints). */
   hand_prop?: GullakHandProp | string;
 }
 

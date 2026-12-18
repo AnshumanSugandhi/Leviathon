@@ -56,20 +56,15 @@ function inferPlane(layer: GullakLayer): string {
   return layer.id || "mid_architecture";
 }
 
-/** Map a raw shot prop name to a pinned hand prop for the CharacterRig. */
+/** Map a raw prop name to a distinct pinned hand prop (most-specific first). */
 export function handPropForShotProp(prop: string | undefined | null): string | undefined {
   const p = String(prop || "").toLowerCase();
   if (!p) return undefined;
-  if (p.includes("envelope") || p.includes("lifafa")) return "envelope";
+  if (p.includes("offer")) return "offer_letter";
+  if (p.includes("appraisal")) return "appraisal_paper";
+  if (p.includes("envelope") || p.includes("lifafa")) return "white_envelope";
   if (p.includes("chai") || p.includes("cup") || p.includes("tea")) return "chai_cup";
-  if (
-    p.includes("paper") ||
-    p.includes("letter") ||
-    p.includes("appraisal") ||
-    p.includes("resignation") ||
-    p.includes("offer")
-  )
-    return "paper";
+  if (p.includes("paper") || p.includes("letter") || p.includes("resignation")) return "paper";
   return undefined;
 }
 
@@ -245,15 +240,25 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
         )}
 
         {actors.map((actor, idx) => {
+          // Solo close-ups: hide the off-focus actor entirely so no stray
+          // eye/ear/hand photobombs the edge of the lead's clean close-up.
+          const isSoloCloseup =
+            (framingPreset === "closeup_left" || framingPreset === "closeup_right") && actors.length > 1;
+          if (isSoloCloseup) {
+            const byAnchorX = actors
+              .map((a, i) => ({ i, x: a.anchor?.x ?? 0.5 }))
+              .sort((a, b) => a.x - b.x);
+            const leadIdx =
+              framingPreset === "closeup_left"
+                ? byAnchorX[0]?.i
+                : byAnchorX[byAnchorX.length - 1]?.i;
+            if (idx !== leadIdx) return null;
+          }
           const depth = Math.max(0, Math.min(1, actor.layer_depth ?? PARALLAX_DEPTHS.characters));
           const resolvedExpr = idx === 0 && activeShot.expression_sequence?.length ? activeExpression : actor.expression;
-          // Pinned hand prop: explicit actor.hand_prop wins; otherwise the
-          // first/talking actor holds the shot's hero prop (appraisal sheet,
-          // white envelope, chai cup) so Day #8 props are actually visible.
-          const shotHandProp = (activeShot.props || []).map(handPropForShotProp).find(Boolean);
-          const handProp =
-            actor.hand_prop ||
-            (idx === 0 || actor.talk ? shotHandProp : undefined);
+          // Held props are explicit per actor (`actor.prop`, legacy
+          // `hand_prop`): never inferred from shot.props / talk status here.
+          const handProp = actor.prop || actor.hand_prop;
           const resolvedActor: GullakActor = {
             ...actor,
             expression: resolvedExpr,
@@ -293,7 +298,11 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
                 height={height}
                 words={words}
                 time={timeSec}
-                totalActors={actors.length}
+                totalActors={
+                  (framingPreset === "closeup_left" || framingPreset === "closeup_right") && actors.length > 1
+                    ? 1
+                    : actors.length
+                }
               />
             </AbsoluteFill>
           );
