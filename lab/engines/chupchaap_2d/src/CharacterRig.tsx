@@ -374,24 +374,70 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   };
 
   const renderHairFront = () => {
-    if (hairStyle === "curly") {
+    // Neat combed side-part (Boss): smooth corporate cap + part lines.
+    if (hairStyle === "side_part") {
       return (
-        <g fill={hairColor} stroke={INK} strokeWidth={9}>
-          {[110, 150, 210, 270, 310].map((cx, i) => (
-            <circle key={i} cx={cx} cy={i === 2 ? 128 : 152} r={38} />
-          ))}
+        <g>
+          <path
+            d="M 90 234 Q 92 126 210 116 Q 328 126 330 234 Q 284 178 214 182 Q 148 186 90 234 Z"
+            fill={hairColor}
+            stroke={INK}
+            strokeWidth={10}
+            strokeLinejoin="round"
+          />
+          {/* Comb-through part lines */}
+          <g stroke={hexToRgba("#FFFFFF", 0.22)} strokeWidth={5} strokeLinecap="round" fill="none">
+            <path d="M 156 134 Q 210 122 262 142" />
+            <path d="M 148 152 Q 208 138 268 158" />
+            <path d="M 142 170 Q 206 156 272 176" />
+          </g>
+          {/* Defined part on the left */}
+          <path d="M 152 128 Q 148 158 146 184" stroke={INK} strokeWidth={6} strokeLinecap="round" fill="none" />
         </g>
       );
     }
-    if (hairStyle === "messy") {
+    // Clean modern textured crop (Bunty): smooth cap with subtle strand cuts.
+    if (hairStyle === "textured") {
       return (
-        <path
-          d="M 86 230 Q 82 138 140 108 L 158 132 L 186 94 L 214 126 L 248 96 L 272 132 L 304 112 Q 338 150 334 230 Q 284 172 210 176 Q 136 172 86 230 Z"
-          fill={hairColor}
-          stroke={INK}
-          strokeWidth={10}
-          strokeLinejoin="round"
-        />
+        <g>
+          <path
+            d="M 92 232 Q 96 130 210 120 Q 324 130 328 232 Q 282 172 210 176 Q 138 172 92 232 Z"
+            fill={hairColor}
+            stroke={INK}
+            strokeWidth={10}
+            strokeLinejoin="round"
+          />
+          {/* Textured fringe notches (crisp, not bulbous) */}
+          <g fill={hairColor} stroke={INK} strokeWidth={7} strokeLinejoin="round">
+            <path d="M 118 196 L 136 168 L 152 194 Z" />
+            <path d="M 164 186 L 186 156 L 204 184 Z" />
+            <path d="M 216 184 L 238 158 L 254 188 Z" />
+            <path d="M 264 192 L 282 168 L 296 198 Z" />
+          </g>
+        </g>
+      );
+    }
+    // Clean side-swept fringe (Kabir): smooth cap + asymmetric sweep.
+    if (hairStyle === "side_swept") {
+      return (
+        <g>
+          <path
+            d="M 90 234 Q 94 124 214 114 Q 330 122 330 230 Q 288 170 212 174 Q 146 178 90 234 Z"
+            fill={hairColor}
+            stroke={INK}
+            strokeWidth={10}
+            strokeLinejoin="round"
+          />
+          {/* Side-swept fringe band across the forehead */}
+          <path
+            d="M 112 200 Q 150 138 258 132 Q 318 138 326 196 Q 290 152 214 158 Q 152 164 112 200 Z"
+            fill={hairColor}
+            stroke={INK}
+            strokeWidth={7}
+            strokeLinejoin="round"
+          />
+          <path d="M 168 146 Q 226 132 288 152" stroke={hexToRgba("#FFFFFF", 0.18)} strokeWidth={5} strokeLinecap="round" fill="none" />
+        </g>
       );
     }
     return (
@@ -406,30 +452,72 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   };
 
   const renderOutfitDetails = () => {
-    if (outfitStyle === "shirt") {
+    // Boss: structured executive suit blazer — crisp lapels, white dress
+    // shirt, burgundy necktie, chest pocket square. No dots, no square pocket.
+    if (outfitStyle === "suit") {
       return (
         <g>
-          <path d="M 176 410 L 210 452 L 244 410" fill={skin} stroke={INK} strokeWidth={8} strokeLinejoin="round" />
-          <line x1={210} y1={452} x2={210} y2={618} stroke={INK} strokeWidth={7} />
-          {[488, 524, 560, 596].map((by, i) => (
-            <circle key={i} cx={210} cy={by} r={6} fill={accent} stroke={INK} strokeWidth={3} />
+          {/* White dress-shirt V under the blazer */}
+          <path d="M 182 408 L 210 456 L 238 408 L 228 398 L 210 418 L 192 398 Z" fill="#F5F2EA" stroke={INK} strokeWidth={6} strokeLinejoin="round" />
+          {/* Burgundy necktie: knot + tapered blade */}
+          <path d="M 202 446 L 218 446 L 214 464 L 206 464 Z" fill="#7A2E3A" stroke={INK} strokeWidth={5} strokeLinejoin="round" />
+          <path d="M 206 464 L 214 464 L 219 546 L 210 562 L 201 546 Z" fill="#7A2E3A" stroke={INK} strokeWidth={5} strokeLinejoin="round" />
+          {/* Crisp blazer lapels */}
+          <path d="M 176 410 L 210 458 L 198 476 L 164 430 Z" fill={hexToRgba(INK, 0.30)} stroke={INK} strokeWidth={6} strokeLinejoin="round" />
+          <path d="M 244 410 L 210 458 L 222 476 L 256 430 Z" fill={hexToRgba(INK, 0.30)} stroke={INK} strokeWidth={6} strokeLinejoin="round" />
+          {/* Shoulder seam structure */}
+          <line x1={150} y1={430} x2={172} y2={416} stroke={hexToRgba(INK, 0.4)} strokeWidth={5} strokeLinecap="round" />
+          <line x1={270} y1={430} x2={248} y2={416} stroke={hexToRgba(INK, 0.4)} strokeWidth={5} strokeLinecap="round" />
+          {/* Chest pocket square (his left / screen right) */}
+          <rect x={242} y={488} width={30} height={20} rx={4} fill="#F5F2EA" stroke={INK} strokeWidth={5} />
+          <path d="M 246 490 L 252 482 L 258 490 L 264 482 L 270 490" fill="none" stroke="#D9A86A" strokeWidth={4} strokeLinejoin="round" />
+          {/* Double-breasted buttons */}
+          {[540, 578].map((by, i) => (
+            <circle key={i} cx={196} cy={by} r={5} fill="#D9A86A" stroke={INK} strokeWidth={3} />
           ))}
-          <rect x={242} y={486} width={30} height={36} rx={5} fill={hexToRgba(accent, 0.85)} stroke={INK} strokeWidth={5} />
         </g>
       );
     }
-    if (outfitStyle === "kurta") {
+    // Bunty: crisp smart-casual collared shirt with corporate ID lanyard.
+    if (outfitStyle === "shirt_smart") {
+      return (
+        <g>
+          {/* Clean collar V */}
+          <path d="M 180 406 L 210 446 L 240 406 L 230 394 L 210 418 L 190 394 Z" fill="#F8F5EC" stroke={INK} strokeWidth={6} strokeLinejoin="round" />
+          {/* Placket + small buttons */}
+          <line x1={210} y1={446} x2={210} y2={618} stroke={hexToRgba(INK, 0.55)} strokeWidth={5} />
+          {[478, 516, 554, 592].map((by, i) => (
+            <circle key={i} cx={210} cy={by} r={4.5} fill="#F8F5EC" stroke={INK} strokeWidth={3} />
+          ))}
+          {/* Corporate ID badge lanyard */}
+          <path d="M 190 428 L 203 522" stroke={accent} strokeWidth={8} strokeLinecap="round" />
+          <path d="M 230 428 L 217 522" stroke={accent} strokeWidth={8} strokeLinecap="round" />
+          <rect x={188} y={522} width={44} height={56} rx={7} fill="#FFFDF7" stroke={INK} strokeWidth={6} />
+          <rect x={196} y={532} width={18} height={22} rx={3} fill={hexToRgba(INK, 0.35)} />
+          <line x1={220} y1={536} x2={226} y2={536} stroke={INK} strokeWidth={4} strokeLinecap="round" />
+          <line x1={220} y1={546} x2={226} y2={546} stroke={INK} strokeWidth={4} strokeLinecap="round" />
+          <line x1={196} y1={566} x2={224} y2={566} stroke={INK} strokeWidth={4} strokeLinecap="round" />
+          {/* Tailored cuff hint at the waist line */}
+          <line x1={152} y1={600} x2={268} y2={600} stroke={hexToRgba(INK, 0.25)} strokeWidth={5} />
+        </g>
+      );
+    }
+    // Kabir: sleek Mandarin-collar jacket over a black tee.
+    if (outfitStyle === "mandarin") {
       const hem = 646;
       return (
         <g>
-          <path d={`M 180 410 L 210 444 L 240 410`} fill={skin} stroke={INK} strokeWidth={8} strokeLinejoin="round" />
-          {/* Crisp collar band (Kabir's charcoal kurta) over the V neck */}
-          <path d="M 172 404 L 210 448 L 248 404 L 238 390 L 210 422 L 182 390 Z" fill={hexToRgba(INK, 0.22)} stroke={INK} strokeWidth={6} strokeLinejoin="round" />
-          <line x1={210} y1={444} x2={210} y2={hem - 12} stroke={INK} strokeWidth={6} />
-          {[486, 532, 578, 620].map((by, i) =>
-            by < hem - 6 ? <circle key={i} cx={210} cy={by} r={5.5} fill={accent} stroke={INK} strokeWidth={3} /> : null
-          )}
-          <path d={`M 150 ${hem - 16} Q 210 ${hem} 270 ${hem - 16}`} fill="none" stroke={accent} strokeWidth={10} strokeLinecap="round" />
+          {/* Black tee peeking at the neck */}
+          <path d="M 190 408 L 210 440 L 230 408 Z" fill="#17131A" stroke={INK} strokeWidth={6} strokeLinejoin="round" />
+          {/* Mandarin collar band (no V, no skin) */}
+          <path d="M 176 402 Q 210 388 244 402 L 244 426 Q 210 412 176 426 Z" fill={hexToRgba(INK, 0.45)} stroke={INK} strokeWidth={6} strokeLinejoin="round" />
+          {/* Centre placket + gold buttons */}
+          <line x1={210} y1={428} x2={210} y2={hem - 14} stroke={hexToRgba(INK, 0.5)} strokeWidth={6} />
+          {[472, 528, 584].map((by, i) => (
+            <circle key={i} cx={210} cy={by} r={5} fill={accent} stroke={INK} strokeWidth={3} />
+          ))}
+          {/* Sharp jacket hem line */}
+          <path d={`M 150 ${hem - 16} Q 210 ${hem - 4} 270 ${hem - 16}`} fill="none" stroke={hexToRgba(INK, 0.5)} strokeWidth={8} strokeLinecap="round" />
         </g>
       );
     }
@@ -679,12 +767,14 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
 
           {renderMouth()}
 
-          {/* Glasses (Kabir) */}
+          {/* Sharp rectangular glasses (Kabir) */}
           {hasAccessory(accessories, "glasses") && (
             <g fill={hexToRgba("#FFFFFF", 0.14)} stroke={INK} strokeWidth={8}>
-              <rect x={132} y={222} width={68} height={56} rx={18} />
-              <rect x={220} y={222} width={68} height={56} rx={18} />
-              <line x1={200} y1={246} x2={220} y2={246} strokeWidth={7} />
+              <rect x={130} y={224} width={72} height={52} rx={6} />
+              <rect x={218} y={224} width={72} height={52} rx={6} />
+              <line x1={202} y1={244} x2={218} y2={244} strokeWidth={7} />
+              <line x1={130} y1={238} x2={112} y2={232} strokeWidth={6} strokeLinecap="round" />
+              <line x1={290} y1={238} x2={308} y2={232} strokeWidth={6} strokeLinecap="round" />
             </g>
           )}
 

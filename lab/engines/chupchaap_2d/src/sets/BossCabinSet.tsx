@@ -1,15 +1,22 @@
 /**
- * BossCabinSet — stylized 100%-code Mumbai executive office (1080x1920 SVG).
+ * BossCabinSet — stylized 100%-code Mumbai executive office (1080x1920 SVG),
+ * split into two layers so characters stage naturally:
  *
- * Twilight purple-amber window skyline, clean mahogany desk, wall clock,
- * potted plant, framed growth chart. The top 20% (y < 384) is kept clear of
- * props/lamps so callout tags and speech bubbles never collide with set
- * dressing. Flat fills + one cheap radial glow only — no filters.
+ *   BossCabinBackdrop — cabin wall, twilight window skyline, wall clock,
+ *                       framed growth chart (clipPath-guarded), potted
+ *                       plant, floor. Rendered BEHIND the characters.
+ *   BossCabinDesk     — foreground mahogany desk (top, drawers, lamp on the
+ *                       left, BOSS nameplate on Boss's right side, clear of
+ *                       Bunty). Rendered IN FRONT of characters' lower
+ *                       torsos/legs so Boss/Bunty read waist-up behind desk.
+ *
+ * The top 20% (y < 384) stays clear of props/lamps. Flat fills + one cheap
+ * radial glow only — no filters.
  */
 import React from "react";
 import { INK } from "../spec";
 
-export const BossCabinSet: React.FC<{ frame: number }> = ({ frame }) => {
+export const BossCabinBackdrop: React.FC<{ frame: number }> = ({ frame }) => {
   // Wall clock: second hand ticks deterministically (1 rev / 60s).
   const secondAngle = ((frame / 30) % 60) * 6;
   const minuteAngle = 210 + (frame / 30) * 0.5;
@@ -33,15 +40,14 @@ export const BossCabinSet: React.FC<{ frame: number }> = ({ frame }) => {
           <stop offset="0.82" stopColor="#F0A33C" />
           <stop offset="1" stopColor="#FFD166" />
         </linearGradient>
-        <linearGradient id="bc-desk" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#7C4430" />
-          <stop offset="0.12" stopColor="#6B3A2A" />
-          <stop offset="1" stopColor="#54291D" />
-        </linearGradient>
         <radialGradient id="bc-glow" cx="0.5" cy="0.5" r="0.5">
           <stop offset="0" stopColor="#FFD166" stopOpacity="0.28" />
           <stop offset="1" stopColor="#FFD166" stopOpacity="0" />
         </radialGradient>
+        {/* Chart interior guard: bars can never leak past the white frame */}
+        <clipPath id="bc-chart-clip">
+          <rect x="-72" y="-62" width="144" height="118" />
+        </clipPath>
       </defs>
 
       {/* Wall + wainscot */}
@@ -87,7 +93,7 @@ export const BossCabinSet: React.FC<{ frame: number }> = ({ frame }) => {
         <rect x="136" y="890" width="808" height="26" rx="8" fill="#3A2C48" stroke={INK} strokeWidth="8" />
       </g>
 
-      {/* Warm lamp glow over the desk (cheap radial gradient, no blur) */}
+      {/* Warm lamp glow over the desk area (cheap radial gradient, no blur) */}
       <ellipse cx="540" cy="1330" rx="560" ry="330" fill="url(#bc-glow)" />
 
       {/* Wall clock (left) */}
@@ -118,24 +124,29 @@ export const BossCabinSet: React.FC<{ frame: number }> = ({ frame }) => {
         <circle cx="0" cy="0" r="7" fill="#B9472F" stroke={INK} strokeWidth="3" />
       </g>
 
-      {/* Framed growth chart (right wall) */}
+      {/* Framed growth chart (right wall) — clipped, bars grow UP from baseline */}
       <g transform="translate(880 540)">
         <rect x="-90" y="-80" width="180" height="160" rx="10" fill="#F4E4C1" stroke={INK} strokeWidth="10" />
-        <line x1="-64" y1="44" x2="64" y2="44" stroke={INK} strokeWidth="6" />
-        <line x1="-64" y1="44" x2="-64" y2="-52" stroke={INK} strokeWidth="6" />
-        {[
-          [-46, 22, 34, "#8A7A5C"],
-          [-16, 6, 56, "#F08A3C"],
-          [14, -18, 82, "#B9472F"],
-          [44, -40, 104, "#3F7D5A"],
-        ].map(([x, top, h, c], i) => (
-          <rect key={i} x={x as number} y={top as number} width="22" height={104 - (h as number)} fill={c as string} stroke={INK} strokeWidth="4" />
-        ))}
-        <polyline points="-40,20 -10,-4 20,-30 52,-52" fill="none" stroke="#2C7A7B" strokeWidth="6" strokeLinecap="round" />
+        <g clipPath="url(#bc-chart-clip)">
+          {/* Axes */}
+          <line x1="-60" y1="44" x2="60" y2="44" stroke={INK} strokeWidth="5" />
+          <line x1="-60" y1="44" x2="-60" y2="-50" stroke={INK} strokeWidth="5" />
+          {/* Bars: every bar rises from baseline y=44, heights capped at 88 */}
+          {[
+            { x: -50, h: 26, c: "#8A7A5C" },
+            { x: -22, h: 44, c: "#F08A3C" },
+            { x: 6, h: 64, c: "#B9472F" },
+            { x: 34, h: 86, c: "#3F7D5A" },
+          ].map((bar, i) => (
+            <rect key={i} x={bar.x} y={44 - bar.h} width="22" height={bar.h} fill={bar.c} stroke={INK} strokeWidth="4" />
+          ))}
+          {/* Trend line kept inside the frame */}
+          <polyline points="-44,16 -16,-2 12,-22 40,-42" fill="none" stroke="#2C7A7B" strokeWidth="5" strokeLinecap="round" />
+        </g>
       </g>
 
-      {/* Potted plant (right corner) */}
-      <g transform="translate(965 1290)">
+      {/* Potted plant (right corner, behind the cast) */}
+      <g transform="translate(985 1290)">
         <g stroke={INK} strokeWidth="8" fill="#3F7D5A">
           <path d="M 0 0 Q -60 -90 -30 -170 Q 6 -110 4 -20 Z" />
           <path d="M 6 -10 Q 66 -100 44 -186 Q 4 -116 0 -24 Z" />
@@ -144,6 +155,37 @@ export const BossCabinSet: React.FC<{ frame: number }> = ({ frame }) => {
         <path d="M -52 0 L 52 0 L 38 96 L -38 96 Z" fill="#B9472F" stroke={INK} strokeWidth="10" strokeLinejoin="round" />
         <rect x="-58" y="-14" width="116" height="24" rx="8" fill="#D65B3F" stroke={INK} strokeWidth="8" />
       </g>
+
+      {/* Subtle dust motes (deterministic, tiny, no filters) */}
+      {[0, 1, 2, 3, 4].map((i) => {
+        const x = 200 + i * 180 + Math.sin(frame / 40 + i * 2.1) * 30;
+        const y = 1000 + ((frame * 0.6 + i * 220) % 500);
+        return <circle key={i} cx={x} cy={y} r="4" fill="#FFD166" opacity="0.18" />;
+      })}
+    </svg>
+  );
+};
+
+/**
+ * Foreground desk layer — rendered IN FRONT of the characters in boss_cabin
+ * beats. Lamp sits on the LEFT end (Bunty's side, low), BOSS nameplate on
+ * Boss's RIGHT side of the desk, cleanly clear of Bunty.
+ */
+export const BossCabinDesk: React.FC = () => {
+  return (
+    <svg
+      viewBox="0 0 1080 1920"
+      width="1080"
+      height="1920"
+      style={{ position: "absolute", inset: 0, display: "block", pointerEvents: "none" }}
+    >
+      <defs>
+        <linearGradient id="bc-desk" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#7C4430" />
+          <stop offset="0.12" stopColor="#6B3A2A" />
+          <stop offset="1" stopColor="#54291D" />
+        </linearGradient>
+      </defs>
 
       {/* Clean mahogany desk */}
       <g>
@@ -159,28 +201,23 @@ export const BossCabinSet: React.FC<{ frame: number }> = ({ frame }) => {
             <circle cx="780" cy={y + 33} r="9" fill="#D9A86A" stroke={INK} strokeWidth="4" />
           </g>
         ))}
-        {/* Desk lamp (kept low — never in the top 20%) */}
-        <g transform="translate(880 1400)">
+
+        {/* Desk lamp — LEFT end (kept low, never in the top 20%) */}
+        <g transform="translate(160 1400)">
           <rect x="-8" y="-120" width="16" height="120" fill={INK} />
           <path d="M -56 -120 L 56 -120 L 30 -178 L -30 -178 Z" fill="#2C7A7B" stroke={INK} strokeWidth="9" strokeLinejoin="round" />
           <ellipse cx="0" cy="-118" rx="40" ry="8" fill="#FFD166" opacity="0.85" />
           <ellipse cx="0" cy="4" rx="52" ry="12" fill={INK} />
         </g>
-        {/* Nameplate */}
-        <g transform="translate(240 1400)">
+
+        {/* BOSS nameplate — Boss's right side of the desk, clear of Bunty */}
+        <g transform="translate(900 1400)">
           <rect x="-110" y="-46" width="220" height="46" rx="8" fill="#D9A86A" stroke={INK} strokeWidth="8" />
           <text x="0" y="-12" textAnchor="middle" fontSize="30" fontWeight="800" fill={INK} fontFamily="BebasNeue, Poppins, sans-serif" letterSpacing="2">
-            BOSS CABIN
+            BOSS
           </text>
         </g>
       </g>
-
-      {/* Subtle dust motes (deterministic, tiny, no filters) */}
-      {[0, 1, 2, 3, 4].map((i) => {
-        const x = 200 + i * 180 + Math.sin(frame / 40 + i * 2.1) * 30;
-        const y = 1000 + ((frame * 0.6 + i * 220) % 500);
-        return <circle key={i} cx={x} cy={y} r="4" fill="#FFD166" opacity="0.18" />;
-      })}
     </svg>
   );
 };

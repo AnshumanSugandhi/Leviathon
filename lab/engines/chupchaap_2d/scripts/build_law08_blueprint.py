@@ -25,6 +25,30 @@ assert len(words) == 172, len(words)
 
 cast = demo["cast"]
 
+# QA polish: sharp corporate wardrobe (engine renders these styles).
+CAST_OVERRIDES = {
+    "boss": {
+        "outfit_style": "suit",
+        "outfit_color": "#2B3242",  # charcoal-navy executive blazer
+        "accent_color": "#D9A86A",
+        "hair_style": "side_part",
+    },
+    "bunty": {
+        "outfit_style": "shirt_smart",
+        "outfit_color": "#CFE0EE",  # crisp light-blue corporate shirt
+        "accent_color": "#2C7A7B",  # ID lanyard teal
+        "hair_style": "textured",
+    },
+    "kabir": {
+        "outfit_style": "mandarin",
+        "outfit_color": "#2B2320",  # dark espresso Mandarin-collar jacket
+        "accent_color": "#C9A86A",
+        "hair_style": "side_swept",
+    },
+}
+for member in cast:
+    member.update(CAST_OVERRIDES.get(member["id"], {}))
+
 def actor(cast_id, expression, x, facing, pose="rest", prop=None, talk=False, look_at=None, scale=None):
     a = {
         "cast_id": cast_id,
@@ -59,7 +83,7 @@ beat(0, 90, "scene", set="boss_cabin", camera="push_in",
 beat(90, 147, "scene", set="boss_cabin", camera="tight_right",
      actors=[actor("boss", "smug", BOSS_X, "left", "present_prop", prop="appraisal_paper", look_at="bunty"),
              actor("bunty", "composed", BUNTY_X, "right", look_at="boss")],
-     callout_tag={"text": "SIRF 5%?", "theme": "red", "at_pct": 0.25, "side": "left"})
+     callout_tag={"text": "SIRF 5%?", "theme": "red", "variant": "stat", "at_pct": 0.25, "side": "left"})
 # 2  4.9-6.8   "sirf 5 percent hike thama di"
 beat(147, 204, "prop_macro", prop_macro="appraisal_5pct", backdrop="slate")
 # 3  6.8-8.4   "Bunty ki jeb mein"
@@ -73,7 +97,7 @@ beat(252, 300, "prop_macro", prop_macro="white_envelope_drop", backdrop="teal")
 beat(300, 379, "scene", set="boss_cabin", camera="hold",
      actors=[actor("bunty", "composed", BUNTY_X, "right", look_at="boss"),
              actor("boss", "stern", BOSS_X, "left", "hands_on_hips", look_at="bunty")],
-     callout_tag={"text": "15% MANGA?", "theme": "red", "at_pct": 0.25})
+     callout_tag={"text": "15% MANGA?", "theme": "red", "variant": "stat", "at_pct": 0.25})
 # 6  12.63-14.53 "Ulta hua. Bunty muskura kar"
 beat(379, 436, "scene", set="boss_cabin", camera="tight_left",
      actors=[actor("bunty", "smug", BUNTY_X, "right", look_at="camera"),
@@ -88,7 +112,7 @@ beat(436, 514, "scene", set="boss_cabin", camera="tight_left",
 beat(514, 583, "scene", set="boss_cabin", camera="tight_left",
      actors=[actor("bunty", "smug", BUNTY_X, "right", "hands_on_hips", look_at="boss"),
              actor("boss", "stern", BOSS_X, "left")],
-     stamp={"text": "0% CHAHIYE", "theme": "red", "at_pct": 0.4},
+     stamp={"text": "0% CHAHIYE", "theme": "red", "at_pct": 0.4, "rotate": -6},
      punch_text="ZERO PERCENT")
 # 9  19.43-22.17 "Boss khush hokar bola Good boy"
 beat(583, 665, "scene", set="boss_cabin", camera="tight_right",
@@ -101,12 +125,12 @@ beat(665, 721, "scene", set="boss_cabin", camera="whip_left",
              actor("boss", "composed", BOSS_X, "left")])
 # 11 24.02-26.9 "lifafa desk par rakh diya"
 beat(721, 807, "prop_macro", prop_macro="white_envelope_drop", backdrop="mustard")
-# 12 26.9-29.3 "Andar tha Bunty ka resignation"
+# 12 26.9-29.3 "Andar tha Bunty ka resignation" — 2-document reveal, no VS
 beat(807, 879, "info_card", layout="split_compare", backdrop="crimson",
      card={"title": "LIFAFA KE ANDAR",
-           "left": {"label": "2 SAAL OVERTIME", "value": "5%", "theme": "white"},
-           "right": {"label": "RIVAL OFFER", "value": "+40%", "theme": "red"},
-           "center_badge": "VS"})
+           "left": {"label": "RESIGNATION LETTER", "value": "BUNTY", "theme": "white", "icon": "resignation"},
+           "right": {"label": "RIVAL OFFER LETTER", "value": "+40% HIKE", "theme": "red", "icon": "offer_letter"},
+           "center_badge": "+"})
 # 13 29.3-31.0 "aur sabse badi rival company ka"
 beat(879, 930, "scene", set="boss_cabin", camera="tight_right",
      actors=[actor("boss", "shocked", BOSS_X, "left", "arms_up_shock", look_at="camera"),
@@ -129,7 +153,7 @@ beat(1141, 1197, "scene", set="boss_cabin", camera="whip_left",
 beat(1197, 1252, "scene", set="boss_cabin", camera="tight_right",
      actors=[actor("boss", "shocked", BOSS_X, "left", "arms_up_shock", look_at="camera"),
              actor("bunty", "smug", BUNTY_X, "right")],
-     stamp={"text": "35% HIKE", "theme": "green", "at_pct": 0.35, "rotate": -10})
+     stamp={"text": "35% HIKE", "theme": "green", "at_pct": 0.35, "rotate": -6})
 # 19 41.74-44.2 "Yahi hai Robert Greene ka" — Kabir on the Worli rooftop
 beat(1252, 1326, "scene", set="worli_rooftop", camera="push_in",
      actors=[actor("kabir", "calm", 0.5, "camera", "present_prop", talk=True, look_at="camera")],
@@ -149,18 +173,18 @@ beat(1469, 1531, "scene", set="worli_rooftop", camera="push_in",
 beat(1531, 1593, "scene", set="worli_rooftop", camera="hold",
      actors=[actor("kabir", "smug", 0.5, "camera", "hands_on_hips", talk=True, look_at="camera")],
      callout_tag={"text": "SMART YA BLUFF?", "theme": "yellow", "at_pct": 0.15})
-# 24 53.1-55.4 "Comment mein Law 8 likho"
+# 24 53.1-55.4 "Comment mein Law 8 likho" — no background stamp (QA: muddy)
 beat(1593, 1662, "info_card", layout="stamp_verdict", backdrop="crimson",
-     card={"verdict": "COMMENT: LAW 8", "stamp": "LAW 8", "subtitle": "AAJ HI LIKHO"})
-# 25 55.4-57.0 "aur agle episode mein dekho"
+     card={"verdict": "COMMENT: LAW 8", "subtitle": "AAJ HI LIKHO"})
+# 25 55.4-57.0 "aur agle episode mein dekho" — calm knowing smug (QA: no wide laugh)
 beat(1662, 1710, "scene", set="worli_rooftop", camera="pull_out",
-     actors=[actor("kabir", "warm", 0.5, "camera", "present_prop", talk=True, look_at="camera")],
+     actors=[actor("kabir", "smug", 0.5, "camera", "present_prop", talk=True, look_at="camera")],
      punch_text="AGLE EPISODE")
 # 26 57.0-59.43 "jab Boss ne Bunty ki file dustbin mein fenki"
 beat(1710, 1783, "prop_macro", prop_macro="dustbin_teaser", backdrop="slate")
 # 27 59.43-62.37 "Law 9 ke liye abhi follow kar lo Chupchaap"
 beat(1783, 1871, "info_card", layout="law_title", backdrop="teal",
-     card={"title": "LAW #9", "subtitle": "DUSTBIN TEASER — ABHI FOLLOW KARO"})
+     card={"title": "LAW #9", "subtitle": "BOSS NE FILE PHEK DI — FOLLOW KARO"})
 
 beats = []
 for i, b in enumerate(B):

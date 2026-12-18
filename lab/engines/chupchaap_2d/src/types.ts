@@ -131,6 +131,12 @@ export interface ChupActor {
 export interface ChupCalloutTag {
   text: string;
   theme: ChupTagTheme;
+  /**
+   * Visual variant:
+   *   "pill" — compact rounded narrative badge (default)
+   *   "stat" — angled numeric/money stat chip with accent fill
+   */
+  variant?: "pill" | "stat";
   /** Beat progress (0..1) when the tag pops in. */
   at_pct?: number;
   /** Screen side for horizontal placement (default "right"). */
@@ -157,6 +163,8 @@ export interface ChupSplitSide {
   label: string;
   value: string;
   theme?: ChupTagTheme;
+  /** Optional mini document icon above the label (2-document reveals). */
+  icon?: "resignation" | "offer_letter";
 }
 
 export interface ChupLedgerRow {

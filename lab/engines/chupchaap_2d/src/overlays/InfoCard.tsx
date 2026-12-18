@@ -121,6 +121,41 @@ export const InfoCard: React.FC<InfoCardProps> = ({
       case "split_compare": {
         const left = card.left || { label: "", value: "" };
         const right = card.right || { label: "", value: "" };
+        // Mini document icons for 2-document reveals (resignation / offer).
+        const docIcon = (icon: string | undefined) => {
+          if (icon === "resignation") {
+            return (
+              <svg width="120" height="150" viewBox="0 0 120 150" style={{ display: "block", margin: "0 auto 14px" }}>
+                <rect x="14" y="10" width="92" height="126" rx="8" fill="#FFFDF7" stroke={INK} strokeWidth="7" />
+                <rect x="26" y="24" width="68" height="16" rx="4" fill="#B9472F" />
+                {[54, 70, 86].map((y) => (
+                  <line key={y} x1="26" y1={y} x2="94" y2={y} stroke={INK} strokeWidth="5" strokeLinecap="round" opacity="0.7" />
+                ))}
+                {/* Signature line + squiggle */}
+                <line x1="26" y1="118" x2="94" y2="118" stroke={INK} strokeWidth="5" />
+                <path d="M 32 112 q 8 -10 14 0 q 6 8 12 -2 q 6 -8 14 2" fill="none" stroke="#2C7A7B" strokeWidth="4" strokeLinecap="round" />
+              </svg>
+            );
+          }
+          if (icon === "offer_letter") {
+            return (
+              <svg width="120" height="150" viewBox="0 0 120 150" style={{ display: "block", margin: "0 auto 14px" }}>
+                <rect x="14" y="10" width="92" height="126" rx="8" fill="#2B4C7E" stroke={INK} strokeWidth="7" />
+                <rect x="22" y="18" width="76" height="110" rx="5" fill="none" stroke="#D9A86A" strokeWidth="4" />
+                <rect x="32" y="30" width="56" height="12" rx="4" fill="#D9A86A" />
+                {[56, 70].map((y) => (
+                  <line key={y} x1="32" y1={y} x2="88" y2={y} stroke="#F4E4C1" strokeWidth="5" strokeLinecap="round" opacity="0.85" />
+                ))}
+                {/* +40% HIKE badge */}
+                <rect x="22" y="92" width="76" height="30" rx="15" fill="#D9A86A" stroke={INK} strokeWidth="5" />
+                <text x="60" y="114" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="24" fill={INK}>
+                  +40%
+                </text>
+              </svg>
+            );
+          }
+          return null;
+        };
         const col = (side: typeof left, theme: string) => (
           <div
             style={{
@@ -128,12 +163,13 @@ export const InfoCard: React.FC<InfoCardProps> = ({
               background: (TAG_THEME_COLORS as Record<string, { fill: string }>)[theme]?.fill || "#FFFDF7",
               border: `8px solid ${INK}`,
               borderRadius: 18,
-              padding: "30px 18px",
+              padding: "26px 18px",
               textAlign: "center",
             }}
           >
-            <div style={{ ...labelStyle, fontSize: 30 }}>{side.label}</div>
-            <div style={{ ...valueStyle, marginTop: 14 }}>{side.value}</div>
+            {docIcon(side.icon)}
+            <div style={{ ...labelStyle, fontSize: 28 }}>{side.label}</div>
+            <div style={{ ...valueStyle, fontSize: side.value.length > 6 ? 76 : 110, marginTop: 12 }}>{side.value}</div>
           </div>
         );
         return (

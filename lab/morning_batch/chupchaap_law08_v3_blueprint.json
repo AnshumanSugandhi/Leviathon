@@ -17,10 +17,10 @@
    "id": "bunty",
    "name": "Bunty",
    "role": "protagonist",
-   "outfit_style": "shirt",
-   "outfit_color": "#C2603E",
-   "accent_color": "#D9B166",
-   "hair_style": "curly",
+   "outfit_style": "shirt_smart",
+   "outfit_color": "#CFE0EE",
+   "accent_color": "#2C7A7B",
+   "hair_style": "textured",
    "hair_color": "#1B1725",
    "accessories": [],
    "skin_color": "#E3A35D",
@@ -31,10 +31,10 @@
    "id": "boss",
    "name": "Boss",
    "role": "authority",
-   "outfit_style": "shirt",
-   "outfit_color": "#47596B",
-   "accent_color": "#C9A86A",
-   "hair_style": "short",
+   "outfit_style": "suit",
+   "outfit_color": "#2B3242",
+   "accent_color": "#D9A86A",
+   "hair_style": "side_part",
    "hair_color": "#1B1725",
    "accessories": [
     "moustache"
@@ -47,10 +47,10 @@
    "id": "kabir",
    "name": "Kabir",
    "role": "narrator",
-   "outfit_style": "kurta",
-   "outfit_color": "#3D3430",
+   "outfit_style": "mandarin",
+   "outfit_color": "#2B2320",
    "accent_color": "#C9A86A",
-   "hair_style": "messy",
+   "hair_style": "side_swept",
    "hair_color": "#1B1725",
    "accessories": [
     "glasses",
@@ -146,6 +146,7 @@
    "callout_tag": {
     "text": "SIRF 5%?",
     "theme": "red",
+    "variant": "stat",
     "at_pct": 0.25,
     "side": "left"
    }
@@ -252,6 +253,7 @@
    "callout_tag": {
     "text": "15% MANGA?",
     "theme": "red",
+    "variant": "stat",
     "at_pct": 0.25
    }
   },
@@ -376,7 +378,8 @@
    "stamp": {
     "text": "0% CHAHIYE",
     "theme": "red",
-    "at_pct": 0.4
+    "at_pct": 0.4,
+    "rotate": -6
    },
    "punch_text": "ZERO PERCENT"
   },
@@ -482,16 +485,18 @@
    "card": {
     "title": "LIFAFA KE ANDAR",
     "left": {
-     "label": "2 SAAL OVERTIME",
-     "value": "5%",
-     "theme": "white"
+     "label": "RESIGNATION LETTER",
+     "value": "BUNTY",
+     "theme": "white",
+     "icon": "resignation"
     },
     "right": {
-     "label": "RIVAL OFFER",
-     "value": "+40%",
-     "theme": "red"
+     "label": "RIVAL OFFER LETTER",
+     "value": "+40% HIKE",
+     "theme": "red",
+     "icon": "offer_letter"
     },
-    "center_badge": "VS"
+    "center_badge": "+"
    }
   },
   {
@@ -676,7 +681,7 @@
     "text": "35% HIKE",
     "theme": "green",
     "at_pct": 0.35,
-    "rotate": -10
+    "rotate": -6
    }
   },
   {
@@ -822,7 +827,6 @@
    "backdrop": "crimson",
    "card": {
     "verdict": "COMMENT: LAW 8",
-    "stamp": "LAW 8",
     "subtitle": "AAJ HI LIKHO"
    }
   },
@@ -839,7 +843,7 @@
    "actors": [
     {
      "cast_id": "kabir",
-     "expression": "warm",
+     "expression": "smug",
      "pose": "present_prop",
      "facing": "camera",
      "anchor": {
@@ -875,7 +879,7 @@
    "backdrop": "teal",
    "card": {
     "title": "LAW #9",
-    "subtitle": "DUSTBIN TEASER — ABHI FOLLOW KARO"
+    "subtitle": "BOSS NE FILE PHEK DI — FOLLOW KARO"
    }
   }
  ],

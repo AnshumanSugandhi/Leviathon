@@ -113,6 +113,9 @@ function validateBeat(beat: ChupBeat, i: number, bp: ChupBeatBlueprint, errors: 
       const tag = beat.callout_tag;
       if (!tag.text || String(tag.text).trim().length === 0) errors.push(`${at}: callout_tag needs text`);
       if (!inEnum(tag.theme, TAG_THEME_ORDER)) errors.push(`${at}: callout theme "${String(tag.theme)}" invalid`);
+      if (tag.variant !== undefined && tag.variant !== "pill" && tag.variant !== "stat") {
+        errors.push(`${at}: callout variant "${String(tag.variant)}" invalid (pill|stat)`);
+      }
       const words = String(tag.text || "").trim().split(/\s+/).filter(Boolean);
       if (words.length > 4) errors.push(`${at}: callout_tag text > 4 words ("${tag.text}")`);
     }

@@ -42,7 +42,9 @@ export const StampOverlay: React.FC<StampOverlayProps> = ({
   const opacity = Math.min(1, local / 3);
   // Subtle post-landing wobble (deterministic decay).
   const wobble = local > 10 ? Math.sin(local / 3.2) * 0.5 * Math.exp(-(local - 10) / 14) : 0;
-  const rotate = (stamp.rotate ?? -12) + wobble;
+  // Clean -6deg default: scene stamps sit in the upper safe zone (never
+  // over faces); info-card stamps pass their own centerYpct/scale.
+  const rotate = (stamp.rotate ?? -6) + wobble;
 
   const color = STAMP_THEME_COLORS[stamp.theme || "red"] || STAMP_THEME_COLORS.red;
   const text = String(stamp.text || "").toUpperCase();

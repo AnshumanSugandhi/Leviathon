@@ -16,7 +16,7 @@ import React from "react";
 import { AbsoluteFill, Audio, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { CameraRig, evaluateCameraTransform } from "./CameraRig";
 import { CharacterRig } from "./CharacterRig";
-import { BossCabinSet } from "./sets/BossCabinSet";
+import { BossCabinBackdrop, BossCabinDesk } from "./sets/BossCabinSet";
 import { WorliRooftopSet } from "./sets/WorliRooftopSet";
 import { CalloutTag } from "./overlays/CalloutTag";
 import { SpeechBubble } from "./overlays/SpeechBubble";
@@ -151,8 +151,7 @@ export const ChupChaap2DShort: React.FC<ChupChaap2DProps> = (props) => {
       progress: beatProgress,
       localFrame: beatLocalFrame,
     });
-    const setNode =
-      beat.set === "worli_rooftop" ? <WorliRooftopSet frame={frame} /> : <BossCabinSet frame={frame} />;
+    const isCabin = beat.set !== "worli_rooftop";
     const bubbleActor = beat.speech_bubble
       ? (beat.actors || []).find((a) => a.cast_id === beat.speech_bubble?.cast_id)
       : undefined;
@@ -160,7 +159,8 @@ export const ChupChaap2DShort: React.FC<ChupChaap2DProps> = (props) => {
     content = (
       <>
         <CameraRig transform={camera}>
-          {setNode}
+          {/* Background plate behind the cast */}
+          {isCabin ? <BossCabinBackdrop frame={frame} /> : <WorliRooftopSet frame={frame} />}
           {actors.map((actor, idx) => (
             <CharacterRig
               key={`${actor.cast_id}-${idx}`}
@@ -177,6 +177,9 @@ export const ChupChaap2DShort: React.FC<ChupChaap2DProps> = (props) => {
               totalActors={actors.length}
             />
           ))}
+          {/* Cabin foreground: mahogany desk in FRONT of lower torsos/legs so
+              Boss & Bunty read waist-up behind the desk (never on the drawers). */}
+          {isCabin && <BossCabinDesk />}
         </CameraRig>
 
         {beat.callout_tag && (
@@ -192,7 +195,14 @@ export const ChupChaap2DShort: React.FC<ChupChaap2DProps> = (props) => {
           />
         )}
         {beat.stamp && (
-          <StampOverlay stamp={beat.stamp} beatLocalFrame={beatLocalFrame} beatFrames={beatFrames} />
+          /* Scene stamps live in the upper safe zone (15-22%) — never over faces. */
+          <StampOverlay
+            stamp={beat.stamp}
+            beatLocalFrame={beatLocalFrame}
+            beatFrames={beatFrames}
+            centerYpct={0.18}
+            scaleX={0.75}
+          />
         )}
         {beat.punch_text && (
           <PunchCaption text={beat.punch_text} beatLocalFrame={beatLocalFrame} beatFrames={beatFrames} />

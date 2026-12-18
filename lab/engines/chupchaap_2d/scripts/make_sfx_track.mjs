@@ -2,12 +2,16 @@
  * make_sfx_track.mjs — deterministic synth SFX bed for the fast blueprint.
  * Pure Node, zero dependencies, fixed-seed LCG: byte-identical every run.
  *
- * Reads src/law08_fast_blueprint.json and renders, at LOW volume (peak
- * ~0.16, sits behind Viraj's voice):
- *   - whoosh    at every scene-beat start (band-limited noise sweep)
- *   - thud      at stamp hits (scene `stamp` + info_card `stamp_verdict`)
- *   - pop chime at callout tags and speech bubbles (2-tone blip)
- *   - paper swish at prop_macro beats (short filtered noise)
+ * Reads src/law08_fast_blueprint.json and renders a SPARSE, purposeful mix
+ * (lowered overall so Viraj's VO stays dominant):
+ *   - normal same-room dialogue cuts are SILENT (no repetitive whoosh)
+ *   - whoosh ONLY on major location jumps (office -> rooftop, rooftop ->
+ *     dustbin teaser)
+ *   - paper slide + soft desk thud on prop macros (envelope landing)
+ *   - punchy rubber-stamp thump on stamp slams (0% CHAHIYE, 35% HIKE,
+ *     COMMENT: LAW 8)
+ *   - soft UI pop on speech bubbles and the LIFAFA KE ANDAR card reveal
+ *   - 3 crisp clock ticks on the 3 DIN DOOR calendar beat
  *
  * Output: public/law08_sfx.wav (mono 44.1kHz 16-bit).
  *
@@ -73,33 +77,73 @@ function chime(peak = 0.09) {
   };
 }
 
-// Paper swish: short bright noise burst.
-function swish(peak = 0.07) {
+// Paper slide: short bright noise burst (prop macros / document reveals).
+function paperSlide(peak = 0.06) {
   return (t, p) => {
     const env = Math.sin(Math.PI * Math.min(1, p)) ** 1.5;
     return (rng() * 2 - 1) * env * peak;
   };
 }
 
-// --- place events from the blueprint ---
+// Soft UI pop: single warm blip (speech bubbles / card reveals).
+function uiPop(peak = 0.055) {
+  return (t) => {
+    const env = Math.exp(-t * 22);
+    return (Math.sin(2 * Math.PI * 660 * t) * 0.7 + Math.sin(2 * Math.PI * 990 * t) * 0.3) * env * peak;
+  };
+}
+
+// Crisp clock tick: tiny click + high ping (calendar deadline beat).
+function clockTick(peak = 0.06) {
+  return (t) => {
+    const env = Math.exp(-t * 70);
+    return ((rng() * 2 - 1) * 0.5 + Math.sin(2 * Math.PI * 2100 * t) * 0.5) * env * peak;
+  };
+}
+
+// --- place events from the blueprint ------------------------------------
+// QA rule: normal dialogue cuts inside the same room are SILENT (no whoosh).
+// Whooshes fire ONLY on major location jumps (office -> rooftop, rooftop ->
+// dustbin teaser). Everything else is sparse + purposeful, and the whole
+// mix sits low so Viraj's VO stays dominant.
+let lastSet = null;
 for (const beat of bp.beats) {
   const t0 = beat.a / FPS;
+  const beatSec = (beat.b - beat.a) / FPS;
+
   if (beat.kind === "scene") {
-    addAt(t0, whoosh(0.1), 0.32);
-    if (beat.stamp) addAt(t0 + (beat.stamp.at_pct ?? 0.3) * (beat.b - beat.a) / FPS, thud(0.15), 0.4);
-    if (beat.callout_tag) addAt(t0 + (beat.callout_tag.at_pct ?? 0.12) * (beat.b - beat.a) / FPS, chime(0.085), 0.3);
-    if (beat.speech_bubble) addAt(t0 + (beat.speech_bubble.at_pct ?? 0.15) * (beat.b - beat.a) / FPS, chime(0.075), 0.26);
+    // Location jump whoosh only when the set changes from the previous scene.
+    if (beat.set && beat.set !== lastSet) {
+      addAt(t0, whoosh(0.07), 0.36);
+    }
+    lastSet = beat.set;
+    if (beat.stamp) addAt(t0 + (beat.stamp.at_pct ?? 0.3) * beatSec, thud(0.13), 0.4);
+    if (beat.speech_bubble) addAt(t0 + (beat.speech_bubble.at_pct ?? 0.15) * beatSec, uiPop(0.055), 0.22);
+    // Callout tags: silent (chime removed — was firing on every shot).
   } else if (beat.kind === "prop_macro") {
-    addAt(t0 + 0.04, swish(0.06), 0.26);
+    addAt(t0 + 0.04, paperSlide(0.055), 0.24);
     if (beat.prop_macro === "white_envelope_drop") {
-      // Landing thud when the envelope hits the desk (~frame 22 into the beat).
-      addAt(t0 + 22 / FPS, thud(0.13), 0.34);
+      // Soft desk thud when the envelope lands (~frame 22 into the beat).
+      addAt(t0 + 22 / FPS, thud(0.11), 0.32);
+    }
+    if (beat.prop_macro === "calendar_3days") {
+      // 3 crisp clock ticks while the deadline ring draws on.
+      for (let k = 0; k < 3; k++) addAt(t0 + 0.55 + k * 0.42, clockTick(0.06), 0.09);
+    }
+    if (beat.prop_macro === "dustbin_teaser") {
+      // Major location jump: rooftop -> dustbin teaser.
+      addAt(t0, whoosh(0.07), 0.36);
     }
   } else if (beat.kind === "info_card") {
-    addAt(t0 + 0.03, swish(0.055), 0.24);
-    if (beat.layout === "stamp_verdict" && beat.card?.stamp) {
-      addAt(t0 + 0.45 * (beat.b - beat.a) / FPS, thud(0.15), 0.4);
+    if (beat.layout === "split_compare") {
+      // LIFAFA KE ANDAR document reveal: short soft UI pop.
+      addAt(t0 + 0.05, uiPop(0.06), 0.22);
     }
+    if (beat.layout === "stamp_verdict") {
+      // COMMENT: LAW 8 CTA keeps its punchy stamp thump at 0.45.
+      addAt(t0 + 0.45 * beatSec, thud(0.13), 0.4);
+    }
+    // law_title cards: silent.
   }
 }
 

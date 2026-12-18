@@ -80,6 +80,9 @@ for (const [i, beat] of beats.entries()) {
     }
     if (beat.callout_tag) {
       if (!inList(beat.callout_tag.theme, TAGS)) errors.push(`${at}: tag theme`);
+      if (beat.callout_tag.variant !== undefined && !["pill", "stat"].includes(beat.callout_tag.variant)) {
+        errors.push(`${at}: tag variant`);
+      }
       if (String(beat.callout_tag.text || "").split(/\s+/).filter(Boolean).length > 4) errors.push(`${at}: tag > 4 words`);
     }
     if (beat.speech_bubble && !actors.some((a) => a.cast_id === beat.speech_bubble.cast_id)) {

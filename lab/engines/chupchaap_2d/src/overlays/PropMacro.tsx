@@ -154,6 +154,18 @@ export const PropMacro: React.FC<PropMacroProps> = ({ kind, backdrop, frame, bea
 
       case "offer_letter_40pct": {
         const circle = drawOn(beatLocalFrame, 16, 22);
+        // Detailed angled marker/fountain pen whose nib traces the green
+        // circle: tip rides the ellipse perimeter as the dash draws on.
+        const theta = -Math.PI / 2 + circle * Math.PI * 2;
+        const ex = 220 * Math.cos(theta);
+        const ey = 110 * Math.sin(theta);
+        // Rotate the pen point into the circle's -6deg frame.
+        const cosR = Math.cos((-6 * Math.PI) / 180);
+        const sinR = Math.sin((-6 * Math.PI) / 180);
+        const penX = 540 + ex * cosR - ey * sinR;
+        const penY = 940 + ex * sinR + ey * cosR;
+        const penAngle = (theta * 180) / Math.PI + 90; // radial-outward hold
+        const penBob = circle >= 1 ? Math.sin(beatLocalFrame / 6) * 3 : 0;
         return (
           <g transform={`translate(540 900) rotate(3) scale(${popScale.toFixed(3)}) translate(-540 -900)`}>
             <rect x="280" y="440" width="520" height="720" rx="18" fill={INK} transform="translate(18 20)" />
@@ -167,7 +179,7 @@ export const PropMacro: React.FC<PropMacroProps> = ({ kind, backdrop, frame, bea
             <text x="540" y="968" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="96" fill={INK}>
               +40%
             </text>
-            {/* Animated green highlight circle */}
+            {/* Animated green highlight circle (drawn by the pen nib) */}
             <ellipse
               cx="540"
               cy="940"
@@ -181,59 +193,150 @@ export const PropMacro: React.FC<PropMacroProps> = ({ kind, backdrop, frame, bea
               strokeDashoffset={1080 * (1 - circle)}
               transform="rotate(-6 540 940)"
             />
-            {circle >= 1 && (
-              <g transform={`translate(${(810 + Math.sin(beatLocalFrame / 5) * 8).toFixed(1)} 1080) rotate(24)`}>
-                <line x1="0" y1="0" x2="110" y2="84" stroke="#5CE09A" strokeWidth="16" strokeLinecap="round" />
-                <polygon points="110,84 76,80 98,52" fill="#5CE09A" stroke={INK} strokeWidth="4" />
-              </g>
-            )}
+            {/* Fountain/marker pen: tapered nib, silver section, navy barrel,
+                gold band + silver clip. Tip sits exactly at (0,0). */}
+            <g transform={`translate(${penX.toFixed(1)} ${(penY + penBob).toFixed(1)}) rotate(${penAngle.toFixed(1)})`}>
+              {/* Tapered nib */}
+              <polygon points="0,0 -9,-34 9,-34" fill="#E8D9C0" stroke={INK} strokeWidth="5" strokeLinejoin="round" />
+              <line x1="0" y1="-4" x2="0" y2="-26" stroke={INK} strokeWidth="3.5" />
+              {/* Silver section */}
+              <rect x="-11" y="-58" width="22" height="26" rx="5" fill="#C7CDD4" stroke={INK} strokeWidth="5" />
+              {/* Navy barrel */}
+              <rect x="-14" y="-170" width="28" height="114" rx="9" fill="#22304A" stroke={INK} strokeWidth="6" />
+              {/* Gold band */}
+              <rect x="-14" y="-70" width="28" height="12" fill="#D9A86A" stroke={INK} strokeWidth="4" />
+              {/* Silver clip */}
+              <rect x="10" y="-160" width="7" height="66" rx="3.5" fill="#C7CDD4" stroke={INK} strokeWidth="4" />
+              {/* Barrel cap end */}
+              <rect x="-14" y="-182" width="28" height="14" rx="6" fill="#D9A86A" stroke={INK} strokeWidth="5" />
+            </g>
           </g>
         );
       }
 
       case "calendar_3days": {
-        const circled = [3, 4, 5];
-        const ring = drawOn(beatLocalFrame, 26, 18);
+        // Proper uniform 7-column mini calendar: MON-SUN header, equal square
+        // boxes 1-14. TODAY = 10 (gold), days 11-12 ticked, bold red deadline
+        // ring + DEADLINE pin directly on date 13 (3 DIN DOOR).
+        const TODAY = 10;
+        const TICKED = [11, 12];
+        const DEADLINE = 13;
+        const GRID_X0 = 104;
+        const CELL = 116;
+        const GAP = 10;
+        const ROW_Y = [620, 764];
+        const cellCX = (i: number) => GRID_X0 + (i % 7) * (CELL + GAP) + CELL / 2;
+        const cellCY = (i: number) => ROW_Y[Math.floor(i / 7)];
+        const ring = drawOn(beatLocalFrame, 30, 16);
+        const pinDrop = Math.min(1.1, spring({
+          frame: Math.max(0, beatLocalFrame - 34),
+          fps,
+          config: { damping: 11, stiffness: 210, mass: 0.6 },
+        }));
+        const dlIdx = DEADLINE - 1;
+        const dlX = cellCX(dlIdx);
+        const dlY = cellCY(dlIdx);
+
         return (
           <g>
-            {Array.from({ length: 21 }, (_, i) => {
-              const col = i % 7;
-              const row = Math.floor(i / 7);
-              const day = i + 1;
-              const hit = circled.includes(day);
-              const p = Math.min(1.1, cellPop(i));
-              const cx = 190 + col * 118;
-              const cy = 560 + row * 150;
-              return (
-                <g key={i} transform={`translate(${cx} ${cy}) scale(${p.toFixed(3)})`}>
-                  <rect x="-52" y="-62" width="104" height="124" rx="14" fill={hit ? "#B9472F" : "#FFFDF7"} stroke={INK} strokeWidth="8" />
-                  <text x="0" y="22" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="64" fill={hit ? "#FFFDF7" : INK}>
-                    {day}
-                  </text>
-                </g>
-              );
-            })}
-            {/* Red ring around the 3 deadline days */}
-            <ellipse
-              cx={190 + 3 * 118}
-              cy={560 + 150}
-              rx="250"
-              ry="120"
-              fill="none"
-              stroke="#D64535"
-              strokeWidth="14"
-              strokeLinecap="round"
-              strokeDasharray={1200}
-              strokeDashoffset={1200 * (1 - ring)}
-              transform="rotate(-4 546 710)"
-            />
             {/* Calendar header */}
-            <g transform={`translate(540 400) scale(${popScale.toFixed(3)})`}>
+            <g transform={`translate(540 380) scale(${popScale.toFixed(3)})`}>
               <rect x="-330" y="-70" width="660" height="130" rx="16" fill="#F4E4C1" stroke={INK} strokeWidth="12" />
               <text x="0" y="26" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="88" fill={INK} letterSpacing="4">
                 CLIENT DEADLINE
               </text>
             </g>
+
+            {/* MON-SUN weekday header row */}
+            {["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"].map((d, i) => (
+              <text
+                key={d}
+                x={GRID_X0 + i * (CELL + GAP) + CELL / 2}
+                y={510}
+                textAnchor="middle"
+                fontFamily="Poppins, sans-serif"
+                fontWeight={800}
+                fontSize="34"
+                fill="#FFFDF7"
+                stroke={INK}
+                strokeWidth="4"
+                paintOrder="stroke"
+                letterSpacing="1"
+              >
+                {d}
+              </text>
+            ))}
+
+            {/* Uniform date boxes 1-14 */}
+            {Array.from({ length: 14 }, (_, i) => {
+              const day = i + 1;
+              const isToday = day === TODAY;
+              const isTicked = TICKED.includes(day);
+              const isDeadline = day === DEADLINE;
+              const p = Math.min(1.1, cellPop(i));
+              return (
+                <g key={i} transform={`translate(${cellCX(i)} ${cellCY(i)}) scale(${p.toFixed(3)})`}>
+                  <rect
+                    x={-CELL / 2}
+                    y={-CELL / 2}
+                    width={CELL}
+                    height={CELL}
+                    rx={12}
+                    fill={isToday ? "#FFD166" : isDeadline ? "#B9472F" : "#FFFDF7"}
+                    stroke={INK}
+                    strokeWidth="7"
+                  />
+                  <text
+                    x="0"
+                    y={isToday || isDeadline ? 8 : 22}
+                    textAnchor="middle"
+                    fontFamily="BebasNeue, Poppins, sans-serif"
+                    fontSize="58"
+                    fill={isDeadline ? "#FFFDF7" : INK}
+                  >
+                    {day}
+                  </text>
+                  {isToday && (
+                    <text x="0" y="40" textAnchor="middle" fontFamily="Poppins, sans-serif" fontWeight={800} fontSize="20" fill={INK} letterSpacing="1">
+                      TODAY
+                    </text>
+                  )}
+                  {isTicked && (
+                    <g>
+                      <circle cx={CELL / 2 - 20} cy={-CELL / 2 + 20} r="12" fill="#3F7D5A" stroke={INK} strokeWidth="4" />
+                      <path d={`M ${CELL / 2 - 26} ${-CELL / 2 + 20} l 5 5 l 9 -10`} fill="none" stroke="#FFFDF7" strokeWidth="4" strokeLinecap="round" />
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Bold red deadline ring drawn directly on date 13 */}
+            <ellipse
+              cx={dlX}
+              cy={dlY}
+              rx={CELL / 2 + 16}
+              ry={CELL / 2 + 14}
+              fill="none"
+              stroke="#FF3B2F"
+              strokeWidth="12"
+              strokeLinecap="round"
+              strokeDasharray={430}
+              strokeDashoffset={430 * (1 - ring)}
+            />
+
+            {/* DEADLINE marker pin dropping onto date 13 */}
+            {pinDrop > 0 && (
+              <g transform={`translate(${dlX + 46} ${dlY - 70 - 90 * (1 - Math.min(1, pinDrop))}) scale(${Math.max(0.001, pinDrop).toFixed(3)})`}>
+                <line x1="0" y1="34" x2="0" y2="86" stroke={INK} strokeWidth="7" strokeLinecap="round" />
+                <circle cx="0" cy="14" r="30" fill="#D64535" stroke={INK} strokeWidth="8" />
+                <circle cx="-9" cy="4" r="8" fill="#FF8A7A" opacity="0.9" />
+                <rect x="-96" y="-52" width="192" height="52" rx="10" fill="#D64535" stroke={INK} strokeWidth="7" />
+                <text x="0" y="-14" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="40" fill="#FFFDF7" letterSpacing="3">
+                  DEADLINE
+                </text>
+              </g>
+            )}
           </g>
         );
       }
