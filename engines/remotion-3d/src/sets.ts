@@ -5,6 +5,7 @@ import { NOINK } from "./ink";
 import { LIGHTS, LOOK } from "./lights";
 import { grassHD, cobbleHD, stoneHD, planksHD, roofHD, facadeHD, cloudHD, CLOUD_DAY, CLOUD_GOLD, rep } from "./paint";
 import { DEFAULT_OFFICE_MOOD, normalizeOfficeMood, type OfficeMood } from "./types";
+import { buildWorliRooftopTerrace } from "./worliTerrace";
 
 export type Vec3 = [number, number, number];
 
@@ -57,6 +58,14 @@ export const SET_ANCHORS: Record<string, Record<string, Vec3>> = {
     steps_top: [0, 1.2, -5],
     crowd_front: [0, 0, 4],
     flagpole: [5, 0, -3],
+  },
+  // Rooftop café terrace (metaphor_void / Kabir terrace): first key is the safe fallback for
+  // legacy street/office anchors so Kabir always lands grounded in front of the Sea Link.
+  metaphor_void: {
+    terrace_center: [0, 0, 0],
+    terrace_left: [-0.95, 0, -0.25],
+    terrace_right: [0.95, 0, -0.25],
+    terrace_rail: [0, 0, -1.45],
   },
 };
 
@@ -644,6 +653,13 @@ function buildSetUncached(
   light: "day" | "golden" | "night",
   officeMood: OfficeMood = DEFAULT_OFFICE_MOOD,
 ): THREE.Group {
+  // MP4.6: the `metaphor_void` set is now the same bright procedural Mumbai rooftop café terrace
+  // as the stage archetype (shared builder), so the legacy set path never falls through to the
+  // generic stage_plaza and never stacks the old dark sky dome/clouds behind the terrace.
+  if (setId === "metaphor_void" || setId === "kabir_void") {
+    return buildWorliRooftopTerrace().group;
+  }
+
   const root = new THREE.Group();
   root.add(buildSkyDome(light));
   addClouds(root, light);

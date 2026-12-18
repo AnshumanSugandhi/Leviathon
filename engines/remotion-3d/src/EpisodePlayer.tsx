@@ -249,6 +249,25 @@ function actorTravels(actor: ShotActor): boolean {
   return wantsLocomotion && OPEN_WALK_ANCHORS.has(actor.anchor);
 }
 
+/** Kabir owns both the narrator cast slot and the explicit `kabir` alias in legacy blueprints. */
+function isKabirAliasId(id: string): boolean {
+  const v = String(id || "").trim().toLowerCase();
+  return v === "narrator" || v === "kabir";
+}
+
+/**
+ * Compare two actor identifiers, treating `narrator` and `kabir` as the same on-screen character.
+ * Used by speaker resolution, lip-sync, expression matching and shot targeting so Kabir lip-syncs
+ * and owns his `char_expressions` entry regardless of which alias a blueprint/word track emits.
+ */
+function sameActorId(a: string, b: string): boolean {
+  const x = String(a || "").trim().toLowerCase();
+  const y = String(b || "").trim().toLowerCase();
+  if (!x || !y) return false;
+  if (x === y) return true;
+  return isKabirAliasId(x) && isKabirAliasId(y);
+}
+
 /**
  * Actions handed to roundfolk for this shot.
  *
@@ -278,10 +297,11 @@ function resolveRenderedActions(
  * The actor who speaks in this shot, decided from the WHOLE shot window and then frozen for every
  * frame of it. Returns "" when the shot has no identifiable speaker.
  *
- * Priority: the word track's clear majority speaker inside the window (narrator and cast ids that
- * are not in this shot are ignored), otherwise the shot's only non-narrator actor. Because the
- * value is computed from the full window it cannot blink off during a transcription gap, so the
- * camera rig, the reaction bubbles and the nametags stay locked for the whole shot.
+ * Priority: the word track's clear majority speaker inside the window (cast ids that are not in
+ * this shot are ignored; Kabir/narrator IS counted when the narrator actor is in the shot so he
+ * gets talk pose + lip-sync), otherwise the shot's only actor. Because the value is computed from
+ * the full window it cannot blink off during a transcription gap, so the camera rig, the reaction
+ * bubbles and the nametags stay locked for the whole shot.
  */
 function resolveShotSpeaker(
   shot: ShotSpec,
@@ -296,6 +316,21 @@ function resolveShotSpeaker(
   const known = new Set(
     shotActors.map((a) => String(a.cast_id || "").trim().toLowerCase()).filter(Boolean),
   );
+  const castNameById = new Map<string, string>();
+  for (const member of cast) {
+    const id = String(member.id || "").trim().toLowerCase();
+    const name = String(member.name || "").trim().toLowerCase();
+    if (id && name) castNameById.set(id, name);
+  }
+  const resolveKnownSpeaker = (raw: string): string => {
+    if (!raw) return "";
+    if (known.has(raw)) return raw;
+    for (const id of known) {
+      if (sameActorId(id, raw)) return id;
+      if (castNameById.get(id) === raw) return id;
+    }
+    return "";
+  };
   const safeFps = Math.max(1, fps || 30);
   const startSec = shot.a / safeFps;
   const endSec = shot.b / safeFps;
@@ -304,8 +339,8 @@ function resolveShotSpeaker(
   let bestCount = 0;
   for (const word of words || []) {
     if (!(word.e > startSec && word.s < endSec)) continue;
-    const spk = String(word.speaker || "").trim().toLowerCase();
-    if (!spk || spk === "narrator" || !known.has(spk)) continue;
+    const spk = resolveKnownSpeaker(String(word.speaker || "").trim().toLowerCase());
+    if (!spk) continue;
     const count = (tally.get(spk) || 0) + 1;
     tally.set(spk, count);
     if (count > bestCount) {
@@ -314,7 +349,7 @@ function resolveShotSpeaker(
     }
   }
   if (best) return best;
-  const onlyActors = [...known].filter((id) => id !== "narrator");
+  const onlyActors = [...known];
   return onlyActors.length === 1 ? onlyActors[0] : "";
 }
 
@@ -1655,14 +1690,24 @@ function computeShotSceneState(
 } {
   const sceneDir = shot.scene_direction;
   const effectiveSetId = sceneDir?.set || shot.set_id || "office_interior";
-  const bounds = SET_INTERIOR_BOUNDS[effectiveSetId];
+  // The metaphor_void stage (Mumbai rooftop café terrace) replaces whatever legacy set/street
+  // anchor a blueprint carries: actors stand on the terrace at origin and the camera uses the
+  // terrace bounds so the Sea Link + skyline sit cleanly behind Kabir in 9:16.
+  const isVoidArchetype =
+    String(shot.stage_config?.archetype || "") === "metaphor_void" ||
+    effectiveSetId === "metaphor_void" ||
+    effectiveSetId === "kabir_void";
+  const anchorSetId = isVoidArchetype ? "metaphor_void" : effectiveSetId;
+  const bounds = isVoidArchetype
+    ? SET_INTERIOR_BOUNDS.metaphor_void
+    : SET_INTERIOR_BOUNDS[effectiveSetId];
   const rawActors =
     shot.actors && shot.actors.length > 0
       ? shot.actors
       : [
           {
             cast_id: cast[0]?.id || "bunty",
-            anchor: Object.keys(SET_ANCHORS[effectiveSetId] || SET_ANCHORS.office_interior)[0],
+            anchor: Object.keys(SET_ANCHORS[anchorSetId] || SET_ANCHORS.office_interior)[0],
             expression: "neutral",
             action: "talk",
             facing: "camera",
@@ -1710,7 +1755,7 @@ function computeShotSceneState(
   const actorPlacements: ActorPlacement[] = actorsWithBlocking.map((actor, idx) => ({
     actor,
     member: cast.find((c) => c.id === actor.cast_id) || cast[0],
-    position: resolveAnchor(effectiveSetId, actor.anchor, idx, actorsWithBlocking.length),
+    position: resolveAnchor(anchorSetId, actor.anchor, idx, actorsWithBlocking.length),
   }));
 
   // 9:16 portrait safe frame: a vertical canvas carries only ~56% of a landscape frame's
@@ -1742,7 +1787,7 @@ function computeShotSceneState(
   // above the glowing grid (the Day-8 outro had Kabir hovering over the void floor). Flatten
   // small foot lifts onto the void floor; raised anchors (town_river bridges at y >= 1.8)
   // are deliberately left alone.
-  if (String(shot.stage_config?.archetype || "") === "metaphor_void") {
+  if (isVoidArchetype) {
     for (const p of actorPlacements) {
       if (p.position[1] > 0 && p.position[1] <= 0.35) p.position[1] = 0;
     }
@@ -1762,7 +1807,7 @@ function computeShotSceneState(
   // actor is cropped at the left/right edge; for solos, look at the speaking actor.
   let speakerLookAtTarget: Vec3 | undefined;
   if (speakerCastId && actorPlacements.length === 1) {
-    const speaker = actorPlacements.find((p) => p.actor.cast_id.toLowerCase() === speakerCastId.toLowerCase());
+    const speaker = actorPlacements.find((p) => sameActorId(p.actor.cast_id, speakerCastId));
     if (speaker) {
       speakerLookAtTarget = speaker.position as Vec3;
     }
@@ -1839,7 +1884,15 @@ function resolveCharExpression(shot: ShotSpec, castId: string, cast: CastMember[
   const map = shot.char_expressions;
   if (!map || typeof map !== "object") return "";
   const member = cast.find((c) => c.id === castId);
-  const keys = [castId, member?.id, member?.name].filter(Boolean).map((k) => String(k).trim().toLowerCase());
+  const keySet = new Set(
+    [castId, member?.id, member?.name].filter(Boolean).map((k) => String(k).trim().toLowerCase()),
+  );
+  // Kabir's cast id is `narrator` but directors often key his expression as `kabir` (and vice versa).
+  if ([...keySet].some((k) => isKabirAliasId(k))) {
+    keySet.add("narrator");
+    keySet.add("kabir");
+  }
+  const keys = [...keySet];
   for (const key of keys) {
     const value = map[key];
     if (typeof value === "string" && value.trim()) return value.trim().toLowerCase();
@@ -2114,6 +2167,15 @@ const WorldStage: React.FC<WorldStageProps> = ({
   // animated imperatively via update() each frame. When stage_config is absent we
   // fall back to the legacy set/buildSet path below.
   const stageConfig: StageConfig | null = shot.stage_config ?? null;
+  // MP4.6: the metaphor_void stage is the bright golden-hour Mumbai rooftop terrace. It must
+  // NEVER inherit a dark `night` underexposure, even when the blueprint pins shot.light = "night".
+  const isVoidStage =
+    stageConfig?.archetype === "metaphor_void" ||
+    effectiveSetId === "metaphor_void" ||
+    effectiveSetId === "kabir_void" ||
+    baseSetId === "metaphor_void" ||
+    baseSetId === "kabir_void";
+  const rigLight: "day" | "golden" | "night" = isVoidStage ? "golden" : light;
   // ChupChaap day-light fix: the explicit shot light is AUTHORITATIVE for office dressing. A
   // shot pinned to "day" in ShotDirectorStrip must never inherit a pitch-black "evening" mood
   // from the episode blueprint; "golden" keeps the bright room tinted by the warm key rig;
@@ -2129,9 +2191,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
     return buildStageArchetype(effectiveStageConfig);
   }, [JSON.stringify(effectiveStageConfig)]);
 
-  // MP3: metaphor_void is an abstract cyclorama — legacy ground/set props (the parked scooter,
-  // crates, vehicles) have no business there, so they are suppressed for that archetype only.
-  const suppressLegacyProps = stageConfig?.archetype === "metaphor_void";
+  // MP3/MP4.6: metaphor_void is the rooftop terrace — legacy ground/set props (the parked scooter,
+  // crates, vehicles) have no business there, so they are suppressed for that stage only.
+  const suppressLegacyProps = isVoidStage;
 
   // MP3: the office mood only changes the office set; a shot-level stage_config.mood wins over the
   // episode default so a single blueprint flip repaints every shot. Day/golden light now wins over
@@ -2144,17 +2206,17 @@ const WorldStage: React.FC<WorldStageProps> = ({
     () =>
       stageConfig || RegistrySet
         ? null
-        : buildSet(effectiveSetId, light, officeDressingMood),
-    [RegistrySet, effectiveSetId, light, stageConfig, officeDressingMood],
+        : buildSet(effectiveSetId, rigLight, officeDressingMood),
+    [RegistrySet, effectiveSetId, rigLight, stageConfig, officeDressingMood],
   );
 
   useEffect(() => {
-    syncLightingUniforms(light);
-    applyLightPreset(scene, light);
+    syncLightingUniforms(rigLight);
+    applyLightPreset(scene, rigLight);
     
-    // Apply scene_direction lighting overrides
+    // Apply scene_direction lighting overrides (never dim/spotlight the golden-hour terrace).
     const sceneDir = shot.scene_direction;
-    if (sceneDir?.lighting === "spotlight") {
+    if (!isVoidStage && sceneDir?.lighting === "spotlight") {
       // Add dramatic spotlight on active speaker area
       const spotLight = new THREE.SpotLight(0xffffff, 2.5, 20, Math.PI / 6, 0.5, 1);
       spotLight.position.set(focus[0], focus[1] + 5, focus[2] - 5);
@@ -2170,10 +2232,10 @@ const WorldStage: React.FC<WorldStageProps> = ({
         spotLight.dispose();
       };
     }
-    const isDramaticDim = sceneDir?.lighting === "dramatic_dim";
+    const isDramaticDim = !isVoidStage && sceneDir?.lighting === "dramatic_dim";
     // Always restore/expose explicitly so a later shot never stays dimmed after a dramatic_dim shot.
     gl.toneMappingExposure = isDramaticDim ? 0.7 : 1.0;
-  }, [scene, light, shot.scene_direction]);
+  }, [scene, rigLight, isVoidStage, shot.scene_direction]);
 
   // Tracks the previously mounted prop mesh groups so they can be disposed on shot change /
   // unmount (geometries/materials are unique clones per prop, safe to dispose).
@@ -2484,7 +2546,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
     }
   }, [camera, rig.pos[0], rig.pos[1], rig.pos[2], rig.lookAt[0], rig.lookAt[1], rig.lookAt[2], rig.fov, shot.camera_roll_deg]);
 
-  const L = LIGHTS[light];
+  const L = LIGHTS[rigLight];
   const azRad = THREE.MathUtils.degToRad(L.az);
   const elRad = THREE.MathUtils.degToRad(L.el);
   const sunDist = 32;
@@ -2493,6 +2555,38 @@ const WorldStage: React.FC<WorldStageProps> = ({
     focus[1] + Math.sin(elRad) * sunDist,
     focus[2] + Math.cos(azRad) * Math.cos(elRad) * sunDist,
   ];
+  // MP4.6: golden-hour void lighting rig — warm front-side key so Kabir's face/wardrobe stay
+  // readable, crisp cool-twilight rim from behind, soft warm/coral sky fill. Never the dark
+  // `night` preset or a dimmed exposure.
+  const keyLightPos: Vec3 = isVoidStage
+    ? [focus[0] + 4.4, focus[1] + 5.8, focus[2] + 6.8]
+    : sunPos;
+  const keyLightColor = isVoidStage ? "#ffd2a4" : L.sunCol;
+  const keyLightIntensity = isVoidStage ? 3.3 : L.sunI;
+  const rimLightPos: Vec3 = isVoidStage
+    ? [focus[0] - 3.9, focus[1] + 4.6, focus[2] - 6.6]
+    : [
+        focus[0] - (sunPos[0] - focus[0]) * 0.75,
+        focus[1] + (sunPos[1] - focus[1]) * 0.55 + 4,
+        focus[2] - (sunPos[2] - focus[2]) * 0.75,
+      ];
+  const rimLightColor = isVoidStage
+    ? "#a9c1ff"
+    : rigLight === "golden"
+      ? "#a5b4fc"
+      : rigLight === "night"
+        ? "#93c5fd"
+        : "#bae6fd";
+  const rimLightIntensity = isVoidStage
+    ? 1.85
+    : rigLight === "golden"
+      ? 1.1
+      : rigLight === "night"
+        ? 0.5
+        : 0.7;
+  const hemiSkyColor = isVoidStage ? "#ffd4b4" : L.sky;
+  const hemiGroundColor = isVoidStage ? "#6c4f5c" : L.ground;
+  const hemiIntensity = isVoidStage ? 1.25 : L.hemiI;
 
   const useRoundfolk = style !== "flat_card";
   // Oversized soft-shadow maps cost millions of shadow-map texels per frame (SwiftShader rasterises them all on
@@ -2511,11 +2605,11 @@ const WorldStage: React.FC<WorldStageProps> = ({
 
   return (
     <>
-      <hemisphereLight args={[L.sky, L.ground, L.hemiI]} />
+      <hemisphereLight args={[hemiSkyColor, hemiGroundColor, hemiIntensity]} />
       <directionalLight
-        position={sunPos}
-        intensity={L.sunI}
-        color={L.sunCol}
+        position={keyLightPos}
+        intensity={keyLightIntensity}
+        color={keyLightColor}
         castShadow
         shadow-mapSize-width={shadowRes}
         shadow-mapSize-height={shadowRes}
@@ -2529,13 +2623,9 @@ const WorldStage: React.FC<WorldStageProps> = ({
         shadow-camera-far={70}
       />
       <directionalLight
-        position={[
-          focus[0] - (sunPos[0] - focus[0]) * 0.75,
-          focus[1] + (sunPos[1] - focus[1]) * 0.55 + 4,
-          focus[2] - (sunPos[2] - focus[2]) * 0.75,
-        ]}
-        intensity={light === "golden" ? 1.1 : light === "night" ? 0.5 : 0.7}
-        color={light === "golden" ? "#a5b4fc" : light === "night" ? "#93c5fd" : "#bae6fd"}
+        position={rimLightPos}
+        intensity={rimLightIntensity}
+        color={rimLightColor}
       />
       {stage ? (
         <primitive key="modular-stage" object={stage.group} />
@@ -2560,16 +2650,15 @@ const WorldStage: React.FC<WorldStageProps> = ({
       {actorPlacements.map(({ actor, member, position }, idx) => {
         const speakerId = String(activeSpeaker || "").trim().toLowerCase();
         // Shot-locked: who owns this shot. Constant for every frame of the shot, so expression,
-        // gesture pose and reaction bubbles cannot blink on a transcription gap.
-        const actorSpeaking =
-          Boolean(speakerId) && speakerId !== "narrator" && actor.cast_id.toLowerCase() === speakerId;
+        // gesture pose and reaction bubbles cannot blink on a transcription gap. Kabir/narrator
+        // is a first-class speaking actor here (his cast id is `narrator`).
+        const actorSpeaking = Boolean(speakerId) && sameActorId(actor.cast_id, speakerId);
         // Per-word: only the mouth follows the transcript.
         const lipSyncId = String(speakingActor || "").trim().toLowerCase();
-        const actorLipSync =
-          Boolean(lipSyncId) && lipSyncId !== "narrator" && actor.cast_id.toLowerCase() === lipSyncId;
+        const actorLipSync = Boolean(lipSyncId) && sameActorId(actor.cast_id, lipSyncId);
         const actorCount = actorPlacements.length;
         const speakerActor = actorPlacements.find(
-          (p) => p.actor.cast_id.toLowerCase() === speakerId,
+          (p) => sameActorId(p.actor.cast_id, speakerId),
         );
         const speakerExpr = String(speakerActor?.actor.expression || "").trim().toLowerCase();
         // Highest priority: an explicit per-character entry (even "neutral") is never overridden.
@@ -2628,7 +2717,7 @@ const WorldStage: React.FC<WorldStageProps> = ({
             actor={effectiveActor}
             member={member}
             position={position}
-            light={light}
+            light={rigLight}
             frame={frame}
             localFrame={localFrame}
             t={t}
@@ -2731,7 +2820,8 @@ export const EpisodePlayer: React.FC<EpisodeProps> = ({
   );
   const rawSpeaker = activeWord ? (activeWord.speaker || "").trim().toLowerCase() : "";
   // Per-word speaker: feeds the mouth only, so it is allowed to drop out between transcribed words.
-  const speakingActor = rawSpeaker && rawSpeaker !== "narrator" ? rawSpeaker : "";
+  // Kabir/narrator is included (sameActorId aliases narrator <-> kabir) so his mouth flaps.
+  const speakingActor = rawSpeaker;
   // Shot-locked speaker: feeds the rig, the acting pose, the reaction bubbles and the nametags. It is
   // derived from the whole shot window, so a Whisper gap can never re-target the camera mid-shot.
   const shotSpeaker = useMemo(

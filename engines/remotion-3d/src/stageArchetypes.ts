@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { StageArchetype, StageConfig, StagePalette, StageArchetypeResult } from "./types";
+import { buildWorliRooftopTerrace } from "./worliTerrace";
 
 const FPS_FALLBACK = 30;
 const TWO_PI = Math.PI * 2;
@@ -820,84 +821,11 @@ export function buildIsoMinimap(cfg: StageConfig): StageArchetypeResult {
 /* -------------------------------------------------------------------------- */
 
 export function buildMetaphorVoid(cfg: StageConfig): StageArchetypeResult {
-  const pal = paletteFor(cfg);
-  const group = new THREE.Group();
-
-  // Cyclorama floor (dark, radial grid)
-  const floorGeo = new THREE.PlaneGeometry(40, 40);
-  const floorMat = lam("#0b0d14");
-  const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
-  group.add(floor);
-
-  // Radial floor grid lines (glowing, subtle)
-  const gridCount = 12;
-  const gridMat = basic(pal.accent, { transparent: true, opacity: 0.18 });
-  for (let r = 4; r <= 40; r += 40 / gridCount) {
-    const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.5, r + 0.5, 64), gridMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.01;
-    group.add(ring);
-  }
-  // Radial spokes
-  for (let a = 0; a < TWO_PI; a += TWO_PI / 8) {
-    const spoke = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 42), gridMat);
-    spoke.rotation.x = -Math.PI / 2;
-    spoke.rotation.z = a;
-    spoke.position.y = 0.01;
-    group.add(spoke);
-  }
-
-  // Floating ambient geometric accents.
-  // MP3: the accents used to float at y=4..8, i.e. straight through the top-third band where the
-  // title / UI cards live, so every metaphor_void frame fought the overlay for attention. They now
-  // hug the lower-mid frame (baseY 1.5..2.9, bob 0.35 => never above y=3.25) and are pushed out to
-  // the sides / back, so the title band stays clean while the void keeps its drifting geometry.
-  const accents: { mesh: THREE.Mesh; baseY: number; speed: number; offset: number }[] = [];
-  for (let i = 0; i < 7; i++) {
-    const shape = i % 3 === 0 ? new THREE.OctahedronGeometry(0.5, 0) : i % 3 === 1 ? new THREE.IcosahedronGeometry(0.45, 0) : new THREE.TetrahedronGeometry(0.5, 0);
-    const m = basic(pal.accent, { transparent: true, opacity: 0.85 });
-    const mesh = new THREE.Mesh(shape, m);
-    const x = -13 + (i % 4) * 8.7;
-    const z = -9 - Math.floor(i / 4) * 4;
-    mesh.position.set(x, 1.5 + (i % 3) * 0.7, z);
-    group.add(mesh);
-    accents.push({ mesh, baseY: mesh.position.y, speed: 0.6 + (i % 3) * 0.3, offset: i * 1.1 });
-  }
-
-  // Rim-lit focal pedestal
-  const pedestalGeo = new THREE.CylinderGeometry(0.9, 0.9, 2.2, 24);
-  const pedestalMat = lam(pal.wall);
-  const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
-  pedestal.position.set(0, 1.1, 0);
-  pedestal.castShadow = true;
-  pedestal.receiveShadow = true;
-  group.add(pedestal);
-  const capGeo = new THREE.CylinderGeometry(1.15, 1.15, 0.18, 24);
-  const capMat = basic(pal.accent);
-  const cap = new THREE.Mesh(capGeo, capMat);
-  cap.position.set(0, 2.2, 0);
-  group.add(cap);
-
-  const _tick = new THREE.Vector3();
-  return {
-    group,
-    update(localFrame: number, fps: number): void {
-      const fpsSafe = fps || FPS_FALLBACK;
-      const t = localFrame / fpsSafe;
-      for (const a of accents) {
-        const y = a.baseY + Math.sin(t * a.speed + a.offset) * 0.35;
-        const rot = Math.sin(t * 0.5 + a.offset) * 0.25;
-        _tick.set(a.mesh.position.x, y, a.mesh.position.z);
-        a.mesh.position.copy(_tick);
-        a.mesh.rotation.set(rot, rot * 0.7, rot * 0.4);
-      }
-    },
-    dispose(): void {
-      disposeGroup(group);
-    },
-  };
+  // MP4.6: the old dark Saturn-ring "void" cyclorama is replaced by the bright, lively
+  // procedural Mumbai rooftop café terrace overlooking the Arabian Sea + Bandra-Worli Sea Link.
+  // Both this stage archetype and the `metaphor_void` legacy set id in sets.ts share this builder.
+  void cfg;
+  return buildWorliRooftopTerrace();
 }
 
 /* -------------------------------------------------------------------------- */
