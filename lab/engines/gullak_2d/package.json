@@ -1,0 +1,19 @@
+{
+  "name": "leviathon-gullak-2d-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-contained pure-2D Remotion prototype for the Gullak 2D style family (deadlock_gullak_horror + chupchaap_2d_film).",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "typescript": "^5.6.3"
+  }
+}

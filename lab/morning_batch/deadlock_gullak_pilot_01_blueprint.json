@@ -1,0 +1,1902 @@
+{
+  "schema_version": "gullak_2d/v1",
+  "engine": "gullak_2d",
+  "title": "Deadlock.2D Pilot 01: The Last Bench",
+  "variant": "deadlock_gullak_horror",
+  "channel": "deadlock",
+  "visual_style": "deadlock_gullak_horror",
+  "visual_render_mode": "2d_gullak",
+  "aspect": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "total_frames": 1576,
+  "duration_sec": 52.533,
+  "cast": [
+    {
+      "id": "narrator",
+      "name": "Kabir",
+      "role": "narrator",
+      "outfit_style": "hoodie",
+      "outfit_color": "#2B3566",
+      "accent_color": "#FFC857",
+      "hair_style": "messy",
+      "hair_color": "#15111C",
+      "accessories": [
+        "moustache"
+      ],
+      "skin_color": "#D9954A",
+      "voice_id": "",
+      "scale": 1.0
+    }
+  ],
+  "shots": [
+    {
+      "id": "shot_01",
+      "index": 0,
+      "a": 0,
+      "b": 165,
+      "start_sec": 0.0,
+      "end_sec": 5.5,
+      "trigger_word_index": 0,
+      "set_id": "deserted_classroom_night",
+      "light": "sodium_lamp_night",
+      "camera_preset": "establishing_hold",
+      "camera": {
+        "preset": "establishing_hold",
+        "direction": 1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:night",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:school",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:classroom",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:deserted_classroom_night",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "narrator",
+          "expression": "calm",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.5,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 1.0
+        }
+      ],
+      "props": [
+        "blackboard",
+        "bench",
+        "ceiling_fan"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "calm"
+        }
+      ],
+      "top_card": {
+        "text": "Last bench par ek awaaz",
+        "variant": "horror"
+      },
+      "fx": {
+        "flash_at_start": true,
+        "impact_kick": false,
+        "zoom_punch": true,
+        "rain": false,
+        "fog": true
+      },
+      "beat_text": "Raat ke do baje school ki last bench par dheere se ek awaaz aayi ? Masterji, attendance lijiye."
+    },
+    {
+      "id": "shot_02",
+      "index": 1,
+      "a": 165,
+      "b": 335,
+      "start_sec": 5.5,
+      "end_sec": 11.167,
+      "trigger_word_index": 17,
+      "set_id": "deserted_classroom_night",
+      "light": "sodium_lamp_night",
+      "camera_preset": "slow_dread_push",
+      "camera": {
+        "preset": "slow_dread_push",
+        "direction": -1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:night",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:school",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:classroom",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:deserted_classroom_night",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "narrator",
+          "expression": "dread",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.45,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 1.0
+        }
+      ],
+      "props": [
+        "bench",
+        "tubelight",
+        "ledger"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "dread"
+        }
+      ],
+      "top_card": null,
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": true
+      },
+      "beat_text": "Master ji ne register khola, toh aaj ki date par sirf ek naam likha tha ? Kabir."
+    },
+    {
+      "id": "shot_03",
+      "index": 2,
+      "a": 335,
+      "b": 561,
+      "start_sec": 11.167,
+      "end_sec": 18.7,
+      "trigger_word_index": 33,
+      "set_id": "deserted_classroom_night",
+      "light": "sodium_lamp_night",
+      "camera_preset": "handheld_tension",
+      "camera": {
+        "preset": "handheld_tension",
+        "direction": 1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:night",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:school",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:classroom",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:deserted_classroom_night",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "narrator",
+          "expression": "dread",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.55,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 1.0
+        }
+      ],
+      "props": [
+        "bench",
+        "ceiling_fan",
+        "chai_glass"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "dread"
+        }
+      ],
+      "top_card": {
+        "text": "Kursi ki awaaz aayi",
+        "variant": "horror"
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": true
+      },
+      "beat_text": "Class mein koi bhi nahi tha, phir bhi ek kursi ki awaaz aayi jaise koi uth ke khada hua ho."
+    },
+    {
+      "id": "shot_04",
+      "index": 3,
+      "a": 561,
+      "b": 751,
+      "start_sec": 18.7,
+      "end_sec": 25.033,
+      "trigger_word_index": 53,
+      "set_id": "chawl_corridor_night",
+      "light": "cold_tube_flicker",
+      "camera_preset": "parallax_pan",
+      "camera": {
+        "preset": "parallax_pan",
+        "direction": -1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:night",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:chawl",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:chawl",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:chawl_corridor_night",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:railing",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "narrator",
+          "expression": "whisper",
+          "action": "whisper",
+          "facing": "left",
+          "anchor": {
+            "x": 0.48,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 1.0
+        }
+      ],
+      "props": [
+        "tubelight",
+        "door"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "whisper"
+        }
+      ],
+      "top_card": null,
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": true
+      },
+      "beat_text": "Kabir ne dheere se kaha ? jo yahan roz aata hai, woh kabhi class mein nahi jaata."
+    },
+    {
+      "id": "shot_05",
+      "index": 4,
+      "a": 751,
+      "b": 924,
+      "start_sec": 25.033,
+      "end_sec": 30.8,
+      "trigger_word_index": 69,
+      "set_id": "deserted_classroom_night",
+      "light": "sodium_lamp_night",
+      "camera_preset": "whip_cut",
+      "camera": {
+        "preset": "whip_cut",
+        "direction": 1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:night",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:school",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:classroom",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:deserted_classroom_night",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "narrator",
+          "expression": "shocked",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.52,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 1.0
+        }
+      ],
+      "props": [
+        "blackboard",
+        "bench",
+        "tubelight"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "shocked"
+        }
+      ],
+      "top_card": {
+        "text": "Aaj tumhari baari hai",
+        "variant": "horror"
+      },
+      "fx": {
+        "flash_at_start": true,
+        "impact_kick": true,
+        "zoom_punch": true,
+        "rain": false,
+        "fog": true
+      },
+      "beat_text": "Tabhi blackboard par chalk se apne aap likha gaya ? aaj raat tumhari baari hai."
+    },
+    {
+      "id": "shot_06",
+      "index": 5,
+      "a": 924,
+      "b": 1085,
+      "start_sec": 30.8,
+      "end_sec": 36.167,
+      "trigger_word_index": 83,
+      "set_id": "chawl_corridor_night",
+      "light": "cold_tube_flicker",
+      "camera_preset": "slow_dread_push",
+      "camera": {
+        "preset": "slow_dread_push",
+        "direction": -1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:night",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:chawl",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:chawl",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:chawl_corridor_night",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:railing",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "narrator",
+          "expression": "dread",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.46,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 1.0
+        }
+      ],
+      "props": [
+        "door"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "dread"
+        }
+      ],
+      "top_card": null,
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": true,
+        "rain": false,
+        "fog": true
+      },
+      "beat_text": "Andhera saaya corridor se nikal kar seedha darwaze par khada ho gaya."
+    },
+    {
+      "id": "shot_07",
+      "index": 6,
+      "a": 1085,
+      "b": 1335,
+      "start_sec": 36.167,
+      "end_sec": 44.5,
+      "trigger_word_index": 95,
+      "set_id": "terrace_night",
+      "light": "moonlit_teal",
+      "camera_preset": "handheld_tension",
+      "camera": {
+        "preset": "handheld_tension",
+        "direction": 1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:night",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:skyline",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:terrace",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:terrace_night",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:railing",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "narrator",
+          "expression": "smug",
+          "action": "talk",
+          "facing": "right",
+          "anchor": {
+            "x": 0.54,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 1.0
+        }
+      ],
+      "props": [
+        "bench",
+        "ledger",
+        "water_tank"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "smug"
+        }
+      ],
+      "top_card": {
+        "text": "Main bhi isi bench se hoon",
+        "variant": "horror"
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": true
+      },
+      "beat_text": "Kabir ne register band kiya aur peeche mudke halke se muskuraya ? main bhi isi bench se hoon."
+    },
+    {
+      "id": "shot_08",
+      "index": 7,
+      "a": 1335,
+      "b": 1576,
+      "start_sec": 44.5,
+      "end_sec": 52.533,
+      "trigger_word_index": 112,
+      "set_id": "terrace_night",
+      "light": "moonlit_teal",
+      "camera_preset": "slow_dread_push",
+      "camera": {
+        "preset": "slow_dread_push",
+        "direction": -1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:night",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:skyline",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:terrace",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:terrace_night",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:railing",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "narrator",
+          "expression": "whisper",
+          "action": "warn",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.5,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 1.0
+        }
+      ],
+      "props": [],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "whisper"
+        }
+      ],
+      "top_card": {
+        "text": "Peeche mat dekhna",
+        "variant": "horror"
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": true
+      },
+      "beat_text": "Agli raat terrace se school ki building mein ek bhi awaaz aaye, toh peeche mat dekhna ? bas follow karo, Deadlock."
+    }
+  ],
+  "topCardConfig": {
+    "enabled": true,
+    "position": "top",
+    "topPct": 8,
+    "variant": "horror",
+    "fontFamily": "Anton",
+    "fontSize": 56,
+    "accent": "#FFC857",
+    "backgroundColor": "rgba(11, 14, 26, 0.86)",
+    "textColor": "#F3E9D2",
+    "borderColor": "#E4572E",
+    "maxWords": 6,
+    "showIndex": true
+  },
+  "captionConfig": {
+    "enabled": true,
+    "position": "bottom",
+    "bottomPct": 18,
+    "style": "bold",
+    "fontSize": 54,
+    "highlightColor": "#FFC857",
+    "fontFamily": "Poppins ExtraBold",
+    "wordsPerLine": 3,
+    "uppercase": true,
+    "outlineWidth": 4
+  },
+  "fxConfig": {
+    "vignette": true,
+    "filmGrain": true,
+    "zoomPunch": true,
+    "flashOnCuts": true,
+    "impactShake": true,
+    "dustMotes": true,
+    "rain": false,
+    "fog": true
+  },
+  "words": [
+    {
+      "w": "Raat",
+      "s": 0.0,
+      "e": 0.301,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "ke",
+      "s": 0.301,
+      "e": 0.493,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "do",
+      "s": 0.493,
+      "e": 0.684,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "baje",
+      "s": 0.684,
+      "e": 0.985,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "school",
+      "s": 0.985,
+      "e": 1.396,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "ki",
+      "s": 1.396,
+      "e": 1.587,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "last",
+      "s": 1.587,
+      "e": 1.888,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "bench",
+      "s": 1.888,
+      "e": 2.244,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "par",
+      "s": 2.244,
+      "e": 2.49,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "dheere",
+      "s": 2.49,
+      "e": 2.9,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "se",
+      "s": 2.9,
+      "e": 3.092,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "ek",
+      "s": 3.092,
+      "e": 3.284,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "awaaz",
+      "s": 3.284,
+      "e": 3.639,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "aayi",
+      "s": 3.639,
+      "e": 3.94,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "Masterji",
+      "s": 3.94,
+      "e": 4.46,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "attendance",
+      "s": 4.46,
+      "e": 5.09,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "lijiye",
+      "s": 5.09,
+      "e": 5.5,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "Master",
+      "s": 5.5,
+      "e": 6.0,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "ji",
+      "s": 6.0,
+      "e": 6.233,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "ne",
+      "s": 6.233,
+      "e": 6.467,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "register",
+      "s": 6.467,
+      "e": 7.1,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "khola",
+      "s": 7.1,
+      "e": 7.533,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "toh",
+      "s": 7.533,
+      "e": 7.833,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "aaj",
+      "s": 7.833,
+      "e": 8.133,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "ki",
+      "s": 8.133,
+      "e": 8.367,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "date",
+      "s": 8.367,
+      "e": 8.733,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "par",
+      "s": 8.733,
+      "e": 9.033,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "sirf",
+      "s": 9.033,
+      "e": 9.4,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "ek",
+      "s": 9.4,
+      "e": 9.633,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "naam",
+      "s": 9.633,
+      "e": 10.0,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "likha",
+      "s": 10.0,
+      "e": 10.433,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "tha",
+      "s": 10.433,
+      "e": 10.733,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "Kabir",
+      "s": 10.733,
+      "e": 11.167,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "Class",
+      "s": 11.167,
+      "e": 11.656,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "mein",
+      "s": 11.656,
+      "e": 12.071,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "koi",
+      "s": 12.071,
+      "e": 12.41,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "bhi",
+      "s": 12.41,
+      "e": 12.749,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "nahi",
+      "s": 12.749,
+      "e": 13.163,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "tha",
+      "s": 13.163,
+      "e": 13.502,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "phir",
+      "s": 13.502,
+      "e": 13.916,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "bhi",
+      "s": 13.916,
+      "e": 14.255,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "ek",
+      "s": 14.255,
+      "e": 14.519,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "kursi",
+      "s": 14.519,
+      "e": 15.009,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "ki",
+      "s": 15.009,
+      "e": 15.272,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "awaaz",
+      "s": 15.272,
+      "e": 15.762,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "aayi",
+      "s": 15.762,
+      "e": 16.176,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "jaise",
+      "s": 16.176,
+      "e": 16.666,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "koi",
+      "s": 16.666,
+      "e": 17.005,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "uth",
+      "s": 17.005,
+      "e": 17.344,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "ke",
+      "s": 17.344,
+      "e": 17.608,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "khada",
+      "s": 17.608,
+      "e": 18.097,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "hua",
+      "s": 18.097,
+      "e": 18.436,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "ho",
+      "s": 18.436,
+      "e": 18.7,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "Kabir",
+      "s": 18.7,
+      "e": 19.179,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "ne",
+      "s": 19.179,
+      "e": 19.436,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "dheere",
+      "s": 19.436,
+      "e": 19.989,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "se",
+      "s": 19.989,
+      "e": 20.247,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "kaha",
+      "s": 20.247,
+      "e": 20.652,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "jo",
+      "s": 20.652,
+      "e": 20.909,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "yahan",
+      "s": 20.909,
+      "e": 21.388,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "roz",
+      "s": 21.388,
+      "e": 21.719,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "aata",
+      "s": 21.719,
+      "e": 22.124,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "hai",
+      "s": 22.124,
+      "e": 22.456,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "woh",
+      "s": 22.456,
+      "e": 22.787,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "kabhi",
+      "s": 22.787,
+      "e": 23.266,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "class",
+      "s": 23.266,
+      "e": 23.745,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "mein",
+      "s": 23.745,
+      "e": 24.15,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "nahi",
+      "s": 24.15,
+      "e": 24.555,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "jaata",
+      "s": 24.555,
+      "e": 25.033,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "Tabhi",
+      "s": 25.033,
+      "e": 25.48,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "blackboard",
+      "s": 25.48,
+      "e": 26.269,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "par",
+      "s": 26.269,
+      "e": 26.578,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "chalk",
+      "s": 26.578,
+      "e": 27.024,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "se",
+      "s": 27.024,
+      "e": 27.264,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "apne",
+      "s": 27.264,
+      "e": 27.642,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "aap",
+      "s": 27.642,
+      "e": 27.951,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "likha",
+      "s": 27.951,
+      "e": 28.397,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "gaya",
+      "s": 28.397,
+      "e": 28.775,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "aaj",
+      "s": 28.775,
+      "e": 29.084,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "raat",
+      "s": 29.084,
+      "e": 29.461,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "tumhari",
+      "s": 29.461,
+      "e": 30.045,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "baari",
+      "s": 30.045,
+      "e": 30.491,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "hai",
+      "s": 30.491,
+      "e": 30.8,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "Andhera",
+      "s": 30.8,
+      "e": 31.408,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "saaya",
+      "s": 31.408,
+      "e": 31.873,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "corridor",
+      "s": 31.873,
+      "e": 32.553,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "se",
+      "s": 32.553,
+      "e": 32.804,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "nikal",
+      "s": 32.804,
+      "e": 33.269,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "kar",
+      "s": 33.269,
+      "e": 33.591,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "seedha",
+      "s": 33.591,
+      "e": 34.127,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "darwaze",
+      "s": 34.127,
+      "e": 34.736,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "par",
+      "s": 34.736,
+      "e": 35.058,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "khada",
+      "s": 35.058,
+      "e": 35.523,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "ho",
+      "s": 35.523,
+      "e": 35.773,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "gaya",
+      "s": 35.773,
+      "e": 36.167,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "Kabir",
+      "s": 36.167,
+      "e": 36.711,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "ne",
+      "s": 36.711,
+      "e": 37.004,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "register",
+      "s": 37.004,
+      "e": 37.8,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "band",
+      "s": 37.8,
+      "e": 38.26,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "kiya",
+      "s": 38.26,
+      "e": 38.721,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "aur",
+      "s": 38.721,
+      "e": 39.098,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "peeche",
+      "s": 39.098,
+      "e": 39.726,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "mudke",
+      "s": 39.726,
+      "e": 40.271,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "halke",
+      "s": 40.271,
+      "e": 40.815,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "se",
+      "s": 40.815,
+      "e": 41.108,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "muskuraya",
+      "s": 41.108,
+      "e": 41.987,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "main",
+      "s": 41.987,
+      "e": 42.448,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "bhi",
+      "s": 42.448,
+      "e": 42.825,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "isi",
+      "s": 42.825,
+      "e": 43.202,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "bench",
+      "s": 43.202,
+      "e": 43.746,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "se",
+      "s": 43.746,
+      "e": 44.039,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "hoon",
+      "s": 44.039,
+      "e": 44.5,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "Agli",
+      "s": 44.5,
+      "e": 44.868,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "raat",
+      "s": 44.868,
+      "e": 45.236,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "terrace",
+      "s": 45.236,
+      "e": 45.805,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "se",
+      "s": 45.805,
+      "e": 46.04,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "school",
+      "s": 46.04,
+      "e": 46.542,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "ki",
+      "s": 46.542,
+      "e": 46.776,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "building",
+      "s": 46.776,
+      "e": 47.412,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "mein",
+      "s": 47.412,
+      "e": 47.78,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "ek",
+      "s": 47.78,
+      "e": 48.015,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "bhi",
+      "s": 48.015,
+      "e": 48.316,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "awaaz",
+      "s": 48.316,
+      "e": 48.751,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "aaye",
+      "s": 48.751,
+      "e": 49.119,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "toh",
+      "s": 49.119,
+      "e": 49.42,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "peeche",
+      "s": 49.42,
+      "e": 49.922,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "mat",
+      "s": 49.922,
+      "e": 50.224,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "dekhna",
+      "s": 50.224,
+      "e": 50.726,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "bas",
+      "s": 50.726,
+      "e": 51.027,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "follow",
+      "s": 51.027,
+      "e": 51.529,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "karo",
+      "s": 51.529,
+      "e": 51.897,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "Deadlock",
+      "s": 51.897,
+      "e": 52.533,
+      "speaker": "narrator",
+      "shot_index": 7
+    }
+  ],
+  "director_score": {
+    "light": "moonlit_teal on terrace_night (sodium/warm key vs indigo shadow)",
+    "texture": "Thick ink outline + paper grain + chalk/plaster wear",
+    "depth": "Multi-plane cutout parallax (sky 0.06 → foreground 0.88)",
+    "motion": "establishing_hold → slow_dread_push → handheld_tension → parallax_pan → whip_cut → slow_dread_push → handheld_tension → slow_dread_push",
+    "effects": "vignette / filmGrain / zoomPunch / flashOnCuts / impactShake / dustMotes / fog",
+    "sound": "Room-tone bed + soft pulse per cut (voice-first mix)"
+  },
+  "meta": {
+    "episode_id": "deadlock_gullak_pilot_01",
+    "hook_type": "unfinished_loop",
+    "director_version": "gullak_2d_director/v1",
+    "spec_path": "lab/style_bibles/gullak_2d_spec.json",
+    "pacing": {
+      "micro_beat_interval_sec": 1.6,
+      "hook_window_sec": [
+        0,
+        4.2
+      ],
+      "beat_duration_shape": [
+        0.78,
+        0.86,
+        0.92,
+        0.96,
+        1.0,
+        1.08,
+        1.2,
+        0.98
+      ],
+      "average_shot_sec": 6.567,
+      "climax_index": 5,
+      "target_duration_sec": [
+        48,
+        58
+      ],
+      "timing_source": "estimated"
+    },
+    "camera_sequence": [
+      "establishing_hold",
+      "slow_dread_push",
+      "handheld_tension",
+      "parallax_pan",
+      "whip_cut",
+      "slow_dread_push",
+      "handheld_tension",
+      "slow_dread_push"
+    ],
+    "set_sequence": [
+      "deserted_classroom_night",
+      "deserted_classroom_night",
+      "deserted_classroom_night",
+      "chawl_corridor_night",
+      "deserted_classroom_night",
+      "chawl_corridor_night",
+      "terrace_night",
+      "terrace_night"
+    ],
+    "expression_sequence": [
+      [
+        "calm"
+      ],
+      [
+        "dread"
+      ],
+      [
+        "dread"
+      ],
+      [
+        "whisper"
+      ],
+      [
+        "shocked"
+      ],
+      [
+        "dread"
+      ],
+      [
+        "smug"
+      ],
+      [
+        "whisper"
+      ]
+    ],
+    "top_card_sequence": [
+      "0",
+      "2",
+      "4",
+      "6",
+      "7"
+    ],
+    "word_count": 132,
+    "validation": {
+      "valid": true,
+      "errors": [],
+      "checked_by": "gullak_2d_director/v1"
+    }
+  }
+}

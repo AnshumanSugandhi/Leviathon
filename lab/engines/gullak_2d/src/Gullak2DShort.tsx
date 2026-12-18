@@ -1,0 +1,257 @@
+/**
+ * Gullak2DShort — pure 2D Remotion composition for the `gullak_2d` style family.
+ *
+ * Composition order:
+ *   CameraRig (stage back planes → character rig → stage foreground planes)
+ *   → Decoupled overlay stack (FX → TopCard → Captions)
+ *   → Optional ShotDirectorStrip (preview only)
+ *
+ * No Three.js, no 3D canvas, no external assets required: every plane and character
+ * is procedural SVG driven deterministically by `frame`.
+ */
+import React from "react";
+import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
+import { CameraRig, evaluateCameraTransform } from "./CameraRig";
+import { CharacterRig } from "./CharacterRig";
+import { OverlayStack } from "./Overlays";
+import { ParallaxStage } from "./Stage";
+import { ShotDirectorStrip } from "./ShotDirectorStrip";
+import {
+  DEFAULT_CAPTION_CONFIG,
+  DEFAULT_FX_CONFIG,
+  DEFAULT_TOP_CARD_CONFIG,
+  PARALLAX_DEPTHS,
+  VARIANT_DEFAULTS,
+  clampTopCardWords,
+  resolveShotExpression,
+} from "./spec";
+import type {
+  Gullak2DProps,
+  GullakActor,
+  GullakBlueprint,
+  GullakCameraPreset,
+  GullakExpression,
+  GullakLayer,
+  GullakShot,
+} from "./types";
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+function inferPlane(layer: GullakLayer): string {
+  if (layer.plane) return String(layer.plane);
+  const parts = String(layer.asset || "").split(":");
+  if (parts[0] === "proc" && parts[1]) return parts[1];
+  return layer.id || "mid_architecture";
+}
+
+function isFrontLayer(layer: GullakLayer): boolean {
+  const plane = inferPlane(layer);
+  if (plane === "foreground_frame" || plane === "overlay") return true;
+  const depth = layer.parallax_depth ?? PARALLAX_DEPTHS[plane] ?? 0.3;
+  return plane === "characters" ? false : depth > 0.6;
+}
+
+function buildFallbackShot(totalFrames: number, variant: GullakBlueprint["variant"]): GullakShot {
+  const duration = totalFrames / 30;
+  return {
+    id: "shot_01",
+    index: 0,
+    a: 0,
+    b: totalFrames,
+    start_sec: 0,
+    end_sec: duration,
+    trigger_word_index: 0,
+    set_id: variant === "deadlock_gullak_horror" ? "deserted_classroom_night" : "office_evening",
+    light: variant === "deadlock_gullak_horror" ? "sodium_lamp_night" : "lamp_lit_interior",
+    camera_preset: "establishing_hold",
+    camera: { preset: "establishing_hold", direction: 1, intensity: 1 },
+    layers: [
+      { id: "sky", plane: "sky", asset: "proc:sky:night", parallax_depth: 0.06, drift: 4, z: 0, base_scale: 1.04 },
+      { id: "far_backdrop", plane: "far_backdrop", asset: "proc:far_backdrop:chawl", parallax_depth: 0.16, drift: 8, z: 10 },
+      { id: "mid_architecture", plane: "mid_architecture", asset: "proc:mid_architecture:classroom", parallax_depth: 0.34, drift: 12, z: 20 },
+      { id: "set_floor", plane: "set_floor", asset: "proc:set_floor:classroom", parallax_depth: 0.52, drift: 16, z: 30 },
+      { id: "foreground_frame", plane: "foreground_frame", asset: "proc:foreground_frame:desk", parallax_depth: 0.88, drift: 22, z: 70 },
+    ],
+    actors: [
+      {
+        cast_id: "narrator",
+        expression: "calm",
+        action: "talk",
+        facing: "camera",
+        anchor: { x: 0.5, y: 0.9 },
+        layer_depth: 0.66,
+        talk: true,
+        scale: 1,
+      },
+    ],
+    props: [],
+    expression_sequence: [
+      { at_pct: 0, expression: "calm" },
+      { at_pct: 0.65, expression: variant === "deadlock_gullak_horror" ? "dread" : "warm" },
+    ],
+    top_card: null,
+    fx: { flash_at_start: false, impact_kick: false, zoom_punch: false, rain: false, fog: variant === "deadlock_gullak_horror" },
+    beat_text: "",
+  };
+}
+
+export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
+  const frame = useCurrentFrame();
+  const video = useVideoConfig();
+  const fps = Math.max(1, video.fps || 30);
+  const width = video.width || 1080;
+  const height = video.height || 1920;
+
+  const bp: GullakBlueprint = props.blueprint;
+  const variant = bp?.variant || "deadlock_gullak_horror";
+  const defaults = VARIANT_DEFAULTS[variant] || VARIANT_DEFAULTS.deadlock_gullak_horror;
+
+  // Overlay configs stay fully decoupled from shot/camera state.
+  // Precedence: variant defaults → blueprint config → direct props override.
+  const topCardConfig = { ...defaults.topCardConfig, ...(bp?.topCardConfig || {}), ...(props.topCardConfig || {}) };
+  const captionConfig = { ...defaults.captionConfig, ...(bp?.captionConfig || {}), ...(props.captionConfig || {}) };
+  const fxConfig = { ...defaults.fxConfig, ...(bp?.fxConfig || {}), ...(props.fxConfig || {}) };
+
+  const totalFrames = Math.max(1, bp?.total_frames || Math.round((bp?.duration_sec || 6) * fps) || 180);
+  const shots = Array.isArray(bp?.shots) && bp.shots.length > 0 ? bp.shots : [buildFallbackShot(totalFrames, variant)];
+  const ordered = shots
+    .map((shot, i) => ({ shot, i }))
+    .sort((x, y) => (x.shot.a ?? 0) - (y.shot.a ?? 0));
+  const activeEntry =
+    ordered.find(({ shot }) => frame >= (shot.a ?? 0) && frame < (shot.b ?? totalFrames)) ||
+    ordered[ordered.length - 1];
+  const activeShot = activeEntry.shot;
+  const shotIndex = activeEntry.i;
+  const shotStart = activeShot.a ?? 0;
+  const shotEnd = Math.max(shotStart + 1, activeShot.b ?? shotStart + 1);
+  const shotFrames = Math.max(1, shotEnd - shotStart);
+  const localFrame = Math.max(0, frame - shotStart);
+  const shotProgress = clamp01(localFrame / shotFrames);
+
+  const cameraPreset: GullakCameraPreset =
+    activeShot.camera_preset || activeShot.camera?.preset || "establishing_hold";
+  const activeExpression: GullakExpression = resolveShotExpression(activeShot, shotProgress);
+
+  const camera = evaluateCameraTransform({
+    preset: cameraPreset,
+    progress: shotProgress,
+    localFrame,
+    fps,
+    direction: activeShot.camera?.direction ?? 1,
+    intensity: activeShot.camera?.intensity ?? 1,
+    impactKick: fxConfig.impactShake && Boolean(activeShot.fx?.impact_kick),
+    zoomPunch: fxConfig.zoomPunch && Boolean(activeShot.fx?.zoom_punch),
+  });
+
+  const allLayers = activeShot.layers || [];
+  const backLayers = allLayers.filter((l) => !isFrontLayer(l));
+  const frontLayers = allLayers.filter((l) => isFrontLayer(l));
+
+  const castById = new Map((bp?.cast || []).map((c) => [c.id, c]));
+  const actors: GullakActor[] = activeShot.actors || [];
+  const words = props.words ?? bp?.words ?? [];
+
+  const topCardText = clampTopCardWords(activeShot.top_card?.text || activeShot.on_screen_text || "", topCardConfig.maxWords || 6);
+  const fxBadges: string[] = [];
+  if (fxConfig.vignette) fxBadges.push("vignette");
+  if (fxConfig.filmGrain) fxBadges.push("grain");
+  if (fxConfig.fog || activeShot.fx?.fog) fxBadges.push("fog");
+  if (fxConfig.rain || activeShot.fx?.rain) fxBadges.push("rain");
+  if (fxConfig.flashOnCuts && activeShot.fx?.flash_at_start) fxBadges.push("flash");
+  if (fxConfig.impactShake && activeShot.fx?.impact_kick) fxBadges.push("kick");
+  if (fxConfig.zoomPunch && activeShot.fx?.zoom_punch) fxBadges.push("punch");
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: variant === "deadlock_gullak_horror" ? "#0B0F20" : "#1B1725", overflow: "hidden" }}>
+      <CameraRig transform={camera}>
+        {backLayers.length > 0 && (
+          <ParallaxStage
+            layers={backLayers}
+            shot={activeShot}
+            variant={variant}
+            frame={frame}
+            fps={fps}
+            width={width}
+            height={height}
+            camera={camera}
+          />
+        )}
+
+        {actors.map((actor, idx) => {
+          const depth = Math.max(0, Math.min(1, actor.layer_depth ?? PARALLAX_DEPTHS.characters));
+          const resolvedExpr = idx === 0 && activeShot.expression_sequence?.length ? activeExpression : actor.expression;
+          const resolvedActor: GullakActor = { ...actor, expression: resolvedExpr };
+          const parallaxX = -camera.translateXpct * depth * 1.25;
+          const parallaxY = -camera.translateYpct * depth * 1.25;
+          const depthZoom = 1 + (camera.scale - 1) * (0.35 + depth * 0.9);
+          return (
+            <AbsoluteFill
+              key={`${actor.cast_id}-${idx}`}
+              style={{
+                transform: `translate(${parallaxX.toFixed(3)}%, ${parallaxY.toFixed(3)}%) scale(${depthZoom.toFixed(4)})`,
+                transformOrigin: "50% 46%",
+                pointerEvents: "none",
+              }}
+            >
+              <CharacterRig
+                actor={resolvedActor}
+                cast={castById.get(actor.cast_id)}
+                variant={variant}
+                frame={frame}
+                fps={fps}
+                shotProgress={shotProgress}
+                width={width}
+                height={height}
+              />
+            </AbsoluteFill>
+          );
+        })}
+
+        {frontLayers.length > 0 && (
+          <ParallaxStage
+            layers={frontLayers}
+            shot={activeShot}
+            variant={variant}
+            frame={frame}
+            fps={fps}
+            width={width}
+            height={height}
+            camera={camera}
+            transparent
+          />
+        )}
+      </CameraRig>
+
+      <OverlayStack
+        shot={activeShot}
+        shotIndex={shotIndex}
+        localFrame={localFrame}
+        shotFrames={shotFrames}
+        frame={frame}
+        fps={fps}
+        width={width}
+        height={height}
+        variant={variant}
+        words={words}
+        topCardConfig={topCardConfig ?? DEFAULT_TOP_CARD_CONFIG}
+        captionConfig={captionConfig ?? DEFAULT_CAPTION_CONFIG}
+        fxConfig={fxConfig ?? DEFAULT_FX_CONFIG}
+        activeExpression={activeExpression}
+      />
+
+      {props.showDirectorStrip && (
+        <ShotDirectorStrip
+          shot={activeShot}
+          shotIndex={shotIndex}
+          totalShots={shots.length}
+          activeExpression={activeExpression}
+          cameraPreset={cameraPreset}
+          topCardText={topCardText}
+          fxBadges={fxBadges}
+          frame={frame}
+          fps={fps}
+        />
+      )}
+    </AbsoluteFill>
+  );
+};

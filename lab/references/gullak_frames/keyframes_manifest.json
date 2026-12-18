@@ -1,0 +1,117 @@
+{
+  "keyframes": [
+    {
+      "file": "kf_01_1_c1_t008.6.png",
+      "clip_index": 1,
+      "clip_name": "thegullaktales_1795421746_4036612421497159747_75161630993.mp4",
+      "timestamp_s": 8.6,
+      "label": "C1 t=8.6s"
+    },
+    {
+      "file": "kf_01_2_c1_t030.1.png",
+      "clip_index": 1,
+      "clip_name": "thegullaktales_1795421746_4036612421497159747_75161630993.mp4",
+      "timestamp_s": 30.1,
+      "label": "C1 t=30.1s"
+    },
+    {
+      "file": "kf_01_3_c1_t053.3.png",
+      "clip_index": 1,
+      "clip_name": "thegullaktales_1795421746_4036612421497159747_75161630993.mp4",
+      "timestamp_s": 53.3,
+      "label": "C1 t=53.3s"
+    },
+    {
+      "file": "kf_01_4_c1_t074.0.png",
+      "clip_index": 1,
+      "clip_name": "thegullaktales_1795421746_4036612421497159747_75161630993.mp4",
+      "timestamp_s": 74.0,
+      "label": "C1 t=74.0s"
+    },
+    {
+      "file": "kf_02_1_c2_t008.0.png",
+      "clip_index": 2,
+      "clip_name": "thegullaktales_1795686577_4038833369512756085_75161630993.mp4",
+      "timestamp_s": 8.0,
+      "label": "C2 t=8.0s"
+    },
+    {
+      "file": "kf_02_2_c2_t028.1.png",
+      "clip_index": 2,
+      "clip_name": "thegullaktales_1795686577_4038833369512756085_75161630993.mp4",
+      "timestamp_s": 28.1,
+      "label": "C2 t=28.1s"
+    },
+    {
+      "file": "kf_02_3_c2_t049.8.png",
+      "clip_index": 2,
+      "clip_name": "thegullaktales_1795686577_4038833369512756085_75161630993.mp4",
+      "timestamp_s": 49.8,
+      "label": "C2 t=49.8s"
+    },
+    {
+      "file": "kf_02_4_c2_t069.1.png",
+      "clip_index": 2,
+      "clip_name": "thegullaktales_1795686577_4038833369512756085_75161630993.mp4",
+      "timestamp_s": 69.1,
+      "label": "C2 t=69.1s"
+    },
+    {
+      "file": "kf_03_1_c3_t007.1.png",
+      "clip_index": 3,
+      "clip_name": "thegullaktales_1796031073_4041722877740677468_75161630993.mp4",
+      "timestamp_s": 7.1,
+      "label": "C3 t=7.1s"
+    },
+    {
+      "file": "kf_03_2_c3_t024.8.png",
+      "clip_index": 3,
+      "clip_name": "thegullaktales_1796031073_4041722877740677468_75161630993.mp4",
+      "timestamp_s": 24.8,
+      "label": "C3 t=24.8s"
+    },
+    {
+      "file": "kf_03_3_c3_t044.0.png",
+      "clip_index": 3,
+      "clip_name": "thegullaktales_1796031073_4041722877740677468_75161630993.mp4",
+      "timestamp_s": 44.0,
+      "label": "C3 t=44.0s"
+    },
+    {
+      "file": "kf_03_4_c3_t061.0.png",
+      "clip_index": 3,
+      "clip_name": "thegullaktales_1796031073_4041722877740677468_75161630993.mp4",
+      "timestamp_s": 61.0,
+      "label": "C3 t=61.0s"
+    },
+    {
+      "file": "kf_04_1_c4_t009.7.png",
+      "clip_index": 4,
+      "clip_name": "thegullaktales_1796374287_4044602242069065064_75161630993.mp4",
+      "timestamp_s": 9.7,
+      "label": "C4 t=9.7s"
+    },
+    {
+      "file": "kf_04_2_c4_t033.8.png",
+      "clip_index": 4,
+      "clip_name": "thegullaktales_1796374287_4044602242069065064_75161630993.mp4",
+      "timestamp_s": 33.8,
+      "label": "C4 t=33.8s"
+    },
+    {
+      "file": "kf_04_3_c4_t059.8.png",
+      "clip_index": 4,
+      "clip_name": "thegullaktales_1796374287_4044602242069065064_75161630993.mp4",
+      "timestamp_s": 59.8,
+      "label": "C4 t=59.8s"
+    },
+    {
+      "file": "kf_04_4_c4_t083.0.png",
+      "clip_index": 4,
+      "clip_name": "thegullaktales_1796374287_4044602242069065064_75161630993.mp4",
+      "timestamp_s": 83.0,
+      "label": "C4 t=83.0s"
+    }
+  ],
+  "contact_sheet": "lab/references/gullak_frames/keyframes_contact_sheet.png"
+}

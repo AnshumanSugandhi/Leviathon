@@ -1,0 +1,114 @@
+{
+  "episode_id": "deadlock_gullak_pilot_01",
+  "title": "Deadlock.2D Pilot 01: The Last Bench",
+  "channel": "deadlock",
+  "variant": "deadlock_gullak_horror",
+  "aspect": "9:16",
+  "fps": 30,
+  "style": "gullak_2d",
+  "persona": "Kabir (omniscient narrator, charcoal hoodie, Gullak slice-of-life horror)",
+  "target_duration_sec": "50-55",
+  "hook_type": "unfinished_loop",
+  "meta": {
+    "hook_type": "unfinished_loop",
+    "hook_id": "A",
+    "winning_hook_score": 0.91
+  },
+  "beats": [
+    {
+      "index": 0,
+      "speaker": "narrator",
+      "text": "Raat ke do baje school ki last bench par dheere se ek awaaz aayi ? Masterji, attendance lijiye.",
+      "visual": "Deserted classroom at night, one ceiling fan turning slowly above empty benches, moonlight cutting across the blackboard.",
+      "expression": "calm",
+      "set_id": "deserted_classroom_night"
+    },
+    {
+      "index": 1,
+      "speaker": "narrator",
+      "text": "Master ji ne register khola, toh aaj ki date par sirf ek naam likha tha ? Kabir.",
+      "visual": "Open attendance register on the teacher's desk in the same deserted classroom, one name glowing in the moonlight.",
+      "expression": "dread",
+      "set_id": "deserted_classroom_night"
+    },
+    {
+      "index": 2,
+      "speaker": "narrator",
+      "text": "Class mein koi bhi nahi tha, phir bhi ek kursi ki awaaz aayi jaise koi uth ke khada hua ho.",
+      "visual": "Empty classroom benches at night, one chair scrapes back by itself under the slow ceiling fan.",
+      "expression": "dread",
+      "set_id": "deserted_classroom_night"
+    },
+    {
+      "index": 3,
+      "speaker": "narrator",
+      "text": "Kabir ne dheere se kaha ? jo yahan roz aata hai, woh kabhi class mein nahi jaata.",
+      "visual": "Silent school corridor with a flickering tube light, Kabir's silhouette near the door.",
+      "expression": "whisper",
+      "action": "whisper",
+      "facing": "left",
+      "set_id": "chawl_corridor_night"
+    },
+    {
+      "index": 4,
+      "speaker": "narrator",
+      "text": "Tabhi blackboard par chalk se apne aap likha gaya ? aaj raat tumhari baari hai.",
+      "visual": "Classroom blackboard under moonlight, chalk letters write themselves while benches stay empty.",
+      "expression": "shocked",
+      "set_id": "deserted_classroom_night"
+    },
+    {
+      "index": 5,
+      "speaker": "narrator",
+      "text": "Andhera saaya corridor se nikal kar seedha darwaze par khada ho gaya.",
+      "visual": "Dark shadow figure at the corridor door, cold tube flicker across the school corridor.",
+      "expression": "dread",
+      "set_id": "chawl_corridor_night"
+    },
+    {
+      "index": 6,
+      "speaker": "narrator",
+      "text": "Kabir ne register band kiya aur peeche mudke halke se muskuraya ? main bhi isi bench se hoon.",
+      "visual": "Rooftop terrace at night, water tank silhouette behind Kabir as he turns and smiles.",
+      "expression": "smug",
+      "facing": "right",
+      "set_id": "terrace_night"
+    },
+    {
+      "index": 7,
+      "speaker": "narrator",
+      "text": "Agli raat terrace se school ki building mein ek bhi awaaz aaye, toh peeche mat dekhna ? bas follow karo, Deadlock.",
+      "visual": "Wide terrace night skyline, moonlit school building below, Kabir stands still in the foreground.",
+      "expression": "whisper",
+      "action": "warn",
+      "set_id": "terrace_night"
+    }
+  ],
+  "top_card_receipts": [
+    {
+      "beat_index": 0,
+      "text": "Last bench par ek awaaz",
+      "highlight": "awaaz"
+    },
+    {
+      "beat_index": 2,
+      "text": "Kursi ki awaaz aayi",
+      "highlight": "awaaz"
+    },
+    {
+      "beat_index": 4,
+      "text": "Aaj tumhari baari hai",
+      "highlight": "baari"
+    },
+    {
+      "beat_index": 6,
+      "text": "Main bhi isi bench se hoon",
+      "highlight": "bench"
+    },
+    {
+      "beat_index": 7,
+      "text": "Peeche mat dekhna",
+      "highlight": "peeche"
+    }
+  ]
+}
