@@ -10,7 +10,7 @@
  * is procedural SVG driven deterministically by `frame`.
  */
 import React from "react";
-import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Audio, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { CameraRig, evaluateCameraTransform } from "./CameraRig";
 import { CharacterRig } from "./CharacterRig";
 import { OverlayStack } from "./Overlays";
@@ -23,6 +23,7 @@ import {
   PARALLAX_DEPTHS,
   VARIANT_DEFAULTS,
   clampTopCardWords,
+  resolveGullakBlueprint,
   resolveShotExpression,
 } from "./spec";
 import type {
@@ -36,6 +37,15 @@ import type {
 } from "./types";
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+/** Resolve a blueprint/prop audio path to something Remotion <Audio> can play. */
+export function resolveAudioSrc(audio: string | undefined | null): string | null {
+  const clean = String(audio || "").trim();
+  if (!clean) return null;
+  if (/^(https?:)?\/\//i.test(clean) || /^(data|blob):/i.test(clean)) return clean;
+  const publicRel = clean.replace(/^public[\\/]/i, "").replace(/^[\\/]+/, "");
+  return staticFile(publicRel);
+}
 
 function inferPlane(layer: GullakLayer): string {
   if (layer.plane) return String(layer.plane);
@@ -102,9 +112,11 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
   const width = video.width || 1080;
   const height = video.height || 1920;
 
-  const bp: GullakBlueprint = props.blueprint;
+  const bp = resolveGullakBlueprint(props);
   const variant = bp?.variant || "deadlock_gullak_horror";
   const defaults = VARIANT_DEFAULTS[variant] || VARIANT_DEFAULTS.deadlock_gullak_horror;
+  const audioSrc = resolveAudioSrc(props.audio ?? bp?.audio);
+  const timeSec = frame / fps;
 
   // Overlay configs stay fully decoupled from shot/camera state.
   // Precedence: variant defaults → blueprint config → direct props override.
@@ -151,7 +163,10 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
   const actors: GullakActor[] = activeShot.actors || [];
   const words = props.words ?? bp?.words ?? [];
 
-  const topCardText = clampTopCardWords(activeShot.top_card?.text || activeShot.on_screen_text || "", topCardConfig.maxWords || 6);
+  const topCardText = clampTopCardWords(
+    activeShot.top_card?.text || activeShot.on_screen_text || "",
+    Math.min(5, topCardConfig.maxWords || 5)
+  );
   const fxBadges: string[] = [];
   if (fxConfig.vignette) fxBadges.push("vignette");
   if (fxConfig.filmGrain) fxBadges.push("grain");
@@ -163,6 +178,7 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
 
   return (
     <AbsoluteFill style={{ backgroundColor: variant === "deadlock_gullak_horror" ? "#0B0F20" : "#1B1725", overflow: "hidden" }}>
+      {audioSrc && <Audio src={audioSrc} />}
       <CameraRig transform={camera}>
         {backLayers.length > 0 && (
           <ParallaxStage
@@ -202,6 +218,8 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
                 shotProgress={shotProgress}
                 width={width}
                 height={height}
+                words={words}
+                time={timeSec}
               />
             </AbsoluteFill>
           );

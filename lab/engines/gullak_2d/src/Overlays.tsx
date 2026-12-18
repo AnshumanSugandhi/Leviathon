@@ -39,7 +39,7 @@ const TOP_CARD_VARIANT_ACCENTS: Record<GullakTopCardVariant, string> = {
   nostalgia: "#F08A3C",
 };
 
-/** Top safe-zone receipt card: <= 6 spoken words, zero engine jargon. */
+/** Top safe-zone receipt card: <= 5 spoken words, zero engine jargon. */
 export const TopCard: React.FC<TopCardProps> = ({
   shot,
   shotIndex,
@@ -49,7 +49,7 @@ export const TopCard: React.FC<TopCardProps> = ({
   width,
 }) => {
   const rawText = shot.top_card?.text || shot.on_screen_text || "";
-  const text = clampTopCardWords(rawText, config.maxWords || 6);
+  const text = clampTopCardWords(rawText, Math.min(5, config.maxWords || 5));
   if (!config.enabled || !text) return null;
 
   const variant = shot.top_card?.variant || config.variant || "horror";

@@ -5,6 +5,7 @@
  */
 import type {
   GullakAspect,
+  GullakBlueprint,
   GullakCameraPreset,
   GullakCaptionConfig,
   GullakExpression,
@@ -12,6 +13,7 @@ import type {
   GullakFxConfig,
   GullakLightTokens,
   GullakPalette,
+  Gullak2DProps,
   GullakShot,
   GullakTopCardConfig,
   GullakVariant,
@@ -135,7 +137,7 @@ export const DEFAULT_TOP_CARD_CONFIG: GullakTopCardConfig = {
   backgroundColor: "rgba(11, 14, 26, 0.86)",
   textColor: "#F3E9D2",
   borderColor: "#E4572E",
-  maxWords: 6,
+  maxWords: 5,
   showIndex: true,
 };
 
@@ -257,10 +259,24 @@ export function resolveShotExpression(shot: GullakShot, progress: number): Gulla
   return actorExpr || "calm";
 }
 
-/** Truncate TopCard text to the spoken-receipt word cap (default 6 words). */
-export function clampTopCardWords(text: string, maxWords = 6): string {
+/** Truncate TopCard text to the spoken-receipt word cap (hard max 5 words). */
+export function clampTopCardWords(text: string, maxWords = 5): string {
   const words = String(text || "").trim().split(/\s+/).filter(Boolean);
-  return words.slice(0, Math.max(1, maxWords)).join(" ");
+  return words.slice(0, Math.max(1, Math.min(5, maxWords))).join(" ");
+}
+
+/**
+ * Accept either the Remotion props wrapper `{ blueprint, ... }` or a raw
+ * `gullak_2d/v1` blueprint JSON passed directly via `--props`.
+ */
+export function resolveGullakBlueprint(props: Gullak2DProps | null | undefined): GullakBlueprint | undefined {
+  if (!props) return undefined;
+  if (props.blueprint) return props.blueprint;
+  const candidate = props as unknown as Partial<GullakBlueprint>;
+  if (candidate && typeof candidate === "object" && Array.isArray(candidate.shots)) {
+    return candidate as GullakBlueprint;
+  }
+  return undefined;
 }
 
 /** Convert a hex color (#RGB or #RRGGBB) to rgba(); non-hex input is returned as-is. */

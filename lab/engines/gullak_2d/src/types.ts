@@ -114,6 +114,8 @@ export interface GullakTopCardSpec {
   text?: string;
   highlight?: string;
   variant?: GullakTopCardVariant;
+  /** True when an editorial label condenses/translates the spoken line (skips spoken-token receipt check). */
+  editorial?: boolean;
 }
 
 export interface GullakShotFx {
@@ -217,6 +219,8 @@ export interface GullakBlueprint {
   duration_sec: number;
   cast: GullakCastMember[];
   shots: GullakShot[];
+  /** Optional voiceover path (public-dir relative or http/data URL) played via Remotion <Audio>. */
+  audio?: string;
   topCardConfig?: Partial<GullakTopCardConfig>;
   captionConfig?: Partial<GullakCaptionConfig>;
   fxConfig?: Partial<GullakFxConfig>;
@@ -231,6 +235,8 @@ export interface GullakBlueprint {
  */
 export type Gullak2DProps = {
   blueprint: GullakBlueprint;
+  /** Optional audio override (public-dir relative or http/data URL). Wins over blueprint.audio. */
+  audio?: string;
   words?: WordTiming[];
   topCardConfig?: Partial<GullakTopCardConfig>;
   captionConfig?: Partial<GullakCaptionConfig>;

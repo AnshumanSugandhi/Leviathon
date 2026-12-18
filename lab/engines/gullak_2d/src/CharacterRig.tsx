@@ -11,7 +11,7 @@
  */
 import React from "react";
 import { getExpressionTokens, getPalette, hexToRgba } from "./spec";
-import type { GullakActor, GullakCastMember, GullakVariant } from "./types";
+import type { GullakActor, GullakCastMember, GullakVariant, WordTiming } from "./types";
 
 export interface CharacterRigProps {
   actor: GullakActor;
@@ -22,6 +22,10 @@ export interface CharacterRigProps {
   shotProgress: number;
   width: number;
   height: number;
+  /** Word-level timestamps from Whisper alignment; drives speech-synced lip flap. */
+  words?: WordTiming[];
+  /** Current playback time in seconds (defaults to frame / fps). */
+  time?: number;
 }
 
 const VIEW_W = 420;
@@ -43,6 +47,27 @@ function actionMatches(action: string, keys: string[]): boolean {
   return keys.some((k) => lower.includes(k));
 }
 
+/** Map global time to a deterministic 0..1 mouth-open envelope inside active word windows. */
+export function evaluateSpeechEnvelope(
+  words: WordTiming[] | undefined,
+  timeSec: number,
+  seedPhase: number
+): { active: boolean; level: number } {
+  if (!words || words.length === 0) return { active: false, level: 0 };
+  const active = words.find((w) => timeSec >= w.s && timeSec <= w.e);
+  if (!active) return { active: false, level: 0 };
+  const dur = Math.max(0.08, active.e - active.s);
+  const local = Math.max(0, Math.min(1, (timeSec - active.s) / dur));
+  const letters = String(active.w || "").replace(/[^A-Za-z0-9]/g, "").length;
+  const syllables = Math.max(1, Math.min(4, Math.round(letters / 3) || 1));
+  const wave = Math.abs(Math.sin(Math.PI * syllables * local + seedPhase * Math.PI));
+  const attack = Math.min(1, local / 0.14);
+  const release = Math.min(1, (1 - local) / 0.16);
+  const edge = Math.max(0, Math.min(1, Math.min(attack, release)));
+  const level = Math.max(0.18, Math.min(1, 0.22 + wave * 0.78)) * edge;
+  return { active: true, level };
+}
+
 export const CharacterRig: React.FC<CharacterRigProps> = ({
   actor,
   cast,
@@ -52,6 +77,8 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   shotProgress,
   width,
   height,
+  words,
+  time,
 }) => {
   const palette = getPalette(variant);
   const tokens = getExpressionTokens(actor.expression);
@@ -73,10 +100,14 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   const hairStyle = String(cast?.hair_style || "short").toLowerCase();
 
   const isWhisper = actor.expression === "whisper" || hasAccessory(accessories, "whisper");
-  const isTalking =
+  const canTalk =
     Boolean(actor.talk) ||
     actionMatches(actor.action, ["talk", "speak", "say", "explain", "warn", "shout"]);
   const armRaised = actionMatches(actor.action, ["point", "raise", "wave", "stop", "warn", "talk", "explain"]);
+  const hasWordSync = Array.isArray(words) && words.length > 0;
+  const nowSec = typeof time === "number" ? time : frame / safeFps;
+  const speech = hasWordSync ? evaluateSpeechEnvelope(words, nowSec, seedPhase) : { active: false, level: 0 };
+  const speakingNow = canTalk && speech.active;
 
   // Scale relative to a 1080x1920 canvas.
   const aspectScale = Math.max(0.55, height / 1920);
@@ -96,8 +127,16 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   const blinkPhase = (frame + (seed % 61)) % 108;
   const blinking = blinkPhase < 4 && tokens.eyeShape !== "arc_smile";
 
-  // Talk flap.
-  const flap = isTalking ? 0.5 + 0.5 * Math.sin(t * 16.5 + seedPhase * 9.1) : 0;
+  // Lip flap: synced to real word windows when `words` are supplied; deterministic
+  // preview flap only when no word timings exist.
+  const flap = hasWordSync
+    ? speakingNow
+      ? speech.level
+      : 0
+    : canTalk
+    ? 0.5 + 0.5 * Math.sin(t * 16.5 + seedPhase * 9.1)
+    : 0;
+  const isTalking = hasWordSync ? speakingNow : canTalk;
   const mouthOpening = Math.max(0, Math.min(1.2, tokens.mouthOpen + flap * 0.55));
 
   const headGroupTransform = `translate(${lean.toFixed(2)} ${bob.toFixed(2)}) rotate(${headTilt.toFixed(2)} 210 255)`;

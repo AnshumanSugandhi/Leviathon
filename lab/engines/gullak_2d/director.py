@@ -1526,7 +1526,11 @@ def validate_blueprint(bp: dict[str, Any], spec: dict[str, Any] | None = None) -
                             f"shots[{i}].top_card.text contains forbidden engine/visual jargon: "
                             f"{card_text!r}"
                         )
-                    if not beat_text.strip():
+                    if card.get("editorial") is True:
+                        # Explicit editorial label (e.g. an English TopCard over Hinglish VO).
+                        # Keeps word-cap + jargon checks, skips spoken-token receipt check.
+                        pass
+                    elif not beat_text.strip():
                         err(
                             f"shots[{i}].top_card requires beat_text to verify spoken-only receipt"
                         )
