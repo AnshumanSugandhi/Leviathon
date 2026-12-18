@@ -119,6 +119,19 @@ def test_config_status_reports_missing_env_vars(clean_ig_env: pytest.MonkeyPatch
     assert status["user_id_key"] is None
 
 
+def test_config_status_normalizes_engine_suffixed_channel(clean_ig_env: pytest.MonkeyPatch, monkeypatch: pytest.MonkeyPatch):
+    """channel_id=deadlock_2d is normalized to the deadlock channel for config-status."""
+    monkeypatch.setenv("IG_TOKEN_DEADLOCK", "token-deadlock")
+    monkeypatch.setenv("IG_USER_ID_DEADLOCK", "uid-deadlock")
+
+    status = api_instagram_config_status("deadlock_2d")
+    assert status["channel"] == "deadlock"
+    assert status["configured"] is True
+    assert status["missing_env_vars"] == []
+    assert status["token_key"] == "IG_TOKEN_DEADLOCK"
+    assert status["user_id_key"] == "IG_USER_ID_DEADLOCK"
+
+
 def test_config_status_partial_credentials(clean_ig_env: pytest.MonkeyPatch, monkeypatch: pytest.MonkeyPatch):
     """Token set but user id missing -> configured false, only the user id var is missing."""
     monkeypatch.setenv("IG_TOKEN_CHUPCHAAP", "token-chupchaap")

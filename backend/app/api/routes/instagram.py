@@ -10,6 +10,7 @@ from ...core.config import (
     get_channel_presets,
     ig_credential_env_keys,
     ig_missing_env_vars,
+    normalize_ig_channel_key,
     resolve_ig_credentials,
 )
 
@@ -34,7 +35,7 @@ def api_instagram_queue(channel_id: str = ""):
 @router.get("/config-status")
 def api_instagram_config_status(channel_id: str = ""):
     """Report per-channel Instagram config readiness without exposing secrets."""
-    cid = str(channel_id or "").strip().lower() or "chupchaap"
+    cid = normalize_ig_channel_key(str(channel_id or "").strip()) or "chupchaap"
     presets = get_channel_presets()
     if cid not in presets:
         raise HTTPException(404, f"Unknown Instagram channel '{channel_id}'.")
