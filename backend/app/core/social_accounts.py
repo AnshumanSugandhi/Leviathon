@@ -21,7 +21,7 @@ from urllib.parse import urlencode
 import httpx
 from dotenv import load_dotenv
 
-from .config import ALLOWED_CHANNELS, REPO_ROOT, settings
+from .config import ALLOWED_CHANNELS, REPO_ROOT, ig_env_lookup, normalize_ig_channel_key, settings
 
 for _env_file in (REPO_ROOT / ".env", REPO_ROOT / "backend" / ".env"):
     if _env_file.is_file():
@@ -472,15 +472,15 @@ def channel_bindings() -> dict[str, dict[str, str | None]]:
 
 def _ig_env_credentials(channel_id: str) -> tuple[str | None, str | None]:
     """(user_id, access_token) from per-channel env vars, then global IG env vars."""
-    upper = str(channel_id or "").strip().upper()
+    upper = normalize_ig_channel_key(channel_id).upper()
     token = (
-        os.environ.get(f"IG_TOKEN_{upper}")
-        or os.environ.get(f"IG_ACCESS_TOKEN_{upper}")
-        or os.environ.get("IG_TOKEN")
-        or os.environ.get("IG_ACCESS_TOKEN")
+        ig_env_lookup(f"IG_ACCESS_TOKEN_{upper}")
+        or ig_env_lookup(f"IG_TOKEN_{upper}")
+        or ig_env_lookup("IG_ACCESS_TOKEN")
+        or ig_env_lookup("IG_TOKEN")
         or None
     )
-    uid = os.environ.get(f"IG_USER_ID_{upper}") or os.environ.get("IG_USER_ID") or None
+    uid = ig_env_lookup(f"IG_USER_ID_{upper}") or ig_env_lookup("IG_USER_ID") or None
     if not uid or not token:
         return None, None
     return uid, token

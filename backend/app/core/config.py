@@ -191,6 +191,141 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
+# ------------------------------------------------------------------ Instagram credential env aliases
+# .env may name per-channel credentials either way:
+#   IG_ACCESS_TOKEN_<CHANNEL> / IG_USER_ID_<CHANNEL> (canonical)
+#   IG_TOKEN_<CHANNEL> / IG_USER_ID_<CHANNEL>            (alias)
+# Channel matching is case-insensitive and tolerates engine-suffixed ids
+# (e.g. "deadlock_2d" resolves to the "deadlock" channel).
+
+IG_TOKEN_ENV_PREFIXES = ("IG_ACCESS_TOKEN", "IG_TOKEN")
+IG_USER_ID_ENV_PREFIXES = ("IG_USER_ID",)
+
+
+def _is_engine_suffix(part: str) -> bool:
+    return len(part) >= 2 and part[-1] == "d" and part[:-1].isdigit()
+
+
+def normalize_ig_channel_key(channel_id: str | None) -> str:
+    """Normalize a channel id for env-var lookup (lowercase, engine suffixes dropped)."""
+    key = str(channel_id or "").strip().lower()
+    parts = key.split("_") if key else []
+    while len(parts) > 1 and _is_engine_suffix(parts[-1]):
+        parts.pop()
+    return "_".join(parts)
+
+
+def ig_env_lookup(name: str) -> str | None:
+    """Exact env lookup with a case-insensitive fallback (env names are usually uppercase)."""
+    if name in os.environ:
+        return os.environ[name]
+    upper = name.upper()
+    for key, value in os.environ.items():
+        if key.upper() == upper:
+            return value
+    return None
+
+
+def ig_env_var_names(channel_id: str | None) -> tuple[list[str], list[str]]:
+    """Candidate env var names for a channel: (token_names, user_id_names)."""
+    key = normalize_ig_channel_key(channel_id).upper()
+    token_names = [f"{prefix}_{key}" for prefix in IG_TOKEN_ENV_PREFIXES]
+    user_id_names = [f"{prefix}_{key}" for prefix in IG_USER_ID_ENV_PREFIXES]
+    return token_names, user_id_names
+
+
+def _settings_value(attr: str) -> str:
+    return str(getattr(settings, attr, "") or "").strip()
+
+
+def resolve_ig_credentials(channel_id: str | None = None) -> tuple[str, str]:
+    """Resolve (access_token, user_id) for a channel.
+
+    Priority:
+    1. Settings fields for the channel: ig_access_token_<channel> / ig_user_id_<channel>.
+    2. Env aliases: IG_ACCESS_TOKEN_<CHANNEL> or IG_TOKEN_<CHANNEL> (token),
+       IG_USER_ID_<CHANNEL> (user id). Channel matching is case-insensitive.
+    3. Global fallbacks: settings.ig_access_token / ig_user_id, then env
+       IG_ACCESS_TOKEN / IG_USER_ID.
+    """
+    key = normalize_ig_channel_key(channel_id)
+    token = _settings_value(f"ig_access_token_{key}")
+    user_id = _settings_value(f"ig_user_id_{key}")
+    if not token:
+        for name in (f"IG_ACCESS_TOKEN_{key.upper()}", f"IG_TOKEN_{key.upper()}"):
+            value = ig_env_lookup(name)
+            if value and value.strip():
+                token = value.strip()
+                break
+    if not user_id:
+        value = ig_env_lookup(f"IG_USER_ID_{key.upper()}")
+        if value and value.strip():
+            user_id = value.strip()
+    if not token:
+        global_token = _settings_value("ig_access_token")
+        if not global_token:
+            for name in ("IG_ACCESS_TOKEN", "IG_TOKEN"):
+                env_token = ig_env_lookup(name)
+                if env_token and env_token.strip():
+                    global_token = env_token.strip()
+                    break
+        token = global_token
+    if not user_id:
+        global_user_id = _settings_value("ig_user_id")
+        if not global_user_id:
+            env_user_id = ig_env_lookup("IG_USER_ID")
+            if env_user_id and env_user_id.strip():
+                global_user_id = env_user_id.strip()
+        user_id = global_user_id
+    return token, user_id
+
+
+def ig_missing_env_vars(channel_id: str | None = None) -> list[str]:
+    """Env var names that are not resolvable for the channel (never returns secret values)."""
+    token, user_id = resolve_ig_credentials(channel_id)
+    token_names, user_id_names = ig_env_var_names(channel_id)
+    missing: list[str] = []
+    if not token:
+        missing.extend(name for name in token_names if not (ig_env_lookup(name) or "").strip())
+    if not user_id:
+        missing.extend(name for name in user_id_names if not (ig_env_lookup(name) or "").strip())
+    return missing
+
+
+def ig_credential_env_keys(channel_id: str | None = None) -> tuple[str | None, str | None]:
+    """Names of the env vars (or settings attrs) that supplied the token / user id."""
+    key = normalize_ig_channel_key(channel_id)
+    upper = key.upper()
+    token_key: str | None = None
+    if _settings_value(f"ig_access_token_{key}"):
+        token_key = f"ig_access_token_{key}"
+    else:
+        for name in (f"IG_ACCESS_TOKEN_{upper}", f"IG_TOKEN_{upper}"):
+            if (ig_env_lookup(name) or "").strip():
+                token_key = name
+                break
+        if not token_key:
+            if _settings_value("ig_access_token"):
+                token_key = "ig_access_token"
+            else:
+                for name in ("IG_ACCESS_TOKEN", "IG_TOKEN"):
+                    if (ig_env_lookup(name) or "").strip():
+                        token_key = name
+                        break
+    user_id_key: str | None = None
+    if _settings_value(f"ig_user_id_{key}"):
+        user_id_key = f"ig_user_id_{key}"
+    else:
+        name = f"IG_USER_ID_{upper}"
+        if (ig_env_lookup(name) or "").strip():
+            user_id_key = name
+        elif not user_id_key and _settings_value("ig_user_id"):
+            user_id_key = "ig_user_id"
+        elif not user_id_key and (ig_env_lookup("IG_USER_ID") or "").strip():
+            user_id_key = "IG_USER_ID"
+    return token_key, user_id_key
+
+
 # Tunnel URLs rotate every session, so they live in the (gitignored) data directory instead of
 # .env. A backend restart then never silently loses the worker.
 COLAB_URL_FILE = settings.data_dir / "colab_worker_url.txt"
