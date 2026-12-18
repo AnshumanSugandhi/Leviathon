@@ -1,0 +1,24 @@
+{
+  "name": "leviathon-cartoon-3d-law08",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Isolated 100%-code Three.js test render of ChupChaap Law #8 (cartoon_3d style) for side-by-side comparison against gullak_2d. Same blueprint, same voice, code-built sets/characters only — zero external plates.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "make-audio": "node scripts/make_audio_bed.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "@remotion/three": "^4.0.0",
+    "@react-three/fiber": "^8.17.10",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.0",
+    "three": "^0.169.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/three": "^0.169.0",
+    "typescript": "^5.6.3"
+  }
+}

@@ -1,0 +1,2339 @@
+{
+  "schema_version": "gullak_2d/v1",
+  "engine": "gullak_2d",
+  "title": "ChupChaap Law #8 — Use Bait (Bunty's Silent Power Play)",
+  "variant": "chupchaap_2d_film",
+  "channel": "chupchaap",
+  "visual_style": "chupchaap_2d_film",
+  "visual_render_mode": "2d_gullak",
+  "aspect": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "total_frames": 1871,
+  "duration_sec": 62.367,
+  "audio": "chupchaap_law08_viraj.mp3",
+  "cast": [
+    {
+      "id": "bunty",
+      "name": "Bunty",
+      "role": "protagonist",
+      "outfit_style": "shirt",
+      "outfit_color": "#C2603E",
+      "accent_color": "#D9B166",
+      "hair_style": "curly",
+      "hair_color": "#1B1725",
+      "accessories": [],
+      "skin_color": "#E3A35D",
+      "voice_id": "",
+      "scale": 0.96
+    },
+    {
+      "id": "boss",
+      "name": "Boss",
+      "role": "authority",
+      "outfit_style": "shirt",
+      "outfit_color": "#47596B",
+      "accent_color": "#C9A86A",
+      "hair_style": "short",
+      "hair_color": "#1B1725",
+      "accessories": [
+        "moustache"
+      ],
+      "skin_color": "#D9954A",
+      "voice_id": "",
+      "scale": 1.04
+    },
+    {
+      "id": "kabir",
+      "name": "Kabir",
+      "role": "narrator",
+      "outfit_style": "kurta",
+      "outfit_color": "#3D3430",
+      "accent_color": "#C9A86A",
+      "hair_style": "messy",
+      "hair_color": "#1B1725",
+      "accessories": [
+        "glasses",
+        "stubble"
+      ],
+      "skin_color": "#E3A35D",
+      "voice_id": "",
+      "scale": 1.0
+    }
+  ],
+  "shots": [
+    {
+      "id": "shot_01",
+      "index": 0,
+      "a": 0,
+      "b": 204,
+      "start_sec": 0.0,
+      "end_sec": 6.8,
+      "trigger_word_index": 0,
+      "set_id": "office_evening",
+      "light": "lamp_lit_interior",
+      "camera_preset": "establishing_hold",
+      "camera": {
+        "preset": "establishing_hold",
+        "direction": 1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:evening",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:office",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:office",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:office_evening",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.7,
+            "y": 0.9
+          },
+          "layer_depth": 0.68,
+          "talk": true,
+          "scale": 1.04,
+          "prop": "appraisal_paper",
+          "hand_prop": "appraisal_paper"
+        },
+        {
+          "cast_id": "bunty",
+          "expression": "calm",
+          "action": "idle",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.9
+          },
+          "layer_depth": 0.64,
+          "talk": false,
+          "scale": 0.94
+        }
+      ],
+      "props": [
+        "appraisal_paper"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "smug"
+        }
+      ],
+      "top_card": {
+        "text": "5% HIKE?!",
+        "highlight": "5%",
+        "variant": "receipt",
+        "editorial": true
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": false
+      },
+      "beat_text": "Do saal overtime ke baad appraisal aaya, aur Boss ne hanste hue Bunty ko sirf 5 percent hike thama di.",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "wide_2shot",
+      "framing_preset": "wide_2shot"
+    },
+    {
+      "id": "shot_02",
+      "index": 1,
+      "a": 204,
+      "b": 379,
+      "start_sec": 6.8,
+      "end_sec": 12.633,
+      "trigger_word_index": 20,
+      "set_id": "office_evening",
+      "light": "lamp_lit_interior",
+      "camera_preset": "parallax_pan",
+      "camera": {
+        "preset": "parallax_pan",
+        "direction": -1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:evening",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:office",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:office",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:office_evening",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "calm",
+          "action": "point",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 0.94,
+          "prop": "white_envelope",
+          "hand_prop": "white_envelope"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "action": "idle",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.7,
+            "y": 0.9
+          },
+          "layer_depth": 0.64,
+          "talk": false,
+          "scale": 1.04
+        }
+      ],
+      "props": [
+        "white_envelope"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "calm"
+        },
+        {
+          "at_pct": 0.55,
+          "expression": "smug"
+        }
+      ],
+      "top_card": {
+        "text": "THE WHITE ENVELOPE",
+        "highlight": "ENVELOPE",
+        "variant": "receipt",
+        "editorial": true
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": false
+      },
+      "beat_text": "Bunty ki jeb mein ek safed lifafa tha — kya usne Boss se 15 percent ki bheekh maangi?",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "closeup_left",
+      "framing_preset": "closeup_left"
+    },
+    {
+      "id": "shot_03",
+      "index": 2,
+      "a": 379,
+      "b": 577,
+      "start_sec": 12.633,
+      "end_sec": 19.233,
+      "trigger_word_index": 37,
+      "set_id": "office_evening",
+      "light": "lamp_lit_interior",
+      "camera_preset": "slow_dread_push",
+      "camera": {
+        "preset": "slow_dread_push",
+        "direction": 1,
+        "intensity": 1.05
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:evening",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:office",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:office",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:office_evening",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "smug",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.9
+          },
+          "layer_depth": 0.68,
+          "talk": true,
+          "scale": 0.94,
+          "prop": "appraisal_paper",
+          "hand_prop": "appraisal_paper"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "action": "idle",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.7,
+            "y": 0.9
+          },
+          "layer_depth": 0.64,
+          "talk": false,
+          "scale": 1.04
+        }
+      ],
+      "props": [
+        "appraisal_paper"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "smug"
+        }
+      ],
+      "top_card": {
+        "text": "0% HIKE?!",
+        "highlight": "0%",
+        "variant": "law",
+        "editorial": true
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": false
+      },
+      "beat_text": "Ulta hua. Bunty muskura kar bola, \"5 percent bhi rehne dijiye sir — mujhe zero percent chahiye.\"",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "closeup_left",
+      "framing_preset": "closeup_left"
+    },
+    {
+      "id": "shot_04",
+      "index": 3,
+      "a": 577,
+      "b": 807,
+      "start_sec": 19.233,
+      "end_sec": 26.9,
+      "trigger_word_index": 53,
+      "set_id": "office_evening",
+      "light": "lamp_lit_interior",
+      "camera_preset": "handheld_tension",
+      "camera": {
+        "preset": "handheld_tension",
+        "direction": -1,
+        "intensity": 1.0
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:evening",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:office",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:office",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:office_evening",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "boss",
+          "expression": "warm",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.7,
+            "y": 0.9
+          },
+          "layer_depth": 0.68,
+          "talk": true,
+          "scale": 1.04
+        },
+        {
+          "cast_id": "bunty",
+          "expression": "smug",
+          "action": "point",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.9
+          },
+          "layer_depth": 0.64,
+          "talk": false,
+          "scale": 0.94
+        }
+      ],
+      "props": [
+        "office_desk"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "warm"
+        }
+      ],
+      "top_card": {
+        "text": "GOOD BOY?",
+        "highlight": "GOOD",
+        "variant": "nostalgia",
+        "editorial": true
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": false
+      },
+      "beat_text": "Boss khush hokar bola \"Good boy\" — par tabhi Bunty ne wahi safed lifafa desk par rakh diya.",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "closeup_right",
+      "framing_preset": "closeup_right"
+    },
+    {
+      "id": "shot_05",
+      "index": 4,
+      "a": 807,
+      "b": 999,
+      "start_sec": 26.9,
+      "end_sec": 33.3,
+      "trigger_word_index": 70,
+      "set_id": "office_evening",
+      "light": "lamp_lit_interior",
+      "camera_preset": "parallax_pan",
+      "camera": {
+        "preset": "parallax_pan",
+        "direction": 1,
+        "intensity": 1.15
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:evening",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:office",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:office",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:office_evening",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "boss",
+          "expression": "shocked",
+          "action": "idle",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.7,
+            "y": 0.9
+          },
+          "layer_depth": 0.64,
+          "talk": false,
+          "scale": 1.04
+        },
+        {
+          "cast_id": "bunty",
+          "expression": "smug",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.9
+          },
+          "layer_depth": 0.68,
+          "talk": true,
+          "scale": 0.94,
+          "prop": "offer_letter",
+          "hand_prop": "offer_letter"
+        }
+      ],
+      "props": [
+        "offer_letter"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "shocked"
+        }
+      ],
+      "top_card": {
+        "text": "+40% RIVAL OFFER",
+        "highlight": "40%",
+        "variant": "receipt",
+        "editorial": true
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": false
+      },
+      "beat_text": "Andar tha Bunty ka resignation, aur sabse badi rival company ka 40 percent hike wala offer letter.",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "wide_2shot",
+      "framing_preset": "wide_2shot"
+    },
+    {
+      "id": "shot_06",
+      "index": 5,
+      "a": 999,
+      "b": 1243,
+      "start_sec": 33.3,
+      "end_sec": 41.433,
+      "trigger_word_index": 87,
+      "set_id": "office_evening",
+      "light": "lamp_lit_interior",
+      "camera_preset": "slow_dread_push",
+      "camera": {
+        "preset": "slow_dread_push",
+        "direction": -1,
+        "intensity": 1.2
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:evening",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:office",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:office",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:office_evening",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "boss",
+          "expression": "dread",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.7,
+            "y": 0.9
+          },
+          "layer_depth": 0.68,
+          "talk": true,
+          "scale": 1.04
+        },
+        {
+          "cast_id": "bunty",
+          "expression": "smug",
+          "action": "point",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.9
+          },
+          "layer_depth": 0.64,
+          "talk": false,
+          "scale": 0.94
+        }
+      ],
+      "props": [
+        "deadline_clock"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "dread"
+        }
+      ],
+      "top_card": {
+        "text": "3 DAYS LEFT",
+        "highlight": "3",
+        "variant": "receipt",
+        "editorial": true
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": false
+      },
+      "beat_text": "Client deadline 3 din door thi — 5 percent par akadne wala Boss khud Bunty ke peeche bhaaga, aur 35 percent hike par maan gaya.",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "wide_2shot",
+      "framing_preset": "wide_2shot"
+    },
+    {
+      "id": "shot_07",
+      "index": 6,
+      "a": 1243,
+      "b": 1593,
+      "start_sec": 41.433,
+      "end_sec": 53.1,
+      "trigger_word_index": 111,
+      "set_id": "office_evening",
+      "light": "golden_hour_balcony",
+      "camera_preset": "establishing_hold",
+      "camera": {
+        "preset": "establishing_hold",
+        "direction": 1,
+        "intensity": 1.05
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:sunset",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:office",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:office",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:office_evening",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "kabir",
+          "expression": "stern",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.5,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 0.88
+        }
+      ],
+      "props": [
+        "law_book"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "stern"
+        },
+        {
+          "at_pct": 0.74,
+          "expression": "composed"
+        }
+      ],
+      "top_card": {
+        "text": "LAW #8 — USE BAIT",
+        "highlight": "LAW",
+        "variant": "law",
+        "editorial": true
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": false
+      },
+      "beat_text": "Yahi hai Robert Greene ka Law number aath — kabhi kisi ke peeche mat bhaago, sahi bait daalo ki saamne wala khud tumhare paas aaye. Ab batao — ye smart move tha ya risky bluff?",
+      "background_image": "backgrounds/worli_rooftop_cafe.png",
+      "framing": "closeup_center",
+      "framing_preset": "closeup_center"
+    },
+    {
+      "id": "shot_08",
+      "index": 7,
+      "a": 1593,
+      "b": 1871,
+      "start_sec": 53.1,
+      "end_sec": 62.367,
+      "trigger_word_index": 144,
+      "set_id": "office_evening",
+      "light": "golden_hour_balcony",
+      "camera_preset": "slow_dread_push",
+      "camera": {
+        "preset": "slow_dread_push",
+        "direction": -1,
+        "intensity": 1.1
+      },
+      "layers": [
+        {
+          "id": "sky",
+          "plane": "sky",
+          "asset": "proc:sky:evening",
+          "parallax_depth": 0.06,
+          "drift": 4.5,
+          "z": 0,
+          "base_scale": 1.04
+        },
+        {
+          "id": "far_backdrop",
+          "plane": "far_backdrop",
+          "asset": "proc:far_backdrop:office",
+          "parallax_depth": 0.16,
+          "drift": 8.1,
+          "z": 10,
+          "base_scale": 1.06
+        },
+        {
+          "id": "mid_architecture",
+          "plane": "mid_architecture",
+          "asset": "proc:mid_architecture:office",
+          "parallax_depth": 0.34,
+          "drift": 12.6,
+          "z": 20,
+          "base_scale": 1.08
+        },
+        {
+          "id": "set_floor",
+          "plane": "set_floor",
+          "asset": "proc:set_floor:office_evening",
+          "parallax_depth": 0.52,
+          "drift": 16.2,
+          "z": 30,
+          "base_scale": 1.1
+        },
+        {
+          "id": "foreground_frame",
+          "plane": "foreground_frame",
+          "asset": "proc:foreground_frame:desk",
+          "parallax_depth": 0.88,
+          "drift": 22.5,
+          "z": 70,
+          "base_scale": 1.16,
+          "blur_px": 2.0
+        }
+      ],
+      "actors": [
+        {
+          "cast_id": "kabir",
+          "expression": "composed",
+          "action": "talk",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.5,
+            "y": 0.9
+          },
+          "layer_depth": 0.66,
+          "talk": true,
+          "scale": 0.88
+        }
+      ],
+      "props": [
+        "comment_bubble"
+      ],
+      "expression_sequence": [
+        {
+          "at_pct": 0.0,
+          "expression": "composed"
+        },
+        {
+          "at_pct": 0.56,
+          "expression": "smug"
+        }
+      ],
+      "top_card": {
+        "text": "COMMENT: LAW 8",
+        "highlight": "LAW",
+        "variant": "law",
+        "editorial": true
+      },
+      "fx": {
+        "flash_at_start": false,
+        "impact_kick": false,
+        "zoom_punch": false,
+        "rain": false,
+        "fog": false
+      },
+      "beat_text": "Comment mein Law 8 likho, aur agle episode mein dekho jab Boss ne Bunty ki file dustbin mein fenki — Law 9 ke liye abhi follow kar lo Chupchaap.",
+      "background_image": "backgrounds/worli_rooftop_cafe.png",
+      "framing": "closeup_center",
+      "framing_preset": "closeup_center"
+    }
+  ],
+  "topCardConfig": {
+    "enabled": true,
+    "position": "top",
+    "topPct": 8,
+    "variant": "law",
+    "fontFamily": "BebasNeue",
+    "fontSize": 52,
+    "accent": "#FFD166",
+    "backgroundColor": "rgba(27, 23, 37, 0.84)",
+    "textColor": "#F4E4C1",
+    "borderColor": "#F08A3C",
+    "maxWords": 5,
+    "showIndex": false
+  },
+  "captionConfig": {
+    "enabled": true,
+    "position": "bottom",
+    "bottomPct": 18,
+    "style": "karaoke",
+    "fontSize": 54,
+    "highlightColor": "#FFD166",
+    "fontFamily": "Poppins ExtraBold",
+    "wordsPerLine": 3,
+    "uppercase": true,
+    "outlineWidth": 4
+  },
+  "fxConfig": {
+    "vignette": true,
+    "filmGrain": true,
+    "zoomPunch": false,
+    "flashOnCuts": false,
+    "impactShake": false,
+    "dustMotes": true,
+    "rain": false,
+    "fog": false
+  },
+  "words": [
+    {
+      "w": "Do",
+      "s": 0.01,
+      "e": 0.34,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "saal",
+      "s": 0.34,
+      "e": 0.7,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "overtime",
+      "s": 0.7,
+      "e": 1.12,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "ke",
+      "s": 1.12,
+      "e": 1.42,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "baad",
+      "s": 1.42,
+      "e": 1.8,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "appraisal",
+      "s": 1.8,
+      "e": 2.16,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "aaya",
+      "s": 2.16,
+      "e": 2.98,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "aur",
+      "s": 2.98,
+      "e": 3.06,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "Boss",
+      "s": 3.06,
+      "e": 3.38,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "ne",
+      "s": 3.38,
+      "e": 3.54,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "hanste",
+      "s": 3.54,
+      "e": 4.22,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "hue",
+      "s": 4.22,
+      "e": 4.38,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "Bunty",
+      "s": 4.38,
+      "e": 4.74,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "ko",
+      "s": 4.74,
+      "e": 4.9,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "sirf",
+      "s": 4.9,
+      "e": 5.22,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "5",
+      "s": 5.22,
+      "e": 5.62,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "percent",
+      "s": 5.62,
+      "e": 5.98,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "hike",
+      "s": 5.98,
+      "e": 6.22,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "thama",
+      "s": 6.22,
+      "e": 6.48,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "di",
+      "s": 6.48,
+      "e": 6.78,
+      "speaker": "narrator",
+      "shot_index": 0
+    },
+    {
+      "w": "Bunty",
+      "s": 6.82,
+      "e": 7.6,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "ki",
+      "s": 7.6,
+      "e": 7.76,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "jeb",
+      "s": 7.76,
+      "e": 8.04,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "mein",
+      "s": 8.04,
+      "e": 8.18,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "ek",
+      "s": 8.18,
+      "e": 8.36,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "safed",
+      "s": 8.36,
+      "e": 8.78,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "lifafa",
+      "s": 8.78,
+      "e": 9.524,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "tha",
+      "s": 9.524,
+      "e": 9.896,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "kya",
+      "s": 10.02,
+      "e": 10.14,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "usne",
+      "s": 10.14,
+      "e": 10.4,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "Boss",
+      "s": 10.4,
+      "e": 10.64,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "se",
+      "s": 10.64,
+      "e": 10.84,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "15",
+      "s": 10.84,
+      "e": 11.16,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "percent",
+      "s": 11.16,
+      "e": 11.6,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "ki",
+      "s": 11.6,
+      "e": 11.72,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "bheekh",
+      "s": 11.72,
+      "e": 11.94,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "maangi",
+      "s": 11.94,
+      "e": 12.62,
+      "speaker": "narrator",
+      "shot_index": 1
+    },
+    {
+      "w": "Ulta",
+      "s": 12.65,
+      "e": 12.978,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "hua",
+      "s": 12.978,
+      "e": 13.306,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "Bunty",
+      "s": 13.306,
+      "e": 13.716,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "muskura",
+      "s": 13.716,
+      "e": 14.29,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "kar",
+      "s": 14.29,
+      "e": 14.536,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "bola",
+      "s": 14.536,
+      "e": 14.946,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "5",
+      "s": 14.946,
+      "e": 15.11,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "percent",
+      "s": 15.11,
+      "e": 15.684,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "bhi",
+      "s": 15.684,
+      "e": 15.93,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "rehne",
+      "s": 15.93,
+      "e": 16.34,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "dijiye",
+      "s": 16.34,
+      "e": 16.832,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "sir",
+      "s": 16.832,
+      "e": 17.078,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "mujhe",
+      "s": 17.16,
+      "e": 17.57,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "zero",
+      "s": 17.57,
+      "e": 17.898,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "percent",
+      "s": 17.898,
+      "e": 18.472,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "chahiye",
+      "s": 18.472,
+      "e": 19.21,
+      "speaker": "narrator",
+      "shot_index": 2
+    },
+    {
+      "w": "Boss",
+      "s": 19.48,
+      "e": 20.14,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "khush",
+      "s": 20.14,
+      "e": 20.48,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "hokar",
+      "s": 20.48,
+      "e": 20.74,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "bola",
+      "s": 20.74,
+      "e": 21.24,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "Good",
+      "s": 21.24,
+      "e": 21.6,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "boy",
+      "s": 21.6,
+      "e": 22.1,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "par",
+      "s": 22.187,
+      "e": 22.447,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "tabhi",
+      "s": 22.447,
+      "e": 22.88,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "Bunty",
+      "s": 22.88,
+      "e": 23.54,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "ne",
+      "s": 23.54,
+      "e": 23.68,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "wahi",
+      "s": 23.68,
+      "e": 24.02,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "safed",
+      "s": 24.02,
+      "e": 24.34,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "lifafa",
+      "s": 24.34,
+      "e": 24.792,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "desk",
+      "s": 24.792,
+      "e": 25.094,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "par",
+      "s": 25.094,
+      "e": 25.32,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "rakh",
+      "s": 25.32,
+      "e": 25.4,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "diya",
+      "s": 25.4,
+      "e": 26.88,
+      "speaker": "narrator",
+      "shot_index": 3
+    },
+    {
+      "w": "Andar",
+      "s": 27.29,
+      "e": 27.534,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "tha",
+      "s": 27.534,
+      "e": 27.68,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "Bunty",
+      "s": 27.68,
+      "e": 27.98,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "ka",
+      "s": 27.98,
+      "e": 28.14,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "resignation",
+      "s": 28.14,
+      "e": 29.26,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "aur",
+      "s": 29.26,
+      "e": 29.34,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "sabse",
+      "s": 29.34,
+      "e": 29.72,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "badi",
+      "s": 29.72,
+      "e": 29.96,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "rival",
+      "s": 29.96,
+      "e": 30.26,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "company",
+      "s": 30.26,
+      "e": 30.62,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "ka",
+      "s": 30.62,
+      "e": 30.86,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "40",
+      "s": 30.86,
+      "e": 31.54,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "percent",
+      "s": 31.54,
+      "e": 31.98,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "hike",
+      "s": 31.98,
+      "e": 32.24,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "wala",
+      "s": 32.24,
+      "e": 32.52,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "offer",
+      "s": 32.52,
+      "e": 32.8,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "letter",
+      "s": 32.8,
+      "e": 33.28,
+      "speaker": "narrator",
+      "shot_index": 4
+    },
+    {
+      "w": "Client",
+      "s": 33.32,
+      "e": 34.02,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "deadline",
+      "s": 34.02,
+      "e": 34.38,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "3",
+      "s": 34.38,
+      "e": 34.76,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "din",
+      "s": 34.76,
+      "e": 34.989,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "door",
+      "s": 34.989,
+      "e": 35.295,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "thi",
+      "s": 35.295,
+      "e": 35.524,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "5",
+      "s": 35.6,
+      "e": 36.16,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "percent",
+      "s": 36.16,
+      "e": 36.5,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "par",
+      "s": 36.5,
+      "e": 36.671,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "akadne",
+      "s": 36.671,
+      "e": 37.012,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "wala",
+      "s": 37.012,
+      "e": 37.24,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "Boss",
+      "s": 37.24,
+      "e": 37.56,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "khud",
+      "s": 37.56,
+      "e": 38.02,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "Bunty",
+      "s": 38.02,
+      "e": 38.3,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "ke",
+      "s": 38.3,
+      "e": 38.42,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "peeche",
+      "s": 38.42,
+      "e": 38.64,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "bhaaga",
+      "s": 38.64,
+      "e": 39.16,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "aur",
+      "s": 39.16,
+      "e": 39.5,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "35",
+      "s": 39.5,
+      "e": 39.86,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "percent",
+      "s": 39.86,
+      "e": 40.32,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "hike",
+      "s": 40.32,
+      "e": 40.58,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "par",
+      "s": 40.58,
+      "e": 40.78,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "maan",
+      "s": 40.78,
+      "e": 41.06,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "gaya",
+      "s": 41.06,
+      "e": 41.42,
+      "speaker": "narrator",
+      "shot_index": 5
+    },
+    {
+      "w": "Yahi",
+      "s": 41.78,
+      "e": 42.12,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "hai",
+      "s": 42.12,
+      "e": 42.26,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "Robert",
+      "s": 42.26,
+      "e": 42.64,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "Greene",
+      "s": 42.64,
+      "e": 43.0,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "ka",
+      "s": 43.0,
+      "e": 43.16,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "Law",
+      "s": 43.16,
+      "e": 43.44,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "number",
+      "s": 43.44,
+      "e": 43.66,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "aath",
+      "s": 43.66,
+      "e": 44.156,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "kabhi",
+      "s": 44.28,
+      "e": 44.92,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "kisi",
+      "s": 44.92,
+      "e": 45.36,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "ke",
+      "s": 45.36,
+      "e": 45.46,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "peeche",
+      "s": 45.46,
+      "e": 45.7,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "mat",
+      "s": 45.7,
+      "e": 45.86,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "bhaago",
+      "s": 45.86,
+      "e": 46.52,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "sahi",
+      "s": 46.52,
+      "e": 47.0,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "bait",
+      "s": 47.0,
+      "e": 47.267,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "daalo",
+      "s": 47.267,
+      "e": 47.6,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "ki",
+      "s": 47.6,
+      "e": 48.02,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "saamne",
+      "s": 48.02,
+      "e": 48.416,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "wala",
+      "s": 48.416,
+      "e": 48.68,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "khud",
+      "s": 48.68,
+      "e": 48.96,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "tumhare",
+      "s": 48.96,
+      "e": 49.38,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "paas",
+      "s": 49.38,
+      "e": 49.66,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "aaye",
+      "s": 49.66,
+      "e": 49.98,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "Ab",
+      "s": 50.02,
+      "e": 50.32,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "batao",
+      "s": 50.32,
+      "e": 50.953,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "ye",
+      "s": 51.08,
+      "e": 51.16,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "smart",
+      "s": 51.16,
+      "e": 51.46,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "move",
+      "s": 51.46,
+      "e": 51.8,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "tha",
+      "s": 51.8,
+      "e": 52.04,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "ya",
+      "s": 52.04,
+      "e": 52.22,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "risky",
+      "s": 52.22,
+      "e": 52.52,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "bluff",
+      "s": 52.52,
+      "e": 53.08,
+      "speaker": "narrator",
+      "shot_index": 6
+    },
+    {
+      "w": "Comment",
+      "s": 53.12,
+      "e": 53.64,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "mein",
+      "s": 53.64,
+      "e": 53.9,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "Law",
+      "s": 53.9,
+      "e": 54.22,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "8",
+      "s": 54.22,
+      "e": 54.56,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "likho",
+      "s": 54.56,
+      "e": 55.34,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "aur",
+      "s": 55.34,
+      "e": 55.38,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "agle",
+      "s": 55.38,
+      "e": 55.7,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "episode",
+      "s": 55.7,
+      "e": 55.92,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "mein",
+      "s": 55.92,
+      "e": 56.018,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "dekho",
+      "s": 56.018,
+      "e": 56.14,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "jab",
+      "s": 56.14,
+      "e": 57.04,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "Boss",
+      "s": 57.04,
+      "e": 57.36,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "ne",
+      "s": 57.36,
+      "e": 57.52,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "Bunty",
+      "s": 57.52,
+      "e": 57.92,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "ki",
+      "s": 57.92,
+      "e": 58.08,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "file",
+      "s": 58.08,
+      "e": 58.34,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "dustbin",
+      "s": 58.34,
+      "e": 58.82,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "mein",
+      "s": 58.82,
+      "e": 59.084,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "fenki",
+      "s": 59.084,
+      "e": 59.414,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "Law",
+      "s": 59.48,
+      "e": 59.94,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "9",
+      "s": 59.94,
+      "e": 60.16,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "ke",
+      "s": 60.16,
+      "e": 60.38,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "liye",
+      "s": 60.38,
+      "e": 60.6,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "abhi",
+      "s": 60.6,
+      "e": 60.96,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "follow",
+      "s": 60.96,
+      "e": 61.2,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "kar",
+      "s": 61.2,
+      "e": 61.46,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "lo",
+      "s": 61.46,
+      "e": 61.66,
+      "speaker": "narrator",
+      "shot_index": 7
+    },
+    {
+      "w": "Chupchaap",
+      "s": 61.66,
+      "e": 62.334,
+      "speaker": "narrator",
+      "shot_index": 7
+    }
+  ],
+  "director_score": {
+    "light": "Lamp-lit office evening, warm golden glow for Law #8",
+    "texture": "Thick ink outline + paper grain + plaster wear",
+    "depth": "Multi-plane cutout parallax (sky 0.06 -> foreground 0.88)",
+    "motion": "establishing_hold -> parallax_pan -> slow_dread_push -> handheld_tension -> parallax_pan -> slow_dread_push -> establishing_hold -> slow_dread_push",
+    "effects": "vignette, filmGrain, dustMotes",
+    "sound": "ChupChaap Law #8 voiceover (62.35s MP3) + soft pulse per cut"
+  },
+  "meta": {
+    "episode_id": "chupchaap_law08_gullak_demo",
+    "hook_type": "curiosity_gap",
+    "director_version": "gullak_2d_director/v1",
+    "spec_path": "lab/style_bibles/gullak_2d_spec.json",
+    "timing_source": "words.json",
+    "audio_file": "lab/morning_batch/chupchaap_law08_viraj.mp3",
+    "audio_public_path": "public/chupchaap_law08_viraj.mp3",
+    "audio_duration_sec": 62.354292,
+    "audio_total_frames": 1871,
+    "camera_sequence": [
+      "establishing_hold",
+      "parallax_pan",
+      "slow_dread_push",
+      "handheld_tension",
+      "parallax_pan",
+      "slow_dread_push",
+      "establishing_hold",
+      "slow_dread_push"
+    ],
+    "set_sequence": [
+      "office_evening",
+      "office_evening",
+      "office_evening",
+      "office_evening",
+      "office_evening",
+      "office_evening",
+      "office_evening",
+      "office_evening"
+    ],
+    "expression_sequence": [
+      [
+        "smug"
+      ],
+      [
+        "calm",
+        "smug"
+      ],
+      [
+        "smug"
+      ],
+      [
+        "warm"
+      ],
+      [
+        "shocked"
+      ],
+      [
+        "dread"
+      ],
+      [
+        "stern",
+        "composed"
+      ],
+      [
+        "composed",
+        "smug"
+      ]
+    ],
+    "top_card_sequence": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7"
+    ],
+    "word_count": 172,
+    "validation": {
+      "valid": true,
+      "errors": [],
+      "checked_by": "gullak_2d_director/v1"
+    }
+  }
+}
