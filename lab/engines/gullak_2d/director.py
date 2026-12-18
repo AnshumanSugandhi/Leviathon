@@ -40,6 +40,31 @@ FORBIDDEN_TOP_CARD_RE = re.compile(r"\b(3d|cgi|hd|render|engine|prompt|blueprint
 VALID_TOP_CARD_VARIANTS = ("horror", "law", "receipt", "nostalgia")
 VALID_FACINGS = ("left", "right", "camera")
 VALID_CAMERA_DIRECTIONS = (-1, 1)
+VALID_FRAMING_PRESETS = ("wide_2shot", "closeup_left", "closeup_right", "closeup_center")
+VALID_HAND_PROPS = ("envelope", "paper", "chai_cup")
+
+
+def _hand_prop_for(prop_name: str) -> str | None:
+    """Map a shot prop name to a pinned hand prop (envelope/paper/chai_cup)."""
+    p = str(prop_name or "").lower()
+    if "envelope" in p or "lifafa" in p:
+        return "envelope"
+    if "chai" in p or "cup" in p or "tea" in p:
+        return "chai_cup"
+    if any(k in p for k in ("paper", "letter", "appraisal", "resignation", "offer")):
+        return "paper"
+    return None
+
+
+def _infer_framing(actors: list[dict[str, Any]]) -> str:
+    if len(actors) >= 2:
+        return "wide_2shot"
+    ax = float((actors[0].get("anchor") or {}).get("x", 0.5)) if actors else 0.5
+    if ax < 0.42:
+        return "closeup_left"
+    if ax > 0.58:
+        return "closeup_right"
+    return "closeup_center"
 
 # Set -> theme tag for the procedural planes in Stage.tsx.
 _MID_TAG_BY_SET = {
@@ -71,6 +96,8 @@ _FOREGROUND_TAG_BY_SET = {
 }
 
 _PROP_KEYWORDS = (
+    ("white_envelope", ("white envelope", "envelope", "lifafa")),
+    ("appraisal_paper", ("appraisal", "increment letter")),
     ("blackboard", ("blackboard", "chalk", "board")),
     ("bench", ("bench", "desk")),
     ("ceiling_fan", ("fan", "pankha")),
@@ -1012,6 +1039,21 @@ def build_blueprint(
                 }
             )
 
+        # Explicit per-actor look_at / hand_prop passthrough (raw actors or beat-level).
+        if isinstance(raw_actors, list):
+            for aidx, item in enumerate(raw_actors[: len(actors)]):
+                if not isinstance(item, dict):
+                    continue
+                if isinstance(item.get("look_at"), str) and item["look_at"].strip():
+                    actors[aidx]["look_at"] = str(item["look_at"]).strip()
+                if isinstance(item.get("hand_prop"), str) and item["hand_prop"].strip():
+                    actors[aidx]["hand_prop"] = str(item["hand_prop"]).strip()
+        if len(actors) == 1 and not isinstance(raw_actors, list):
+            if isinstance(beat.get("look_at"), str) and beat["look_at"].strip():
+                actors[0]["look_at"] = str(beat["look_at"]).strip()
+            if isinstance(beat.get("hand_prop"), str) and beat["hand_prop"].strip():
+                actors[0]["hand_prop"] = str(beat["hand_prop"]).strip()
+
         # Top card (strictly spoken-only receipt)
         card: dict[str, Any] | None = None
         candidate_text = ""
@@ -1089,6 +1131,42 @@ def build_blueprint(
         else:
             prop_list = _infer_props(text, visual)
 
+        # Auto gaze: duo actors look at each other; solo looks at camera.
+        for aidx, actor in enumerate(actors):
+            if not actor.get("look_at"):
+                if len(actors) >= 2:
+                    other = actors[1 - aidx] if len(actors) == 2 else actors[(aidx + 1) % len(actors)]
+                    actor["look_at"] = str(other.get("cast_id") or "camera")
+                else:
+                    actor["look_at"] = "camera"
+        # Auto hand prop: first actor holds the hero shot prop when mappable.
+        if actors and not actors[0].get("hand_prop"):
+            for prop_name in prop_list:
+                hp = _hand_prop_for(prop_name)
+                if hp:
+                    actors[0]["hand_prop"] = hp
+                    break
+
+        # Framing preset: explicit beat field / camera_preset alias / inferred.
+        framing_candidates = [
+            beat.get("framing_preset"),
+            beat.get("framing"),
+            beat.get("camera_framing"),
+            beat.get("camera_preset"),
+        ]
+        framing_preset = next(
+            (str(c) for c in framing_candidates if isinstance(c, str) and c in VALID_FRAMING_PRESETS),
+            None,
+        ) or _infer_framing(actors)
+
+        # Optional painted 2D background plate (procedural planes are fallback).
+        background_image = beat.get("background_image") or beat.get("backgroundImage")
+        background_image = (
+            str(background_image).strip()
+            if isinstance(background_image, str) and background_image.strip()
+            else None
+        )
+
         shot: dict[str, Any] = {
             "id": f"shot_{i + 1:02d}",
             "index": i,
@@ -1105,6 +1183,7 @@ def build_blueprint(
                 "direction": direction,
                 "intensity": round(intensity, 3),
             },
+            "framing_preset": framing_preset,
             "layers": layers,
             "actors": actors,
             "props": prop_list,
@@ -1121,6 +1200,8 @@ def build_blueprint(
         }
         if beat.get("on_screen_text"):
             shot["on_screen_text"] = str(beat["on_screen_text"])
+        if background_image:
+            shot["background_image"] = background_image
         shots.append(shot)
 
     duration_sec = round(total_frames / fps_resolved, 3)
@@ -1413,6 +1494,17 @@ def validate_blueprint(bp: dict[str, Any], spec: dict[str, Any] | None = None) -
                 ):
                     err(f"shots[{i}].camera.intensity must be a positive number")
 
+        framing_preset = shot.get("framing_preset")
+        if framing_preset is not None and framing_preset not in VALID_FRAMING_PRESETS:
+            err(f"shots[{i}].framing_preset {framing_preset!r} invalid; expected one of {list(VALID_FRAMING_PRESETS)}")
+        framing_alias = shot.get("framing")
+        if framing_alias is not None and framing_alias not in VALID_FRAMING_PRESETS:
+            err(f"shots[{i}].framing {framing_alias!r} invalid; expected one of {list(VALID_FRAMING_PRESETS)}")
+        for bg_key in ("background_image", "backgroundImage"):
+            bg_val = shot.get(bg_key)
+            if bg_val is not None and (not isinstance(bg_val, str) or not bg_val.strip()):
+                err(f"shots[{i}].{bg_key} must be a non-empty string")
+
         layers = shot.get("layers")
         if not isinstance(layers, list) or not layers:
             err(f"shots[{i}].layers must be a non-empty list")
@@ -1476,6 +1568,14 @@ def validate_blueprint(bp: dict[str, Any], spec: dict[str, Any] | None = None) -
                     not isinstance(actor["scale"], (int, float)) or actor["scale"] <= 0
                 ):
                     err(f"shots[{i}].actors[{ai}].scale must be positive")
+                if "look_at" in actor and (
+                    not isinstance(actor["look_at"], str) or not actor["look_at"].strip()
+                ):
+                    err(f"shots[{i}].actors[{ai}].look_at must be a non-empty string")
+                if "hand_prop" in actor and (
+                    not isinstance(actor["hand_prop"], str) or not actor["hand_prop"].strip()
+                ):
+                    err(f"shots[{i}].actors[{ai}].hand_prop must be a non-empty string")
 
         seq = shot.get("expression_sequence")
         if not isinstance(seq, list) or not seq:

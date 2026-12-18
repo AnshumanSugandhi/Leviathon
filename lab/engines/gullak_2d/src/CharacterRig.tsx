@@ -26,6 +26,25 @@ export interface CharacterRigProps {
   words?: WordTiming[];
   /** Current playback time in seconds (defaults to frame / fps). */
   time?: number;
+  /** Number of actors in the shot (drives presence scale: solo > duo). */
+  totalActors?: number;
+}
+
+/** Normalise any raw prop name to a pinned hand prop ("envelope" | "paper" | "chai_cup"). */
+export function resolveHandProp(raw: string | undefined | null): "envelope" | "paper" | "chai_cup" | undefined {
+  const p = String(raw || "").toLowerCase();
+  if (!p) return undefined;
+  if (p.includes("envelope") || p.includes("lifafa")) return "envelope";
+  if (p.includes("chai") || p.includes("cup") || p.includes("tea")) return "chai_cup";
+  if (
+    p.includes("paper") ||
+    p.includes("letter") ||
+    p.includes("appraisal") ||
+    p.includes("resignation") ||
+    p.includes("offer")
+  )
+    return "paper";
+  return undefined;
 }
 
 const VIEW_W = 420;
@@ -52,10 +71,10 @@ export function evaluateSpeechEnvelope(
   words: WordTiming[] | undefined,
   timeSec: number,
   seedPhase: number
-): { active: boolean; level: number } {
-  if (!words || words.length === 0) return { active: false, level: 0 };
+): { active: boolean; level: number; word: string; local: number } {
+  if (!words || words.length === 0) return { active: false, level: 0, word: "", local: 0 };
   const active = words.find((w) => timeSec >= w.s && timeSec <= w.e);
-  if (!active) return { active: false, level: 0 };
+  if (!active) return { active: false, level: 0, word: "", local: 0 };
   const dur = Math.max(0.08, active.e - active.s);
   const local = Math.max(0, Math.min(1, (timeSec - active.s) / dur));
   const letters = String(active.w || "").replace(/[^A-Za-z0-9]/g, "").length;
@@ -65,7 +84,21 @@ export function evaluateSpeechEnvelope(
   const release = Math.min(1, (1 - local) / 0.16);
   const edge = Math.max(0, Math.min(1, Math.min(attack, release)));
   const level = Math.max(0.18, Math.min(1, 0.22 + wave * 0.78)) * edge;
-  return { active: true, level };
+  return { active: true, level, word: String(active.w || ""), local };
+}
+
+/**
+ * Word-synced mouth shape from the active spoken word (deterministic):
+ * open vowels = tall oval, e/i = wide flat, m/b/p onset = briefly closed.
+ */
+export function mouthShapeForWord(word: string, local: number): "tall" | "wide" | "closed" | "oval" {
+  const w = String(word || "").toLowerCase().replace(/[^a-z]/g, "");
+  if (!w) return "oval";
+  if (local < 0.18 && /^[mbp]/.test(w)) return "closed";
+  if (/[aeiou]/.test(w[0]) && /[ao]/.test(w)) return "tall";
+  if (/^[ei]/.test(w) || w.includes("ee") || w.includes("percent") || w.includes("hike")) return "wide";
+  if (/[ao]/.test(w)) return "tall";
+  return "oval";
 }
 
 export const CharacterRig: React.FC<CharacterRigProps> = ({
@@ -79,6 +112,7 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   height,
   words,
   time,
+  totalActors,
 }) => {
   const palette = getPalette(variant);
   const tokens = getExpressionTokens(actor.expression);
@@ -103,25 +137,52 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   const canTalk =
     Boolean(actor.talk) ||
     actionMatches(actor.action, ["talk", "speak", "say", "explain", "warn", "shout"]);
-  const armRaised = actionMatches(actor.action, ["point", "raise", "wave", "stop", "warn", "talk", "explain"]);
+  const handProp = resolveHandProp(actor.hand_prop);
+  // Holding a pinned prop raises the hand so envelope/paper/chai reads clearly.
+  const armRaised =
+    Boolean(handProp) ||
+    actionMatches(actor.action, ["point", "raise", "wave", "stop", "warn", "talk", "explain"]);
   const hasWordSync = Array.isArray(words) && words.length > 0;
   const nowSec = typeof time === "number" ? time : frame / safeFps;
-  const speech = hasWordSync ? evaluateSpeechEnvelope(words, nowSec, seedPhase) : { active: false, level: 0 };
+  const speech = hasWordSync
+    ? evaluateSpeechEnvelope(words, nowSec, seedPhase)
+    : { active: false, level: 0, word: "", local: 0 };
   const speakingNow = canTalk && speech.active;
+  const mouthShape = mouthShapeForWord(speech.word, speech.local);
 
-  // Scale relative to a 1080x1920 canvas.
+  // Presence scale relative to a 1080x1920 canvas: solo actors read larger
+  // (Ellery closeup energy), duos stay a touch smaller so both heads clear.
   const aspectScale = Math.max(0.55, height / 1920);
-  const actorScale = (actor.scale ?? cast?.scale ?? 1) * aspectScale;
+  const actorCount = Math.max(1, totalActors ?? 1);
+  const presenceScale = actorCount >= 2 ? 1.14 : 1.34;
+  const actorScale = (actor.scale ?? cast?.scale ?? 1) * aspectScale * presenceScale;
   const anchorX = Math.max(0.05, Math.min(0.95, actor.anchor?.x ?? 0.5));
   const anchorY = Math.max(0.15, Math.min(0.99, actor.anchor?.y ?? 0.9));
   const facingLeft = actor.facing === "left";
   const flip = facingLeft ? -1 : 1;
 
+  // Directional gaze from look_at: "left"/"right" are screen directions,
+  // a cast_id falls back to the side opposite the anchor centre, anything
+  // else (camera/audience/undefined) looks straight out.
+  const lookRaw = String(actor.look_at || "").toLowerCase();
+  const gazeScreenX =
+    lookRaw === "left" ? -1 : lookRaw === "right" ? 1 : lookRaw && lookRaw !== "camera" && lookRaw !== "audience"
+    ? anchorX < 0.5
+      ? 1
+      : anchorX > 0.5
+      ? -1
+      : 0
+    : 0;
+  const gazeScreenY = lookRaw === "up" ? -1 : lookRaw === "down" ? 1 : 0;
+  // Whole-SVG scaleX(flip) mirrors pupils, so compensate in SVG space.
+  const gazeX = gazeScreenX * flip;
+  const gazeY = gazeScreenY;
+
   // Deterministic idle motion.
   const bob = Math.sin(t * 2.1 + seedPhase * 6.28) * 4;
   const sway = Math.sin(t * 1.35 + seedPhase * 4.2) * 1.2;
-  const headTilt = tokens.headTiltDeg + Math.sin(t * 1.25 + seedPhase * 5.1) * 1.6;
-  const lean = tokens.leanPx + Math.sin(t * 1.7 + seedPhase * 3.3) * 2 + sway;
+  const headTilt = tokens.headTiltDeg + Math.sin(t * 1.25 + seedPhase * 5.1) * 1.6 + gazeScreenX * 2.2;
+  const lean = tokens.leanPx + Math.sin(t * 1.7 + seedPhase * 3.3) * 2 + sway + gazeScreenX * 3;
 
   // Blink cycle ≈ 3.6s at 30fps (108 frames), 4 frames closed.
   const blinkPhase = (frame + (seed % 61)) % 108;
@@ -139,7 +200,9 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   const isTalking = hasWordSync ? speakingNow : canTalk;
   const mouthOpening = Math.max(0, Math.min(1.2, tokens.mouthOpen + flap * 0.55));
 
-  const headGroupTransform = `translate(${lean.toFixed(2)} ${bob.toFixed(2)}) rotate(${headTilt.toFixed(2)} 210 255)`;
+  // Ellery × Gullak: oversized expressive head (scale about head centre,
+  // applied inside the tilt/bob transform so features stay aligned).
+  const headGroupTransform = `translate(${lean.toFixed(2)} ${bob.toFixed(2)}) rotate(${headTilt.toFixed(2)} 210 255) translate(210 255) scale(1.16) translate(-210 -255)`;
 
   // Eye rendering helper.
   const renderEye = (cx: number, key: string) => {
@@ -173,8 +236,8 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
       return (
         <g key={key}>
           <ellipse cx={cx} cy={cy} rx={30} ry={Math.max(8, 34 * open)} fill="#FFFDF7" stroke={ink} strokeWidth={7} />
-          <circle cx={cx + 2} cy={cy + 1} r={9} fill={ink} />
-          <circle cx={cx - 2} cy={cy - 4} r={3.2} fill="#FFFFFF" />
+          <circle cx={cx + 2 + gazeX * 8} cy={cy + 1 + gazeY * 5} r={9} fill={ink} />
+          <circle cx={cx - 2 + gazeX * 8} cy={cy - 4 + gazeY * 5} r={3.2} fill="#FFFFFF" />
         </g>
       );
     }
@@ -182,8 +245,8 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
       return (
         <g key={key}>
           <ellipse cx={cx} cy={cy + 3} rx={25} ry={Math.max(7, 23 * open)} fill="#FFFDF7" stroke={ink} strokeWidth={7} />
-          <circle cx={cx + 3} cy={cy + 3} r={9} fill={ink} />
-          <circle cx={cx + 1} cy={cy - 1} r={2.8} fill="#FFFFFF" />
+          <circle cx={cx + 3 + gazeX * 8} cy={cy + 3 + gazeY * 5} r={9} fill={ink} />
+          <circle cx={cx + 1 + gazeX * 8} cy={cy - 1 + gazeY * 5} r={2.8} fill="#FFFFFF" />
           <rect x={cx - 29} y={cy - 26} width={58} height={19} rx={7} fill={skin} stroke={ink} strokeWidth={6} />
         </g>
       );
@@ -192,7 +255,7 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
       return (
         <g key={key}>
           <ellipse cx={cx} cy={cy + 2} rx={25} ry={Math.max(6, 15 * open)} fill="#FFFDF7" stroke={ink} strokeWidth={7} />
-          <circle cx={cx + 2} cy={cy + 2} r={7} fill={ink} />
+          <circle cx={cx + 2 + gazeX * 8} cy={cy + 2 + gazeY * 5} r={7} fill={ink} />
           <line x1={cx - 27} y1={cy - 5} x2={cx + 27} y2={cy - 2} stroke={ink} strokeWidth={8} strokeLinecap="round" />
         </g>
       );
@@ -201,8 +264,8 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
     return (
       <g key={key}>
         <ellipse cx={cx} cy={cy} rx={24} ry={Math.max(8, 27 * open)} fill="#FFFDF7" stroke={ink} strokeWidth={7} />
-        <circle cx={cx + 2} cy={cy + 1} r={10} fill={ink} />
-        <circle cx={cx - 3} cy={cy - 5} r={3.6} fill="#FFFFFF" />
+        <circle cx={cx + 2 + gazeX * 8} cy={cy + 1 + gazeY * 5} r={10} fill={ink} />
+        <circle cx={cx - 3 + gazeX * 8} cy={cy - 5 + gazeY * 5} r={3.6} fill="#FFFFFF" />
       </g>
     );
   };
@@ -211,11 +274,16 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   const renderMouth = () => {
     const my = 324;
     if (isTalking && flap > 0.18 && tokens.mouth !== "o_gasp" && tokens.mouth !== "open_smile") {
-      const ry = 6 + 17 * flap;
+      // Word-synced shape: closed (m/b/p onset) / wide (e/i) / tall (a/o) / oval.
+      if (mouthShape === "closed") {
+        return <line x1={190} y1={my + 2} x2={230} y2={my + 2} stroke={ink} strokeWidth={10} strokeLinecap="round" />;
+      }
+      const ry = mouthShape === "wide" ? 5 + 8 * flap : mouthShape === "tall" ? 8 + 24 * flap : 6 + 17 * flap;
+      const rx = mouthShape === "wide" ? 26 + 8 * flap : mouthShape === "tall" ? 15 + 4 * flap : 17 + 4 * flap;
       return (
         <g>
-          <ellipse cx={210} cy={my + 2} rx={17 + 4 * flap} ry={ry} fill="#3A1620" stroke={ink} strokeWidth={8} />
-          <path d={`M ${194} ${my - ry * 0.55} Q 210 ${my - ry * 0.2} 226 ${my - ry * 0.55}`} stroke="#F4E4C1" strokeWidth={4} fill="none" />
+          <ellipse cx={210} cy={my + 2} rx={rx} ry={ry} fill="#3A1620" stroke={ink} strokeWidth={8} />
+          <path d={`M ${210 - rx * 0.72} ${my - ry * 0.55} Q 210 ${my - ry * 0.2} ${210 + rx * 0.72} ${my - ry * 0.55}`} stroke="#F4E4C1" strokeWidth={4} fill="none" />
         </g>
       );
     }
@@ -454,6 +522,45 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
     </g>
   );
 
+  // Pinned hand prop at the raised right hand (344,380): white envelope /
+  // appraisal paper / chai cup, drawn last so it stays on top of the hand.
+  const renderHandProp = () => {
+    if (!handProp) return null;
+    const steam = (Math.sin(t * 3.4) * 3).toFixed(2);
+    if (handProp === "envelope") {
+      return (
+        <g transform="translate(344 380) rotate(-10) translate(-52 -96)">
+          <rect x={0} y={0} width={104} height={64} rx={8} fill="#FFFDF7" stroke={ink} strokeWidth={8} />
+          <path d="M 4 6 L 52 40 L 100 6" fill="none" stroke={ink} strokeWidth={6} strokeLinecap="round" />
+          <circle cx={52} cy={44} r={8} fill="#E4572E" stroke={ink} strokeWidth={4} />
+        </g>
+      );
+    }
+    if (handProp === "chai_cup") {
+      return (
+        <g transform="translate(344 380) rotate(-6) translate(-34 -92)">
+          <path d={`M 18 -18 q 6 -10 0 -20 M 38 -18 q 6 -10 0 -20`} fill="none" stroke={accent} strokeWidth={5} strokeLinecap="round" transform={`translate(0 ${steam})`} />
+          <path d="M 6 0 L 62 0 L 56 44 Q 34 54 12 44 Z" fill="#F08A3C" stroke={ink} strokeWidth={8} strokeLinejoin="round" />
+          <path d="M 62 8 Q 80 14 68 30" fill="none" stroke={ink} strokeWidth={7} strokeLinecap="round" />
+          <ellipse cx={34} cy={56} rx={38} ry={9} fill="#FFFDF7" stroke={ink} strokeWidth={6} />
+        </g>
+      );
+    }
+    // paper: appraisal / resignation / offer sheet
+    return (
+      <g transform="translate(344 380) rotate(-8) translate(-42 -110)">
+        <rect x={0} y={0} width={84} height={104} rx={8} fill="#FFFDF7" stroke={ink} strokeWidth={8} />
+        <rect x={12} y={12} width={60} height={14} rx={4} fill="#E4572E" />
+        {[38, 54, 70].map((ly, i) => (
+          <line key={i} x1={12} y1={ly} x2={72 - i * 10} y2={ly} stroke={ink} strokeWidth={5} strokeLinecap="round" opacity={0.75} />
+        ))}
+        <text x={60} y={98} textAnchor="end" fontSize={20} fontWeight={800} fill="#B9472F" stroke="none">
+          5%
+        </text>
+      </g>
+    );
+  };
+
   return (
     <div
       style={{
@@ -546,7 +653,7 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
             </>
           ) : (
             <>
-              <path d="M 280 456 Q 314 512 318 - sway * 0.5 + 574" fill="none" stroke={outfit} strokeWidth={30} strokeLinecap="round" />
+              <path d={`M 280 456 Q 314 512 ${(318 - sway * 0.5).toFixed(2)} 574`} fill="none" stroke={outfit} strokeWidth={30} strokeLinecap="round" />
               <circle cx={318 - sway * 0.5} cy={582} r={19} fill={skin} stroke={ink} strokeWidth={8} />
             </>
           )}
@@ -652,6 +759,9 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
 
           {renderExtras()}
         </g>
+
+        {/* Pinned hand prop (envelope / paper / chai_cup) above the raised hand */}
+        {renderHandProp()}
       </svg>
     </div>
   );

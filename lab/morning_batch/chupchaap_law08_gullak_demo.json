@@ -1,7 +1,7 @@
 {
   "schema_version": "gullak_2d/v1",
   "engine": "gullak_2d",
-  "title": "ChupChaap Law #8 ? Use Bait (Bunty's Silent Power Play)",
+  "title": "ChupChaap Law #8 — Use Bait (Bunty's Silent Power Play)",
   "variant": "chupchaap_2d_film",
   "channel": "chupchaap",
   "visual_style": "chupchaap_2d_film",
@@ -176,7 +176,10 @@
         "rain": false,
         "fog": false
       },
-      "beat_text": "Do saal overtime ke baad appraisal aaya, aur Boss ne hanste hue Bunty ko sirf 5 percent hike thama di."
+      "beat_text": "Do saal overtime ke baad appraisal aaya, aur Boss ne hanste hue Bunty ko sirf 5 percent hike thama di.",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "wide_2shot",
+      "framing_preset": "wide_2shot"
     },
     {
       "id": "shot_02",
@@ -296,7 +299,10 @@
         "rain": false,
         "fog": false
       },
-      "beat_text": "Bunty ki jeb mein ek safed lifafa tha — kya usne Boss se 15 percent ki bheekh maangi?"
+      "beat_text": "Bunty ki jeb mein ek safed lifafa tha — kya usne Boss se 15 percent ki bheekh maangi?",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "closeup_left",
+      "framing_preset": "closeup_left"
     },
     {
       "id": "shot_03",
@@ -412,7 +418,10 @@
         "rain": false,
         "fog": false
       },
-      "beat_text": "Ulta hua. Bunty muskura kar bola, \"5 percent bhi rehne dijiye sir — mujhe zero percent chahiye.\""
+      "beat_text": "Ulta hua. Bunty muskura kar bola, \"5 percent bhi rehne dijiye sir — mujhe zero percent chahiye.\"",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "closeup_left",
+      "framing_preset": "closeup_left"
     },
     {
       "id": "shot_04",
@@ -529,7 +538,10 @@
         "rain": false,
         "fog": false
       },
-      "beat_text": "Boss khush hokar bola \"Good boy\" — par tabhi Bunty ne wahi safed lifafa desk par rakh diya."
+      "beat_text": "Boss khush hokar bola \"Good boy\" — par tabhi Bunty ne wahi safed lifafa desk par rakh diya.",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "closeup_right",
+      "framing_preset": "closeup_right"
     },
     {
       "id": "shot_05",
@@ -647,7 +659,10 @@
         "rain": false,
         "fog": false
       },
-      "beat_text": "Andar tha Bunty ka resignation, aur sabse badi rival company ka 40 percent hike wala offer letter."
+      "beat_text": "Andar tha Bunty ka resignation, aur sabse badi rival company ka 40 percent hike wala offer letter.",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "wide_2shot",
+      "framing_preset": "wide_2shot"
     },
     {
       "id": "shot_06",
@@ -763,7 +778,10 @@
         "rain": false,
         "fog": false
       },
-      "beat_text": "Client deadline 3 din door thi — 5 percent par akadne wala Boss khud Bunty ke peeche bhaaga, aur 35 percent hike par maan gaya."
+      "beat_text": "Client deadline 3 din door thi — 5 percent par akadne wala Boss khud Bunty ke peeche bhaaga, aur 35 percent hike par maan gaya.",
+      "background_image": "backgrounds/mumbai_boss_cabin.png",
+      "framing": "wide_2shot",
+      "framing_preset": "wide_2shot"
     },
     {
       "id": "shot_07",
@@ -870,7 +888,10 @@
         "rain": false,
         "fog": false
       },
-      "beat_text": "Yahi hai Robert Greene ka Law number aath — kabhi kisi ke peeche mat bhaago, sahi bait daalo ki saamne wala khud tumhare paas aaye. Ab batao — ye smart move tha ya risky bluff?"
+      "beat_text": "Yahi hai Robert Greene ka Law number aath — kabhi kisi ke peeche mat bhaago, sahi bait daalo ki saamne wala khud tumhare paas aaye. Ab batao — ye smart move tha ya risky bluff?",
+      "background_image": "backgrounds/worli_rooftop_cafe.png",
+      "framing": "closeup_center",
+      "framing_preset": "closeup_center"
     },
     {
       "id": "shot_08",
@@ -881,7 +902,7 @@
       "end_sec": 62.367,
       "trigger_word_index": 144,
       "set_id": "office_evening",
-      "light": "lamp_lit_interior",
+      "light": "golden_hour_balcony",
       "camera_preset": "slow_dread_push",
       "camera": {
         "preset": "slow_dread_push",
@@ -973,7 +994,10 @@
         "rain": false,
         "fog": false
       },
-      "beat_text": "Comment mein Law 8 likho, aur agle episode mein dekho jab Boss ne Bunty ki file dustbin mein fenki — Law 9 ke liye abhi follow kar lo Chupchaap."
+      "beat_text": "Comment mein Law 8 likho, aur agle episode mein dekho jab Boss ne Bunty ki file dustbin mein fenki — Law 9 ke liye abhi follow kar lo Chupchaap.",
+      "background_image": "backgrounds/worli_rooftop_cafe.png",
+      "framing": "closeup_center",
+      "framing_preset": "closeup_center"
     }
   ],
   "topCardConfig": {
@@ -988,7 +1012,7 @@
     "textColor": "#F4E4C1",
     "borderColor": "#F08A3C",
     "maxWords": 5,
-    "showIndex": true
+    "showIndex": false
   },
   "captionConfig": {
     "enabled": true,

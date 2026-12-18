@@ -23,6 +23,8 @@ import {
   PARALLAX_DEPTHS,
   VARIANT_DEFAULTS,
   clampTopCardWords,
+  isRawBlueprintProps,
+  resolveFramingPreset,
   resolveGullakBlueprint,
   resolveShotExpression,
 } from "./spec";
@@ -52,6 +54,45 @@ function inferPlane(layer: GullakLayer): string {
   const parts = String(layer.asset || "").split(":");
   if (parts[0] === "proc" && parts[1]) return parts[1];
   return layer.id || "mid_architecture";
+}
+
+/** Map a raw shot prop name to a pinned hand prop for the CharacterRig. */
+export function handPropForShotProp(prop: string | undefined | null): string | undefined {
+  const p = String(prop || "").toLowerCase();
+  if (!p) return undefined;
+  if (p.includes("envelope") || p.includes("lifafa")) return "envelope";
+  if (p.includes("chai") || p.includes("cup") || p.includes("tea")) return "chai_cup";
+  if (
+    p.includes("paper") ||
+    p.includes("letter") ||
+    p.includes("appraisal") ||
+    p.includes("resignation") ||
+    p.includes("offer")
+  )
+    return "paper";
+  return undefined;
+}
+
+/** Resolve actor.look_at (cast_id / left / right / camera) to a screen direction. */
+function resolveLookAt(
+  actor: GullakActor,
+  actors: GullakActor[]
+): string {
+  const raw = String(actor.look_at || "").trim();
+  if (raw && raw !== "camera") {
+    const target = actors.find((a) => a.cast_id === raw);
+    if (target) {
+      const ownX = actor.anchor?.x ?? 0.5;
+      const targetX = target.anchor?.x ?? ownX;
+      return targetX < ownX ? "left" : targetX > ownX ? "right" : "camera";
+    }
+    if (raw === "left" || raw === "right") return raw;
+  }
+  if (actors.length >= 2 && !raw) {
+    const ownX = actor.anchor?.x ?? 0.5;
+    return ownX < 0.5 ? "right" : ownX > 0.5 ? "left" : "camera";
+  }
+  return raw || "camera";
 }
 
 function isFrontLayer(layer: GullakLayer): boolean {
@@ -119,10 +160,14 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
   const timeSec = frame / fps;
 
   // Overlay configs stay fully decoupled from shot/camera state.
-  // Precedence: variant defaults → blueprint config → direct props override.
-  const topCardConfig = { ...defaults.topCardConfig, ...(bp?.topCardConfig || {}), ...(props.topCardConfig || {}) };
-  const captionConfig = { ...defaults.captionConfig, ...(bp?.captionConfig || {}), ...(props.captionConfig || {}) };
-  const fxConfig = { ...defaults.fxConfig, ...(bp?.fxConfig || {}), ...(props.fxConfig || {}) };
+  // Precedence: variant defaults → direct props → blueprint config LAST.
+  // The blueprint is authoritative for --props renders: shallow-merged
+  // defaultProps can leave stale horror configs in props.* and they must
+  // never override the real chupchaap_2d_film blueprint config.
+  const isRaw = isRawBlueprintProps(props);
+  const topCardConfig = { ...defaults.topCardConfig, ...(props.topCardConfig || {}), ...(bp?.topCardConfig || {}) };
+  const captionConfig = { ...defaults.captionConfig, ...(props.captionConfig || {}), ...(bp?.captionConfig || {}) };
+  const fxConfig = { ...defaults.fxConfig, ...(props.fxConfig || {}), ...(bp?.fxConfig || {}) };
 
   const totalFrames = Math.max(1, bp?.total_frames || Math.round((bp?.duration_sec || 6) * fps) || 180);
   const shots = Array.isArray(bp?.shots) && bp.shots.length > 0 ? bp.shots : [buildFallbackShot(totalFrames, variant)];
@@ -144,6 +189,7 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
     activeShot.camera_preset || activeShot.camera?.preset || "establishing_hold";
   const activeExpression: GullakExpression = resolveShotExpression(activeShot, shotProgress);
 
+  const framingPreset = resolveFramingPreset(activeShot);
   const camera = evaluateCameraTransform({
     preset: cameraPreset,
     progress: shotProgress,
@@ -153,6 +199,7 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
     intensity: activeShot.camera?.intensity ?? 1,
     impactKick: fxConfig.impactShake && Boolean(activeShot.fx?.impact_kick),
     zoomPunch: fxConfig.zoomPunch && Boolean(activeShot.fx?.zoom_punch),
+    framing: framingPreset,
   });
 
   const allLayers = activeShot.layers || [];
@@ -160,8 +207,10 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
   const frontLayers = allLayers.filter((l) => isFrontLayer(l));
 
   const castById = new Map((bp?.cast || []).map((c) => [c.id, c]));
-  const actors: GullakActor[] = activeShot.actors || [];
-  const words = props.words ?? bp?.words ?? [];
+  // Support shot.cast as an alias for shot.actors in hand-authored blueprints.
+  const actors: GullakActor[] = activeShot.actors || activeShot.cast || [];
+  // Blueprint words win over stale merged defaultProps words (raw --props).
+  const words = isRaw ? bp?.words ?? props.words ?? [] : props.words ?? bp?.words ?? [];
 
   const topCardText = clampTopCardWords(
     activeShot.top_card?.text || activeShot.on_screen_text || "",
@@ -176,11 +225,13 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
   if (fxConfig.impactShake && activeShot.fx?.impact_kick) fxBadges.push("kick");
   if (fxConfig.zoomPunch && activeShot.fx?.zoom_punch) fxBadges.push("punch");
 
+  const hasBackgroundPlate = Boolean(activeShot.background_image || activeShot.backgroundImage);
+
   return (
-    <AbsoluteFill style={{ backgroundColor: variant === "deadlock_gullak_horror" ? "#0B0F20" : "#1B1725", overflow: "hidden" }}>
+    <AbsoluteFill style={{ backgroundColor: variant === "deadlock_gullak_horror" ? "#0B0F20" : "#E8B37A", overflow: "hidden" }}>
       {audioSrc && <Audio src={audioSrc} />}
       <CameraRig transform={camera}>
-        {backLayers.length > 0 && (
+        {(backLayers.length > 0 || hasBackgroundPlate) && (
           <ParallaxStage
             layers={backLayers}
             shot={activeShot}
@@ -196,14 +247,36 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
         {actors.map((actor, idx) => {
           const depth = Math.max(0, Math.min(1, actor.layer_depth ?? PARALLAX_DEPTHS.characters));
           const resolvedExpr = idx === 0 && activeShot.expression_sequence?.length ? activeExpression : actor.expression;
-          const resolvedActor: GullakActor = { ...actor, expression: resolvedExpr };
-          const parallaxX = -camera.translateXpct * depth * 1.25;
-          const parallaxY = -camera.translateYpct * depth * 1.25;
-          const depthZoom = 1 + (camera.scale - 1) * (0.35 + depth * 0.9);
+          // Pinned hand prop: explicit actor.hand_prop wins; otherwise the
+          // first/talking actor holds the shot's hero prop (appraisal sheet,
+          // white envelope, chai cup) so Day #8 props are actually visible.
+          const shotHandProp = (activeShot.props || []).map(handPropForShotProp).find(Boolean);
+          const handProp =
+            actor.hand_prop ||
+            (idx === 0 || actor.talk ? shotHandProp : undefined);
+          const resolvedActor: GullakActor = {
+            ...actor,
+            expression: resolvedExpr,
+            look_at: resolveLookAt(actor, actors),
+            hand_prop: handProp,
+          };
+          // Depth parallax uses MOTION-only camera values: framing zoom/pan
+          // is applied uniformly by CameraRig above, keeping cast anchored
+          // to the plate/floor/desk. Explicit zIndex (40..55) sits above the
+          // back stage (isolated at z 0) and below the front split (z 60)
+          // and overlays (80+) — without it, back-layer child z-indexes
+          // (mid wall z 20, floor z 30) painted over the cast (missing Boss/Bunty).
+          const motionTX = camera.parallaxTranslateXpct ?? camera.translateXpct;
+          const motionTY = camera.parallaxTranslateYpct ?? camera.translateYpct;
+          const motionScale = camera.parallaxScale ?? camera.scale;
+          const parallaxX = -motionTX * depth * 1.25;
+          const parallaxY = -motionTY * depth * 1.25;
+          const depthZoom = 1 + (motionScale - 1) * (0.12 + depth * 0.28);
           return (
             <AbsoluteFill
               key={`${actor.cast_id}-${idx}`}
               style={{
+                zIndex: 40 + Math.round(depth * 15) + idx,
                 transform: `translate(${parallaxX.toFixed(3)}%, ${parallaxY.toFixed(3)}%) scale(${depthZoom.toFixed(4)})`,
                 transformOrigin: "50% 46%",
                 pointerEvents: "none",
@@ -220,6 +293,7 @@ export const Gullak2DShort: React.FC<Gullak2DProps> = (props) => {
                 height={height}
                 words={words}
                 time={timeSec}
+                totalActors={actors.length}
               />
             </AbsoluteFill>
           );

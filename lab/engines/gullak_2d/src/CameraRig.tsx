@@ -7,7 +7,8 @@
  */
 import React from "react";
 import { AbsoluteFill } from "remotion";
-import type { CameraRigTransform, GullakCameraPreset } from "./types";
+import { FRAMING_PRESETS, isFramingPreset } from "./spec";
+import type { CameraRigTransform, GullakCameraPreset, GullakFramingPreset } from "./types";
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -38,6 +39,18 @@ export interface EvaluateCameraOptions {
   intensity?: number;
   impactKick?: boolean;
   zoomPunch?: boolean;
+  /**
+   * 2D framing preset (wide_2shot / closeup_*). Applied uniformly by the
+   * outer CameraRig so plate + cast stay anchored; per-layer depth offsets
+   * keep using the motion-only component returned alongside.
+   */
+  framing?: GullakFramingPreset | string;
+}
+
+function resolveFraming(options: EvaluateCameraOptions): GullakFramingPreset | undefined {
+  if (isFramingPreset(options.framing)) return options.framing;
+  if (isFramingPreset(options.preset)) return options.preset;
+  return undefined;
 }
 
 export function evaluateCameraTransform(options: EvaluateCameraOptions): CameraRigTransform {
@@ -53,7 +66,11 @@ export function evaluateCameraTransform(options: EvaluateCameraOptions): CameraR
   let rotateDeg = 0;
   let blurPx = 0;
 
-  switch (options.preset) {
+  const framing = resolveFraming(options);
+  // A framing name passed as `preset` gets the gentle establishing motion.
+  const motionPreset: GullakCameraPreset = framing && isFramingPreset(options.preset) ? "establishing_hold" : options.preset;
+
+  switch (motionPreset) {
     case "slow_dread_push": {
       const p = easeInOutSine(progress);
       scale = lerp(1.0, 1.0 + 0.14 * intensity, p);
@@ -113,12 +130,30 @@ export function evaluateCameraTransform(options: EvaluateCameraOptions): CameraR
     scale += 0.04 * decay;
   }
 
+  // Motion-only values drive per-layer depth parallax (see Stage/actors).
+  const parallaxScale = scale;
+  const parallaxTranslateXpct = translateXpct;
+  const parallaxTranslateYpct = translateYpct;
+
+  // Framing: uniform zoom/pan so plate + cast move together and stay
+  // anchored to the floor/desk. focal fraction -> screen centre:
+  // t = -framingScale * (focal - 0.5) (in %).
+  if (framing) {
+    const f = FRAMING_PRESETS[framing];
+    translateXpct += -f.scale * (f.focalX - 0.5) * 100;
+    translateYpct += -f.scale * (f.focalY - 0.5) * 100;
+    scale = scale * f.scale;
+  }
+
   return {
     scale: Number(scale.toFixed(5)),
     translateXpct: Number(translateXpct.toFixed(4)),
     translateYpct: Number(translateYpct.toFixed(4)),
     rotateDeg: Number(rotateDeg.toFixed(4)),
     blurPx: Number(blurPx.toFixed(3)),
+    parallaxScale: Number(parallaxScale.toFixed(5)),
+    parallaxTranslateXpct: Number(parallaxTranslateXpct.toFixed(4)),
+    parallaxTranslateYpct: Number(parallaxTranslateYpct.toFixed(4)),
   };
 }
 

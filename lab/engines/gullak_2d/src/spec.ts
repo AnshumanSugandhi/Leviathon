@@ -10,6 +10,7 @@ import type {
   GullakCaptionConfig,
   GullakExpression,
   GullakExpressionBeat,
+  GullakFramingPreset,
   GullakFxConfig,
   GullakLightTokens,
   GullakPalette,
@@ -36,6 +37,60 @@ export const CAMERA_PRESET_ORDER: readonly GullakCameraPreset[] = [
   "handheld_tension",
   "establishing_hold",
 ] as const;
+
+/**
+ * 2D framing presets (distinct from motion presets above): a uniform
+ * zoom/pan applied to the whole CameraRig so the background plate and the
+ * cast move together and characters stay anchored to floor/desk.
+ * `focalX/focalY` are the frame fractions that land at screen centre.
+ */
+export const FRAMING_PRESETS: Record<
+  GullakFramingPreset,
+  { scale: number; focalX: number; focalY: number }
+> = {
+  wide_2shot: { scale: 1.03, focalX: 0.5, focalY: 0.54 },
+  closeup_left: { scale: 1.55, focalX: 0.3, focalY: 0.6 },
+  closeup_right: { scale: 1.55, focalX: 0.7, focalY: 0.6 },
+  closeup_center: { scale: 1.45, focalX: 0.5, focalY: 0.6 },
+};
+
+export const FRAMING_PRESET_ORDER: readonly GullakFramingPreset[] = [
+  "wide_2shot",
+  "closeup_left",
+  "closeup_right",
+  "closeup_center",
+] as const;
+
+export function isFramingPreset(value: unknown): value is GullakFramingPreset {
+  return (
+    value === "wide_2shot" ||
+    value === "closeup_left" ||
+    value === "closeup_right" ||
+    value === "closeup_center"
+  );
+}
+
+/**
+ * Resolve a shot's framing preset: explicit `framing_preset`/`framing` →
+ * framing name used as camera_preset → inferred from actor layout (>=2
+ * wide_2shot, solo closeup_* by anchor side). Legacy blueprints without the
+ * field therefore still frame correctly.
+ */
+export function resolveFramingPreset(shot: GullakShot): GullakFramingPreset {
+  const explicit =
+    shot.framing_preset ||
+    shot.framing ||
+    shot.camera?.framing_preset ||
+    shot.camera_preset ||
+    shot.camera?.preset;
+  if (isFramingPreset(explicit)) return explicit;
+  const actors = shot.actors?.length ? shot.actors : shot.cast || [];
+  if (actors.length >= 2) return "wide_2shot";
+  const ax = actors[0]?.anchor?.x ?? 0.5;
+  if (ax < 0.42) return "closeup_left";
+  if (ax > 0.58) return "closeup_right";
+  return "closeup_center";
+}
 
 export const ASPECT_DIMENSIONS: Record<GullakAspect, { width: number; height: number }> = {
   "9:16": { width: 1080, height: 1920 },
@@ -265,17 +320,40 @@ export function clampTopCardWords(text: string, maxWords = 5): string {
   return words.slice(0, Math.max(1, Math.min(5, maxWords))).join(" ");
 }
 
+/** True when `--props` carried a raw blueprint at the top level (not `{blueprint}`). */
+export function isRawBlueprintProps(
+  props: Gullak2DProps | Partial<GullakBlueprint> | null | undefined
+): boolean {
+  if (!props || typeof props !== "object") return false;
+  const candidate = props as Partial<GullakBlueprint>;
+  return (
+    Array.isArray(candidate.shots) &&
+    (typeof candidate.total_frames === "number" ||
+      typeof candidate.variant === "string" ||
+      typeof candidate.schema_version === "string")
+  );
+}
+
 /**
  * Accept either the Remotion props wrapper `{ blueprint, ... }` or a raw
  * `gullak_2d/v1` blueprint JSON passed directly via `--props`.
+ *
+ * ROOT-CAUSE FIX (Law #8 QA): Remotion shallow-merges `--props` over
+ * `defaultProps`, so a raw blueprint (no `blueprint` key) leaves the stale
+ * deadlock-prototype `props.blueprint` (180 frames / horror / "Gullak 2D
+ * prototype") in place while raw `shots/total_frames/variant` arrive at the
+ * top level. Preferring `props.blueprint` first therefore rendered the 6s
+ * horror prototype and ignored Boss/Bunty, per-shot TopCards and the warm
+ * film palette. A raw top-level blueprint is authoritative and wins first;
+ * the wrapped form is used only when no raw fields are present.
  */
 export function resolveGullakBlueprint(props: Gullak2DProps | null | undefined): GullakBlueprint | undefined {
   if (!props) return undefined;
-  if (props.blueprint) return props.blueprint;
-  const candidate = props as unknown as Partial<GullakBlueprint>;
-  if (candidate && typeof candidate === "object" && Array.isArray(candidate.shots)) {
-    return candidate as GullakBlueprint;
+  if (isRawBlueprintProps(props)) {
+    return props as unknown as GullakBlueprint;
   }
+  if (props.blueprint && Array.isArray(props.blueprint.shots)) return props.blueprint;
+  if (props.blueprint) return props.blueprint;
   return undefined;
 }
 
@@ -367,7 +445,9 @@ export function buildDefaultBlueprintProps(variant: GullakVariant = "deadlock_gu
             { at_pct: 0, expression: "calm" as const },
             { at_pct: 0.6, expression: "dread" as const },
           ],
-          top_card: { text: "Gullak 2D prototype", variant: v.topCardConfig.variant },
+          // No hardcoded prototype label: preview shows no TopCard until a
+          // real blueprint supplies per-shot receipt text.
+          top_card: null,
           fx: { flash_at_start: false, impact_kick: false, zoom_punch: false, rain: false, fog: variant === "deadlock_gullak_horror" },
         },
       ],

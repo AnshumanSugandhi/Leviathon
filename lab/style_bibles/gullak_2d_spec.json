@@ -359,6 +359,19 @@
       "description": "Wide settle-and-hold for opening/establishing beats and scene resets."
     }
   },
+  "framing_presets": {
+    "description": "Crisp 2D framing presets (distinct from camera_motion_presets): uniform zoom/pan of background plate + cast together inside CameraRig so characters stay anchored to floor/desk. focal = frame fraction landing at screen centre.",
+    "wide_2shot": { "scale": 1.03, "focal_x": 0.5, "focal_y": 0.54, "description": "Both actors framed wide (office 2-shot)." },
+    "closeup_left": { "scale": 1.55, "focal_x": 0.3, "focal_y": 0.6, "description": "Closeup on the left-anchored actor (e.g. Bunty)." },
+    "closeup_right": { "scale": 1.55, "focal_x": 0.7, "focal_y": 0.6, "description": "Closeup on the right-anchored actor (e.g. Boss)." },
+    "closeup_center": { "scale": 1.45, "focal_x": 0.5, "focal_y": 0.6, "description": "Centre closeup for solo narrator beats (e.g. Kabir closing)." }
+  },
+  "background_plate": {
+    "field": "shot.background_image",
+    "loader": "Remotion <Img src={staticFile(...)} /> inside ParallaxStage (inside CameraRig), objectFit cover, slight motion-parallax only",
+    "fallback": "Procedural SVG planes (proc:<plane>:<theme>) render when background_image is omitted; when a plate is set, procedural foreground occluders (proc:foreground_frame:*) are skipped over the painted plate",
+    "examples": ["backgrounds/mumbai_office_cabin.png", "backgrounds/worli_sea_link_rooftop.png"]
+  },
   "parallax_depths": {
     "units": "depth 0.0 (locked to camera plane) -> 1.0 (fastest foreground); engine offset = depth * camera_translate * parallax_gain",
     "planes": {

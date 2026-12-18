@@ -21,7 +21,16 @@ export type GullakCameraPreset =
   | "parallax_pan"
   | "whip_cut"
   | "handheld_tension"
-  | "establishing_hold";
+  | "establishing_hold"
+  // Framing aliases sometimes written in `camera_preset` by hand-authored
+  // blueprints; canonical home is `shot.framing_preset` (see below).
+  | "wide_2shot"
+  | "closeup_left"
+  | "closeup_right"
+  | "closeup_center";
+
+/** Crisp 2D framing presets: uniform zoom/pan of plate + characters together. */
+export type GullakFramingPreset = "wide_2shot" | "closeup_left" | "closeup_right" | "closeup_center";
 export type GullakPlaneName =
   | "sky"
   | "far_backdrop"
@@ -79,6 +88,8 @@ export interface GullakAnchor {
   y: number;
 }
 
+export type GullakHandProp = "envelope" | "paper" | "chai_cup";
+
 export interface GullakActor {
   cast_id: string;
   expression: GullakExpression;
@@ -88,6 +99,10 @@ export interface GullakActor {
   layer_depth?: number;
   talk?: boolean;
   scale?: number;
+  /** Eye-gaze target: "camera" | "left" | "right" | another cast_id. */
+  look_at?: string;
+  /** Pinned hand prop (or a raw shot-prop name like "white_envelope" / "appraisal_paper"). */
+  hand_prop?: GullakHandProp | string;
 }
 
 export interface GullakExpressionBeat {
@@ -130,6 +145,7 @@ export interface GullakCameraSpec {
   preset: GullakCameraPreset;
   direction?: number;
   intensity?: number;
+  framing_preset?: GullakFramingPreset | string;
 }
 
 export interface GullakShot {
@@ -144,8 +160,22 @@ export interface GullakShot {
   light: string;
   camera_preset: GullakCameraPreset;
   camera?: GullakCameraSpec;
+  /** Optional 2D framing preset (wide_2shot / closeup_*); zoom/pans plate + cast together. */
+  framing_preset?: GullakFramingPreset | string;
+  /** Alias for `framing_preset` written by hand-authored blueprints (e.g. Law #8 demo). */
+  framing?: GullakFramingPreset | string;
+  /**
+   * Optional illustrated 2D background plate (public/-relative path or URL),
+   * rendered via <Img src={staticFile(...)} /> behind the cast. Omit to fall
+   * back to the procedural SVG planes.
+   */
+  background_image?: string;
+  /** Camel-case alias accepted from hand-authored blueprints. */
+  backgroundImage?: string;
   layers: GullakLayer[];
   actors: GullakActor[];
+  /** Alias for `actors` in hand-authored blueprints. */
+  cast?: GullakActor[];
   props?: string[];
   expression_sequence?: GullakExpressionBeat[];
   top_card?: GullakTopCardSpec | null;
@@ -252,4 +282,13 @@ export interface CameraRigTransform {
   translateYpct: number;
   rotateDeg: number;
   blurPx: number;
+  /**
+   * Motion-only component (framing excluded) for per-layer depth parallax.
+   * The outer CameraRig applies the full transform uniformly so framing
+   * closeups keep plate + cast anchored together; depth offsets must only
+   * ever use this motion component, never the framing zoom/pan.
+   */
+  parallaxScale?: number;
+  parallaxTranslateXpct?: number;
+  parallaxTranslateYpct?: number;
 }

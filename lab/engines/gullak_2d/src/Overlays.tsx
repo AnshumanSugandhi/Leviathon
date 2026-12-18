@@ -39,6 +39,18 @@ const TOP_CARD_VARIANT_ACCENTS: Record<GullakTopCardVariant, string> = {
   nostalgia: "#F08A3C",
 };
 
+/**
+ * Per-variant pill colours (mirrors overlay_rules.top_card.variants in the
+ * spec). Receipt/nostalgia shots get the crisp cream pill with dark ink text
+ * instead of inheriting the dark law/horror config background.
+ */
+const TOP_CARD_VARIANT_STYLES: Partial<
+  Record<GullakTopCardVariant, { background: string; text: string; border: string }>
+> = {
+  receipt: { background: "rgba(244, 228, 193, 0.96)", text: "#1B1725", border: "#B9472F" },
+  nostalgia: { background: "rgba(244, 228, 193, 0.96)", text: "#1B1725", border: "#2C7A7B" },
+};
+
 /** Top safe-zone receipt card: <= 5 spoken words, zero engine jargon. */
 export const TopCard: React.FC<TopCardProps> = ({
   shot,
@@ -54,6 +66,11 @@ export const TopCard: React.FC<TopCardProps> = ({
 
   const variant = shot.top_card?.variant || config.variant || "horror";
   const accent = TOP_CARD_VARIANT_ACCENTS[variant] || config.accent;
+  // Per-shot variant wins for the pill face (receipt = cream pill, ink text).
+  const variantStyle = TOP_CARD_VARIANT_STYLES[variant];
+  const pillBackground = variantStyle?.background || config.backgroundColor;
+  const pillText = variantStyle?.text || config.textColor;
+  const pillBorder = variantStyle?.border || config.borderColor;
   const enterFrames = 10;
   const exitFrames = 8;
   const enter = clamp01(localFrame / enterFrames);
@@ -82,12 +99,13 @@ export const TopCard: React.FC<TopCardProps> = ({
         alignItems: "center",
         gap: fontSize * 0.34,
         padding: `${fontSize * 0.34}px ${fontSize * 0.7}px`,
-        borderRadius: 16,
-        background: config.backgroundColor,
-        border: `3px solid ${config.borderColor}`,
-        boxShadow: `0 10px 0 ${hexToRgba(config.borderColor, 0.45)}, 0 18px 34px ${hexToRgba("#000000", 0.35)}`,
+        // Ellery-style crisp rounded pill.
+        borderRadius: 999,
+        background: pillBackground,
+        border: `3px solid ${pillBorder}`,
+        boxShadow: `0 10px 0 ${hexToRgba(pillBorder, 0.45)}, 0 18px 34px ${hexToRgba("#000000", 0.35)}`,
         fontFamily: `${config.fontFamily}, Anton, Impact, sans-serif`,
-        color: config.textColor,
+        color: pillText,
         textTransform: "uppercase",
         letterSpacing: "0.6px",
         lineHeight: 1.02,
@@ -120,9 +138,15 @@ export const TopCard: React.FC<TopCardProps> = ({
         {words.map((w, i) => {
           const isHi = highlight.length > 0 && w.toLowerCase().replace(/[^a-z0-9]/g, "") === highlight.replace(/[^a-z0-9]/g, "");
           return (
-            <span key={`${w}-${i}`} style={{ color: isHi ? accent : config.textColor }}>
+            <span
+              key={`${w}-${i}`}
+              style={{
+                display: "inline-block",
+                color: isHi ? accent : pillText,
+                marginRight: i < words.length - 1 ? fontSize * 0.32 : 0,
+              }}
+            >
               {w}
-              {i < words.length - 1 ? " " : ""}
             </span>
           );
         })}
@@ -240,7 +264,9 @@ export const Captions: React.FC<CaptionsProps> = ({ words, shot, config, frame, 
         flexWrap: "nowrap",
         alignItems: "baseline",
         justifyContent: "center",
-        gap: fontSize * 0.26,
+        // Horizontal airflow between words: scaling the active word must
+        // never let glyphs collide with neighbours (NEHANSTEHUE / 5PERCENT).
+        gap: fontSize * 0.42,
         fontFamily: `${config.fontFamily}, Poppins, sans-serif`,
         fontWeight: 800,
         fontSize,
@@ -255,7 +281,7 @@ export const Captions: React.FC<CaptionsProps> = ({ words, shot, config, frame, 
         const spoken = t >= w.e;
         const wordDuration = Math.max(0.12, w.e - w.s);
         const local = clamp01((t - w.s) / wordDuration);
-        const pop = isActive ? 1 + Math.sin(local * Math.PI) * 0.16 : 1;
+        const pop = isActive ? 1 + Math.sin(local * Math.PI) * 0.12 : 1;
         const highlightOn = isKaraoke ? isActive : isActive || spoken;
         const color = highlightOn ? config.highlightColor : "#FFF8E7";
         return (
@@ -263,12 +289,20 @@ export const Captions: React.FC<CaptionsProps> = ({ words, shot, config, frame, 
             key={`${w.w}-${i}`}
             style={{
               display: "inline-block",
+              flex: "0 0 auto",
+              flexShrink: 0,
               color,
               WebkitTextStroke: stroke,
               paintOrder: "stroke fill",
               textShadow: isMinimal ? "none" : "0 4px 0 rgba(0,0,0,0.42)",
               transform: `translateY(${isActive ? -4 : 0}px) scale(${pop.toFixed(3)})`,
               transformOrigin: "50% 80%",
+              // Reserved horizontal padding + active-word margin compensation:
+              // the scaled glyphs grow into this space instead of neighbours.
+              paddingLeft: fontSize * 0.14,
+              paddingRight: fontSize * 0.14,
+              marginLeft: isActive ? fontSize * 0.16 : 0,
+              marginRight: isActive ? fontSize * 0.16 : 0,
               padding: isPill ? `${fontSize * 0.08}px ${fontSize * 0.24}px` : undefined,
               borderRadius: isPill ? fontSize * 0.3 : undefined,
               background: isPill

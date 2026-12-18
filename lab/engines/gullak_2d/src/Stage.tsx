@@ -4,9 +4,16 @@
  * Every layer renders a self-contained procedural SVG plane (`proc:<plane>:<theme>`)
  * unless the asset is an http(s)/root-relative/data URL, in which case it falls
  * back to Remotion's <Img>. Depth drives both camera parallax and slow drift.
+ *
+ * Painted plates: when `shot.background_image` is set, a single illustrated
+ * 2D plate (via <Img src={staticFile(...)} />) renders behind the cast inside
+ * this camera/parallax container and every procedural SVG plane is skipped
+ * (back planes and the foreground occluder, e.g. proc:foreground_frame:desk);
+ * only the painted <Img> renders here, plus any external-asset layers. The
+ * procedural SVG planes remain the fallback when it is omitted.
  */
 import React from "react";
-import { AbsoluteFill, Img } from "remotion";
+import { AbsoluteFill, Img, staticFile } from "remotion";
 import { PARALLAX_DEPTHS, getLightTokens, getPalette, hexToRgba } from "./spec";
 import type {
   CameraRigTransform,
@@ -51,6 +58,14 @@ function isExternalAsset(asset: string): boolean {
   return /^(https?:|\/|data:|file:)/.test(String(asset || ""));
 }
 
+/** Resolve a per-shot background plate to an <Img> src (staticFile for local paths). */
+export function resolveBackgroundImageSrc(image: string | undefined | null): string | null {
+  const clean = String(image || "").trim();
+  if (!clean) return null;
+  if (/^(https?:)?\/\//i.test(clean) || /^(data|blob):/i.test(clean) || clean.startsWith("/")) return clean;
+  return staticFile(clean.replace(/^public[\\/]/i, ""));
+}
+
 interface ScenePlaneProps {
   plane: string;
   tag: string;
@@ -82,14 +97,19 @@ const ScenePlane: React.FC<ScenePlaneProps> = ({
   const time = frame / Math.max(1, fps);
   const ink = palette.ink || "#15111C";
   const isHorror = variant === "deadlock_gullak_horror";
-  const isNight = isHorror || matches(tag, ["night", "evening"]);
+  // Law #8 QA root cause: "evening" (office_evening) was conflated with horror
+  // night, forcing the dark-navy cracked-wall palette onto chupchaap_2d_film.
+  // Only true night / the horror variant is dark; warm film targets stay warm.
+  const isNight = isHorror || matches(tag, ["night"]);
+  const isWarmFilm = !isHorror;
   const isMorning = matches(tag, ["morning"]);
   const isSunset = matches(tag, ["sunset", "golden"]);
 
   if (plane === "sky") {
-    const top = isMorning ? "#8FC7E8" : isSunset ? "#3F63B0" : isNight ? light.ambient : light.ambient;
-    const mid = isMorning ? "#FFE7BE" : isSunset ? "#E07A6B" : isNight ? light.fog : light.fog;
-    const bottom = isMorning ? light.rim : isSunset ? "#F2B33D" : hexToRgba(light.key, 0.85);
+    // Warm daytime office / golden twilight for the film variant, never navy horror.
+    const top = isMorning ? "#8FC7E8" : isSunset ? "#E89B6B" : isWarmFilm ? "#F4C88E" : light.ambient;
+    const mid = isMorning ? "#FFE7BE" : isSunset ? "#F2B33D" : isWarmFilm ? "#FFE2A8" : light.fog;
+    const bottom = isMorning ? light.rim : isSunset ? "#FFD166" : isWarmFilm ? "#F08A3C" : hexToRgba(light.key, 0.85);
     const orbX = W * 0.74;
     const orbY = H * (isMorning ? 0.2 : 0.24);
     const orbR = Math.min(W, H) * (isHorror ? 0.04 : 0.055);
@@ -133,7 +153,7 @@ const ScenePlane: React.FC<ScenePlaneProps> = ({
   }
 
   if (plane === "far_backdrop") {
-    const baseColor = isNight ? "#1A2344" : isSunset ? "#7A4A6A" : light.ambient;
+    const baseColor = isNight ? "#1A2344" : isSunset ? "#C98A5E" : isWarmFilm ? "#B98A68" : light.ambient;
     const blocks = Array.from({ length: 11 }).map((_, i) => {
       const bw = W / 9.2;
       const x = i * bw * 0.92 - W * 0.04;
@@ -178,8 +198,8 @@ const ScenePlane: React.FC<ScenePlaneProps> = ({
     const floorTop = H * 0.66;
     const vpX = W * 0.5;
     const vpY = H * 0.55;
-    const floorA = isNight ? "#20264A" : "#6B5878";
-    const floorB = isNight ? "#141A33" : "#4A3B57";
+    const floorA = isNight ? "#20264A" : isWarmFilm ? "#9A7A52" : "#6B5878";
+    const floorB = isNight ? "#141A33" : isWarmFilm ? "#6E4F35" : "#4A3B57";
     return (
       <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice">
         <defs>
@@ -295,7 +315,8 @@ const ScenePlane: React.FC<ScenePlaneProps> = ({
   const isMarket = matches(tag, ["market", "stall", "chai", "shop"]);
   const wallTop = H * 0.14;
   const wallBottom = H * 0.7;
-  const wallFill = isNight ? "#26305C" : isOffice ? "#7A4E6E" : isChawl ? "#C08552" : "#C98C58";
+  // Warm daytime office (peach/cream) for chupchaap_2d_film; navy only for horror night.
+  const wallFill = isNight ? "#26305C" : isOffice ? (isSunset ? "#D9A066" : "#E3B07C") : isChawl ? "#C08552" : "#C98C58";
   const trim = hexToRgba(light.key, 0.9);
 
   return (
@@ -397,7 +418,7 @@ const ScenePlane: React.FC<ScenePlaneProps> = ({
 
       {isOffice && (
         <>
-          <rect x={W * 0.05} y={H * 0.26} width={W * 0.42} height={H * 0.32} rx={6} fill={hexToRgba("#2B3566", 0.85)} stroke={ink} strokeWidth={9} />
+          <rect x={W * 0.05} y={H * 0.26} width={W * 0.42} height={H * 0.32} rx={6} fill={isNight ? hexToRgba("#2B3566", 0.85) : isSunset ? "#F2B33D" : "#A9D6E5"} stroke={ink} strokeWidth={9} />
           <line x1={W * 0.26} y1={H * 0.26} x2={W * 0.26} y2={H * 0.58} stroke={ink} strokeWidth={7} />
           <rect x={W * 0.53} y={H * 0.25} width={W * 0.42} height={H * 0.22} rx={6} fill="#1F3B34" stroke={ink} strokeWidth={9} />
           {[0, 1, 2].map((i) => (
@@ -468,9 +489,57 @@ export const ParallaxStage: React.FC<ParallaxStageProps> = ({
     return za - zb;
   });
 
+  // Depth offsets use the MOTION-only camera component so framing closeups
+  // (uniform outer zoom) never tear the plate away from the cast.
+  const motionScale = camera.parallaxScale ?? camera.scale;
+  const motionTX = camera.parallaxTranslateXpct ?? camera.translateXpct;
+  const motionTY = camera.parallaxTranslateYpct ?? camera.translateYpct;
+  const depthZoomFor = (depth: number) => 1 + (motionScale - 1) * (0.12 + depth * 0.28);
+
+  // Painted plate (back split only): replaces procedural back planes.
+  const rawBackgroundImage = String(shot.background_image || shot.backgroundImage || "").trim();
+  const hasPaintedPlate = Boolean(rawBackgroundImage);
+  const backgroundSrc = transparent || !hasPaintedPlate ? null : resolveBackgroundImageSrc(rawBackgroundImage);
+  // Painted plate active: skip every procedural SVG occluder over the plate
+  // (proc:foreground_frame:desk and any proc:<plane> room/furniture box),
+  // in both the back split and the front `transparent` split. Keep only
+  // external-asset layers; lighting wash/grain/vignette live in Overlays.
+  const isProceduralLayer = (layer: GullakLayer) =>
+    String(layer.asset || "").startsWith("proc:") || !isExternalAsset(layer.asset);
+  const visibleLayers = hasPaintedPlate ? sorted.filter((layer) => !isProceduralLayer(layer)) : sorted;
+  const plateDepth = 0.16;
+  const plateParallaxX = -motionTX * plateDepth * 1.25;
+  const plateParallaxY = -motionTY * plateDepth * 1.25;
+
+  // Stacking isolation: this root gets an explicit zIndex (back = 0, front
+  // split = 60) so child layer z-indexes (0..70) can never escape and cover
+  // the cast (Law #8: Boss/Bunty were painted under the opaque mid wall).
   return (
-    <AbsoluteFill style={{ overflow: "hidden", backgroundColor: transparent ? "transparent" : palette.ink }}>
-      {sorted.map((layer, index) => {
+    <AbsoluteFill
+      style={{
+        overflow: "hidden",
+        zIndex: transparent ? 60 : 0,
+        backgroundColor: transparent ? "transparent" : variant === "deadlock_gullak_horror" ? palette.ink : "#E8B37A",
+      }}
+    >
+      {backgroundSrc && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            width,
+            height,
+            zIndex: 1,
+            transform: `translate(${plateParallaxX.toFixed(3)}%, ${plateParallaxY.toFixed(3)}%) scale(${(1.08 * depthZoomFor(plateDepth)).toFixed(4)})`,
+            transformOrigin: "50% 46%",
+            pointerEvents: "none",
+          }}
+        >
+          <Img src={backgroundSrc} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+        </div>
+      )}
+      {!backgroundSrc &&
+        visibleLayers.map((layer, index) => {
         const plane = inferPlane(layer);
         const depthRaw = layer.parallax_depth ?? PARALLAX_DEPTHS[plane] ?? 0.3;
         const depth = Math.max(0, Math.min(1, depthRaw));
@@ -479,9 +548,9 @@ export const ParallaxStage: React.FC<ParallaxStageProps> = ({
         const drift = layer.drift ?? layer.x_drift ?? 0;
         const driftX = drift * depth * Math.sin(timeSec * 0.35 + index * 0.9);
         const driftY = drift * depth * 0.25 * Math.cos(timeSec * 0.27 + index * 1.3);
-        const parallaxX = -camera.translateXpct * depth * 1.25;
-        const parallaxY = -camera.translateYpct * depth * 1.25;
-        const depthZoom = 1 + (camera.scale - 1) * (0.35 + depth * 0.9);
+        const parallaxX = -motionTX * depth * 1.25;
+        const parallaxY = -motionTY * depth * 1.25;
+        const depthZoom = depthZoomFor(depth);
         const tag = themeTag(layer.asset);
         const uid = `gullak-${layer.id || plane}-${index}`;
 
