@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ..core.config import settings
+from ..core.config import resolve_ig_credentials, settings
 
 logger = logging.getLogger(__name__)
 
@@ -20,15 +20,9 @@ POLL_INTERVAL_S = 5
 
 
 def _credentials(channel_id: str) -> tuple[str, str]:
-    channel = str(channel_id or "").strip().lower()
-    channel_token = str(getattr(settings, f"ig_access_token_{channel}", "") or "").strip()
-    channel_user_id = str(getattr(settings, f"ig_user_id_{channel}", "") or "").strip()
-    if channel_token and channel_user_id:
-        return channel_token, channel_user_id
-    token = str(settings.ig_access_token or os.environ.get("IG_ACCESS_TOKEN", "")).strip()
-    user_id = str(settings.ig_user_id or os.environ.get("IG_USER_ID", "")).strip()
+    token, user_id = resolve_ig_credentials(channel_id)
     if not token or not user_id:
-        raise RuntimeError(f"Instagram credentials are not configured for channel '{channel}'.")
+        raise RuntimeError(f"Instagram credentials are not configured for channel '{channel_id}'.")
     return token, user_id
 
 

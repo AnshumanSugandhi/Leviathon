@@ -249,3 +249,68 @@ def test_studio_scored_hooks_and_humanize_endpoints():
     assert r3.status_code == 400
     r4 = client.post("/api/studio/scripts/humanize", json={"channel_id": "chupchaap", "script": ""})
     assert r4.status_code == 400
+
+
+def test_split_raw_script_metadata_guard_structured_screenplay():
+    """Structured screenplay paste (TITLE/FORMAT/CAST/SCENE/Visual/Characters) must not
+    turn metadata headers into spoken dialogue scenes."""
+    from backend.app.layers.story import _split_raw_script_deterministic
+
+    structured = (
+        "TITLE: The Trap\n"
+        "FORMAT: 9:16 short film\n"
+        "CAST: Bunty, Boss, Coworker\n"
+        "SCENE 1 - office_interior\n"
+        "Visual: Bunty at desk looking at Excel sheet\n"
+        "Characters: Bunty, Boss\n"
+        "\n"
+        "Bunty ne boss ki galti sudhaar di.\n"
+        'Boss: Bade sir aaye hain.\n'
+    )
+    beats, meta, speakers, visual_inserts, scene_directions = _split_raw_script_deterministic(structured)
+    # Metadata keys are captured, not spoken
+    assert meta.get("title") == "The Trap"
+    assert meta.get("format") == "9:16 short film"
+    assert meta.get("cast") == "Bunty, Boss, Coworker"
+    assert meta.get("visual") == "Bunty at desk looking at Excel sheet"
+    assert meta.get("characters") == "Bunty, Boss"
+    # No metadata noise in spoken beats
+    joined_vo = " ".join(b["voiceover"] for b in beats).lower()
+    assert "title:" not in joined_vo
+    assert "format:" not in joined_vo
+    assert "cast:" not in joined_vo
+    assert "visual:" not in joined_vo
+    assert "characters:" not in joined_vo
+    # Real spoken lines remain
+    assert any("galti sudhaar di" in b["voiceover"] for b in beats)
+    assert any(b["speaker"] == "boss" and "bade sir" in b["voiceover"].lower() for b in beats)
+
+
+def test_split_raw_script_plain_speaker_script_unchanged():
+    """Plain `Kabir: ...` / `Boss: ...` scripts keep parsing exactly as before."""
+    from backend.app.layers.story import _split_raw_script_deterministic
+
+    plain = (
+        "Kabir: Monday subah Bunty ne galat Excel sheet screen-share kar di.\n"
+        "Bunty: Yeh sheet toh sahi thi na?\n"
+        "Boss: Tumne yeh galat kar diya.\n"
+    )
+    beats, meta, speakers, visual_inserts, scene_directions = _split_raw_script_deterministic(plain)
+    speakers_in_order = [b["speaker"] for b in beats]
+    assert speakers_in_order == ["narrator", "bunty", "boss"]
+    assert "galat excel sheet" in " ".join(b["voiceover"] for b in beats).lower()
+    assert meta == {} or "title" not in meta
+
+
+def test_split_raw_script_narrator_kabir_parenthesized():
+    """`Narrator (Kabir): "..."` normalizes cleanly to speaker narrator/kabir."""
+    from backend.app.layers.story import _split_raw_script_deterministic, _map_speaker_name
+
+    role, display = _map_speaker_name("Narrator (Kabir)")
+    assert role == "narrator"
+    assert display == "Kabir"
+
+    script = 'Narrator (Kabir): "Monday subah Bunty ne galat Excel sheet screen-share kar di."\n'
+    beats, meta, speakers, visual_inserts, scene_directions = _split_raw_script_deterministic(script)
+    assert beats[0]["speaker"] == "narrator"
+    assert "screen-share" in beats[0]["voiceover"]

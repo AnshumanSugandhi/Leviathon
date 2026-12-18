@@ -6,6 +6,12 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ...services import instagram_scheduler
+from ...core.config import (
+    get_channel_presets,
+    ig_credential_env_keys,
+    ig_missing_env_vars,
+    resolve_ig_credentials,
+)
 
 router = APIRouter(prefix="/api/instagram", tags=["instagram"])
 
@@ -23,6 +29,28 @@ class InstagramScheduleRequest(InstagramPublishRequest):
 @router.get("/queue")
 def api_instagram_queue(channel_id: str = ""):
     return {"items": instagram_scheduler.list_posts(channel_id=channel_id)}
+
+
+@router.get("/config-status")
+def api_instagram_config_status(channel_id: str = ""):
+    """Report per-channel Instagram config readiness without exposing secrets."""
+    cid = str(channel_id or "").strip().lower() or "chupchaap"
+    presets = get_channel_presets()
+    if cid not in presets:
+        raise HTTPException(404, f"Unknown Instagram channel '{channel_id}'.")
+    # Use the exact same resolver as instagram_publisher._credentials() so the
+    # config-status never disagrees with the publishing path.
+    token, user_id = resolve_ig_credentials(cid)
+    configured = bool(token and user_id)
+    token_key, user_id_key = ig_credential_env_keys(cid)
+    return {
+        "channel": cid,
+        "configured": configured,
+        "missing_env_vars": ig_missing_env_vars(cid),
+        "token_key": token_key,
+        "user_id_key": user_id_key,
+        "token_format_check": bool(token),
+    }
 
 
 @router.post("/publish-now", status_code=202)

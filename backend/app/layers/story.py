@@ -41,6 +41,22 @@ CHUPCHAAP_SPEECH_FORMAT_RULE = (
     "Layer 01 output stays Romanized Hinglish; Devanagari conversion happens only in the Layer 02 TTS export."
 )
 
+CHUPCHAAP_DOPAMINE_LOOP_PROMPT = (
+    "CHUPCHAAP 4-STEP DOPAMINE LOOP (2 CASCADING LOOPS) - HARD STRUCTURE RULES:\n"
+    "Every ChupChaap Layer 01 script must follow Hooks + the 4-Step Dopamine Loop "
+    "(2 Cascading Loops) in 8-10 tight spoken lines (one tight voiceover per scene;\n"
+    "with the default 8 scenes this is exactly 8 tight lines).\n"
+    "Shot 1 - Stakes: sentence 1 must root the character for a personally relevant risk\n"
+    "and carry urgency/ticking-clock pressure. Never open with a flat summary.\n"
+    "Shot 2 - Big Question: plant one concrete binary question in the viewer's head plus a\n"
+    "callback detail (a file, timer, message) that pays off later.\n"
+    "Shot 3 - Head Fake #1: lead the viewer to expect A, snap to contrasting B (contrast creates retention).\n"
+    "Shots 4-6 - Re-Hook -> Loop 2 -> Head Fake #2: immediately deal the second hand with a hidden\n"
+    "detail/twist, escalate urgency, and flip the power dynamic on the climax beat.\n"
+    "Shots 7-8 - Law Payoff + Open-Loop CTA: reveal the Law crisply in dark void and end with a\n"
+    "comment trigger + curiosity tease for the next episode's Law.\n"
+)
+
 SCRIPT_STYLE_PROMPT_RULES: dict[str, str] = {
     "witty": (
         "WITTY (deadpan setups + punchy comebacks): enforce deadpan setups followed by punchy comebacks. "
@@ -345,6 +361,7 @@ def generate_storyboard(
             for c in cast
         )
 
+    dopamine_block = CHUPCHAAP_DOPAMINE_LOOP_PROMPT
     prompt = f"""Write a sharp, omniscient-narrated ChupChaap / 48-Laws-of-Power style {aspect} vertical short script targeting ~{duration}s across {scenes} punchy scenes.
 The story is told by KABIR (speaker="narrator"), the channel's third-person omniscient storyteller.
 Language for title, description, hashtags, and voiceover: {_lang_label(lang)}.
@@ -356,6 +373,7 @@ Creator Notes: {notes}
 {series_block}
 {law_constraint}
 {ban_block}
+{dopamine_block}
 {cast_lines}
 
 ACTIVE SKILLS:
@@ -364,14 +382,21 @@ ACTIVE SKILLS:
 STRICT CRAFT RULES:
 1. OMNISCIENT KABIR NARRATION (~85% NARRATION + 1-2 DIALOGUE PUNCHES): About 85% of scenes are spoken by KABIR (`speaker: "narrator"`) in third-person omniscient Romanized Hinglish. KABIR sees everything: expose the characters' HIDDEN THOUGHTS AND MOTIVES for dramatic irony ("Bunty muskura raha tha, par uska asli trap abhi baaki tha. Boss ko lagta hai game uske haath mein hai. Use abhi andaza bhi nahi."). At most 1-2 SHORT QUOTED DIALOGUE PUNCHES per episode: those scenes use `speaker: "bunty"` / `"boss"` / `"coworker"` with ONE crisp spoken line (<= 10 words) as the voiceover. Everything else stays omniscient narration — never a wall of pure summary either: every narration beat must carry motive, stakes or irony.
 2. CONCRETE SPECIFICS: NEVER use vague placeholders like "secret cards", "magic trick", "data", or "things". Ground every beat in relatable Indian office/street details (Excel sheet, appraisal mail, 11 PM Slack ping, credit-stealing colleague, chai tapri, client call, PPT deck, CC'd HR email).
-3. STRICT 6-BEAT CINEMATIC ARC (scale seamlessly if {scenes} differs):
-   - Beat 1 — `sensory_cold_open`: Immediate hook + planted visual/prop. Drop straight into a tense office/street moment with a concrete object (Excel sheet, appraisal mail, phone).
-   - Beat 2 — `personal_cost`: Stakes / squeeze. Show why it matters — fear of firing, rent, EMI, deadline, lost credit.
-   - Beat 3 — `sparring`: The escalating confrontation between bunty and boss/coworker — either as the 1-2 quoted dialogue punches OR omniscient narration exposing the exchange and what each side is secretly thinking.
-   - Beat 4 — `planted_receipt`: Turning-point proof — email, chat, offer letter, appraisal record, timestamped mail flips the room.
-   - Beat 5 — `payoff_law`: Principle / twist reveal. 1 crisp line from narrator citing a 48 Laws of Power law.
-   - Beat 6 — `closed_loop_cta`: Callback to Beat 1's object/phrase with flipped meaning + follow CTA. Close the loop.
-4. TIGHT PACING: Every scene's `voiceover` MUST be 8-14 words max (~3.5-5.5s), natural Mumbai/Delhi corporate Hinglish in Romanized Latin script (no stiff textbook Hindi, never translated-English phrasing like "koi cheat nahi", no AI clichés, no em-dashes).
+3. STRICT 8-SHOT DOPAMINE LOOP ARC (scale seamlessly if {scenes} differs; keep the beat_role
+   taxonomy intact so downstream layers can classify each scene):
+   - Shot 1 - `sensory_cold_open` + Stakes: Immediate hook + planted visual/prop. Sentence 1
+     roots the character for a personally relevant risk and carries urgency/ticking-clock
+     pressure. Never open with a flat summary.
+   - Shot 2 - `personal_cost` + Big Question: Stakes / squeeze (fear of firing, rent, EMI,
+     deadline, lost credit) AND plant one concrete binary question in the viewer's head plus a
+     callback detail (a file, timer, message) that pays off later.
+   - Shot 3 - Head Fake #1: The escalating confrontation (`sparring`) where the viewer is led
+     to expect A and snaps to contrasting B (contrast creates retention).
+   - Shots 4-6 - Re-Hook -> Loop 2 -> Head Fake #2: hidden detail/twist, escalated urgency,
+     power dynamic flip on the climax beat (`sparring` / `planted_receipt` beats).
+   - Shots 7-8 - Law Payoff + Open-Loop CTA: `payoff_law` (Law Payoff in dark void) and
+     `closed_loop_cta` (comment trigger + curiosity tease for the next episode's Law).
+4. TIGHT PACING: Every scene's `voiceover` MUST be 8-14 words max (~3.5-5.5s), natural Mumbai/Delhi corporate Hinglish in Romanized Latin script (no stiff textbook Hindi, never translated-English phrasing like "koi cheat nahi", no AI clichés, no em-dashes). Emit 8-10 tight spoken lines total (one tight voiceover per scene; with {scenes} scenes, each scene's voiceover must be a tight line).
 5. CAST & ACTING ALIGNMENT: Every scene MUST pick the exact `speaker` (`narrator` = KABIR's omniscient voiceover | `bunty` | `boss` | `coworker` for the 1-2 dialogue punches), matching `expr` (`smug`, `angry`, `worried`, `deadpan`, `shocked`, `proud`), and `action` (`talk`, `point`, `idle`, `wave`), plus a concrete English `prompt` stating who is talking to whom and where. NEVER start `voiceover` with `Boss:` or `Bunty:` — the `speaker` field already tracks who speaks.
 6. IRONIC REVERSAL / TRAP: The story MUST have a genuine ironic reversal or trap (never a mundane "I already sent the email" resolution).
 7. HOOK HONOR: The `chosen_hook` provided MUST appear verbatim (or with minimal natural variation) in Scene 1's `voiceover`. Do NOT write a different hook.
@@ -427,7 +452,7 @@ Return ONE JSON object:
         correction_prompt = (
             prompt
             + f"\n\nCORRECTION: Your previous JSON only had {len(cur_scenes)} scene(s). "
-            + f"Return ALL {scenes} distinct scenes covering the full 8-beat arc."
+            + f"Return ALL {scenes} distinct scenes covering the full Dopamine Loop arc (8-10 tight spoken lines)."
         )
         try:
             out2, model2, provider2, tokens2 = call_json_llm("story", correction_prompt, temperature=0.5, max_tokens=4096)
@@ -443,7 +468,7 @@ Return ONE JSON object:
         fallback_prompt = (
             prompt
             + f"\n\nCORRECTION: Your previous JSON only had {len(cur_scenes)} scene(s). "
-            + f"Return ALL {scenes} distinct scenes covering the full 8-beat arc."
+            + f"Return ALL {scenes} distinct scenes covering the full Dopamine Loop arc (8-10 tight spoken lines)."
         )
         try:
             out3, model3, provider3, tokens3 = call_json_llm(
@@ -493,7 +518,7 @@ Return ONE JSON object:
     return out, model, provider, tokens
 
 
-_HEADER_META_RE = re.compile(r"^(title|channel|set|topic|style|aspect|duration|law)\s*:\s*(.*)$", flags=re.I)
+_HEADER_META_RE = re.compile(r"^(title|channel|set|topic|style|aspect|duration|law|format|cast|visual|characters)\s*:\s*(.*)$", flags=re.I)
 _BEAT_HEADER_RE = re.compile(r"^\[\s*\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\s*\]\s*BEAT\s+\d+.*$", flags=re.I)
 _SPEAKER_BRACKET_RE = re.compile(
     r"^\[([A-Za-z][A-Za-z0-9 _.-]{1,22})\]\s*(.*)$",
@@ -533,10 +558,19 @@ _SPEAKER_MAP: dict[str, tuple[str, str | None]] = {
 
 def _map_speaker_name(raw_label: str) -> tuple[str, str]:
     clean_lbl = re.sub(r"\s+", " ", (raw_label or "").strip())
+    # Strip parenthesized aliases: "Narrator (Kabir)" -> "Narrator" / "Kabir (narrator voice)" -> "Kabir"
+    paren_alias = ""
+    if "(" in clean_lbl and clean_lbl.endswith(")"):
+        base_part, _, paren_part = clean_lbl.partition("(")
+        paren_alias = paren_part.rstrip(")").strip()
+        clean_lbl = base_part.strip() or paren_alias
     key = re.sub(r"[^a-z]", "", clean_lbl.lower())
     if key in _SPEAKER_MAP:
         role_id, fixed_name = _SPEAKER_MAP[key]
-        return role_id, fixed_name or clean_lbl.title()
+        display = fixed_name or clean_lbl.title()
+        if paren_alias and role_id == "narrator" and re.sub(r"[^a-z]", "", paren_alias.lower()) in ("kabir", "rahul", "viraj", "narrator"):
+            display = "Kabir"
+        return role_id, display
     # Any named colleague/side speaker (e.g. Rohan, Amit, Priya) maps to coworker keeping its exact name.
     return "coworker", clean_lbl.title() or "Coworker"
 
@@ -751,6 +785,8 @@ def _split_raw_script_deterministic(
     current_speaker = "narrator"
     buffer: list[str] = []
 
+    EXPLICIT_METADATA_KEYS = {"title", "format", "cast", "scene", "visual", "characters", "channel", "law"}
+
     def _flush() -> None:
         nonlocal buffer
         if buffer:
@@ -769,8 +805,10 @@ def _split_raw_script_deterministic(
 
         hm = _HEADER_META_RE.match(line)
         if hm:
-            meta[hm.group(1).lower()] = hm.group(2).strip()
-            continue
+            key = hm.group(1).lower()
+            if key in EXPLICIT_METADATA_KEYS:
+                meta[key] = hm.group(2).strip()
+                continue
 
         vi_match = _VISUAL_INSERT_RE.match(line)
         if vi_match:
