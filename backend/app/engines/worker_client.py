@@ -214,8 +214,14 @@ def render(
     on_stage: Callable[[str], None] | None = None,
     composition_id: str | None = None,
     frames: list[Path] | None = None,
+    engine: str | None = None,
 ) -> Path:
-    """Queue an async render on the worker and download the MP4 when it lands."""
+    """Queue an async render on the worker and download the MP4 when it lands.
+
+    `engine` selects the worker-side engine directory (ALLOWED_ENGINES):
+    "remotion-3d" (default), "remotion-2d-chaipter", "remotion-cel" or
+    "chupchaap-2d" (fast-CPU SFX + render template).
+    """
     base = (url or get_worker_url()).strip().rstrip("/")
     if not base:
         raise RuntimeError("No Remote Render Worker URL configured. Add one in the Remote Render Worker tab, or render locally.")
@@ -230,4 +236,5 @@ def render(
         on_stage=on_stage,
         composition_id=composition_id,
         frames=frames,
+        engine=engine,
     )

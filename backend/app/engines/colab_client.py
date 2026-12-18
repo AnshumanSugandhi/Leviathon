@@ -248,6 +248,7 @@ def render_on_colab(
     on_stage: Callable[[str], None] | None = None,
     composition_id: str | None = None,
     frames: list[Path] | None = None,
+    engine: str | None = None,
 ) -> Path:
     """Upload props + audio to the Colab T4 worker via async flow:
     1) POST /render -> {"ok": true, "job_id": ...} (multipart props, audio; form scale, concurrency)
@@ -274,10 +275,11 @@ def render_on_colab(
     # Step 1: POST /render (matches @app.post("/render") in the Colab worker.py)
     frame_files: list[tuple[int, Any]] = []
     try:
+        audio_suffix = Path(audio_wav).suffix.lower() or ".wav"
         with props_file.open("rb") as pf, audio_wav.open("rb") as af:
             files: list[tuple[str, Any]] = [
                 ("props", ("remotion_props.json", pf, "application/json")),
-                ("audio", ("mix.wav", af, "audio/wav")),
+                ("audio", (f"mix{audio_suffix}", af, "audio/wav")),
             ]
             frame_uploads: list[tuple[str, Any]] = []
             for fh in [Path(f) for f in (frames or []) if Path(f).is_file()]:
@@ -288,6 +290,10 @@ def render_on_colab(
             data = {"scale": str(scale), "concurrency": str(int(concurrency or 0))}
             if composition_id:
                 data["composition_id"] = str(composition_id)
+            # Engine selector (worker ALLOWED_ENGINES): "chupchaap-2d" switches
+            # the worker to the fast-CPU SFX+render template; omitted = remotion-3d.
+            if engine:
+                data["engine"] = str(engine)
             start_resp = httpx.post(
                 f"{base}/render",
                 files=files,

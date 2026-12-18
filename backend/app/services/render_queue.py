@@ -616,8 +616,10 @@ class RenderFarmManager:
         ``worker_client.render(..., url=worker_url)`` uploads to that VM and
         downloads the MP4. Local worker: ``renderer.render_from_props(local)``.
         """
-        from ..core.jobs import job_store, job_visual_render_mode
+        from ..core.jobs import CHUPCHAAP_2D_MODE, job_store, job_visual_render_mode
         from ..engines import worker_client
+        from ..engines.chupchaap_2d import blueprint as chupchaap_blueprint
+        from ..engines.chupchaap_2d import renderer as chupchaap_renderer
         from ..engines.remotion_3d import director
         from ..engines.remotion_3d import renderer as remotion_renderer
         from ..engines.remotion_3d.schema import normalize_blueprint_shot_text
@@ -700,6 +702,74 @@ class RenderFarmManager:
             pass
 
         try:
+            # ChupChaap 2D fast-beat engine: dedicated blueprint/props/SFX path
+            # (engine embeds VO+SFX via --props; no ffmpeg mux, no frame uploads).
+            if vrm == CHUPCHAAP_2D_MODE:
+                caption_style = chupchaap_blueprint.normalize_caption_style(options.get("caption_style"))
+                ep_file_ch = jdir / chupchaap_renderer.CHUPCHAAP_EPISODE_FILE
+                if ep_file_ch.is_file():
+                    blueprint = json.loads(ep_file_ch.read_text(encoding="utf-8"))
+                elif isinstance(job.get("blueprint"), dict) and job["blueprint"].get("schema_version") == "chupchaap_2d/v1":
+                    blueprint = dict(job["blueprint"])
+                else:
+                    blueprint = chupchaap_blueprint.build_chupchaap_blueprint(
+                        script=script,
+                        words=words,
+                        total_duration=remotion_renderer.resolve_episode_duration(
+                            jdir, script, voiceovers=voiceovers,
+                            master_wav=str(master_wav) if master_wav.is_file() else "",
+                        ),
+                        job_dir=jdir,
+                        aspect=aspect,
+                        fps=30,
+                        episode_id=job_id,
+                        channel=str(job.get("channel_id") or ""),
+                        law_title=chupchaap_blueprint.derive_law_title(
+                            str(options.get("topic") or script.get("title") or "")
+                        ),
+                        title=str(script.get("title") or job.get("title") or ""),
+                        caption_style=caption_style,
+                    )
+                bp_errors = chupchaap_blueprint.validate_chupchaap_blueprint(blueprint)
+                if bp_errors:
+                    raise RuntimeError("Invalid chupchaap_2d/v1 blueprint:\n- " + "\n- ".join(bp_errors[:12]))
+                frames_total = int(blueprint.get("total_frames") or 0)
+                on_stage("Rendering ChupChaap 2D…", frames_total=frames_total)
+                worker_url = str(worker.get("url") or "").strip().rstrip("/")
+                result = chupchaap_renderer.render_chupchaap_episode(
+                    blueprint=blueprint,
+                    words=words,
+                    job_dir=jdir,
+                    master_wav=str(master_wav) if master_wav.is_file() else "",
+                    render_mode="colab" if worker_url else "local",
+                    quality=quality,
+                    caption_style=caption_style,
+                    on_progress=lambda f: on_progress(f, frames_total=frames_total),
+                    on_stage=lambda s: on_stage(s, frames_total=frames_total),
+                    worker_url=worker_url or None,
+                )
+                final_mp4 = Path(result.get("final_mp4") or (jdir / "clips" / "final.mp4"))
+                on_progress(1.0, frames_total=frames_total)
+                job["layers"]["visuals"].update(
+                    status="done",
+                    engine=str(result.get("engine") or "chupchaap_2d"),
+                    visual_render_mode=vrm,
+                    scale=result.get("scale") or 1.0,
+                )
+                job["blueprint"] = result.get("blueprint") or blueprint
+                job["status"] = "done"
+                job["stage"] = "Ready"
+                job["progress"] = 1.0
+                job["error"] = None
+                job_store.save(job)
+                return {
+                    "output_url": f"/api/jobs/{job_id}/video",
+                    "final_mp4": str(final_mp4),
+                    "composition_id": chupchaap_renderer.CHUPCHAAP_COMPOSITION,
+                    "frames_total": frames_total,
+                    "scale": result.get("scale") or 1.0,
+                }
+
             audio_path = master_wav
             probed_dur = 0.0
             if audio_path.is_file():
@@ -847,6 +917,10 @@ def _queue_composition_for(payload: dict[str, Any], job: dict[str, Any] | None =
         candidates.append(blueprint.get("visual_render_mode") or blueprint.get("visualRenderMode"))
     for cand in candidates:
         text = str(cand or "").strip().lower()
+        # ChupChaap 2D first: its id also contains "2d", so it must win the
+        # generic 2D substring check below.
+        if "chupchaap" in text:
+            return "ChupChaap2DShort"
         if "2d" in text:
             return "Deadlock2DShort"
         if text:

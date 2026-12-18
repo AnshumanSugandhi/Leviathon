@@ -22,9 +22,17 @@ from ...core.config import (
     update_channel_config,
 )
 from ...core import upload_scheduler
-from ...core.jobs import job_store, job_visual_render_mode, normalize_channel_id, normalize_visual_render_mode
+from ...core.jobs import (
+    CHUPCHAAP_2D_MODE,
+    job_store,
+    job_visual_render_mode,
+    normalize_channel_id,
+    normalize_visual_render_mode,
+)
 from ...core.media import probe, run_ffmpeg
 from ...engines import worker_client
+from ...engines.chupchaap_2d import blueprint as chupchaap_blueprint
+from ...engines.chupchaap_2d import renderer as chupchaap_renderer
 from ...engines.remotion_3d import director
 from ...engines.remotion_3d import renderer as remotion_renderer
 from ...engines.remotion_3d.schema import (
@@ -213,6 +221,7 @@ class RunJobRequest(BaseModel):
     script: dict[str, Any] | None = None
     notes: str | None = None
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
+    caption_style: str | None = None  # ChupChaap 2D bottom captions: punch_pills | karaoke_gold | comic_minimal | none
     strict_gpu: bool | None = None  # fail fast on GPU errors instead of silently rendering on CPU
     script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
     cta_template: str | None = None
@@ -222,13 +231,15 @@ class Layer3DirectRequest(BaseModel):
     quality: str = "hd"
     aspect: str | None = None
     aspect_ratio: str | None = None
-    visual_render_mode: str | None = None  # 3d_cartoon | 2d_frames
+    visual_render_mode: str | None = None  # 3d_cartoon | 2d_frames | chupchaap-2d
     default_set: str = ""
     default_light: str = ""
     director_score: dict[str, str] | None = None
     # MP3: office Day/Evening dressing chosen in Layer 03. Persisted on the job so a re-direct
     # (which regenerates the blueprint) keeps the lamp-lit / sunlit look the user picked.
     office_mood: str | None = None
+    # ChupChaap 2D only: bottom caption style (persisted on the job options).
+    caption_style: str | None = None
 
 
 class SaveDirectorScoreRequest(BaseModel):
@@ -258,10 +269,11 @@ class Layer3RenderRequest(BaseModel):
     episode: dict[str, Any] | None = None  # optionally hand-edited blueprint
     aspect: str | None = None
     aspect_ratio: str | None = None  # wins over legacy `aspect`; falls back to job options
-    visual_render_mode: str | None = None  # 3d_cartoon | 2d_frames; falls back to the job's stored visual mode
+    visual_render_mode: str | None = None  # 3d_cartoon | 2d_frames | chupchaap-2d; falls back to the job's stored visual mode
     quality: str = "hd"
     render_mode: str = "auto"  # auto | local | colab | kaggle
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
+    caption_style: str | None = None  # ChupChaap 2D only: punch_pills | karaoke_gold | comic_minimal | none
     force: bool = False
     strict_gpu: bool | None = None  # fail fast on GPU errors instead of falling back to local CPU
 
@@ -345,6 +357,7 @@ class CreateJobRequest(BaseModel):
     script: dict[str, Any] | None = None
     notes: str = ""
     caption_config: dict[str, Any] | None = None  # Layer 03 caption style/position, burned at render time
+    caption_style: str | None = None  # ChupChaap 2D bottom captions: punch_pills | karaoke_gold | comic_minimal | none
     strict_gpu: bool | None = None  # fail fast on GPU errors instead of silently rendering on CPU
     script_style: str | None = None  # witty | closed_loop | open_loop | dark_thriller
     cta_template: str | None = None
@@ -996,6 +1009,7 @@ def api_create_job(req: CreateJobRequest):
     _store_aspect(options, _aspect_from(req))
     if req.visual_render_mode:
         options["visual_render_mode"] = normalize_visual_render_mode(req.visual_render_mode, channel_id=req.channel_id)
+    options["caption_style"] = chupchaap_blueprint.normalize_caption_style(req.caption_style)
     if not req.run:
         # Draft-only: create the job record (storyboard can be saved via /api/script with job_id)
         # without submitting anything to the render pool.
@@ -1059,6 +1073,8 @@ def api_run_job(job_id: str, req: RunJobRequest):
     if req.caption_config is not None:
         o["caption_config"] = req.caption_config
         job["options"]["caption_config"] = req.caption_config
+    if req.caption_style is not None:
+        o["caption_style"] = chupchaap_blueprint.normalize_caption_style(req.caption_style)
     if req.strict_gpu is not None:
         o["strict_gpu"] = req.strict_gpu
     if req.script_style is not None:
@@ -1634,6 +1650,59 @@ def api_layer3_direct(job_id: str, req: Layer3DirectRequest):
     total_dur = remotion_renderer.resolve_episode_duration(
         jdir, script, voiceovers=voiceovers, master_wav=str(master_wav) if master_wav.is_file() else "",
     )
+
+    # ChupChaap 2D: deterministic beat-blueprint builder instead of the 3D shot director.
+    if vrm == CHUPCHAAP_2D_MODE:
+        caption_style = chupchaap_blueprint.normalize_caption_style(
+            req.caption_style if req.caption_style is not None else job["options"].get("caption_style")
+        )
+        job["options"]["caption_style"] = caption_style
+        job["layers"]["visuals"]["status"] = "running"
+        job_store.save(job)
+        try:
+            law_title = chupchaap_blueprint.derive_law_title(
+                str(job["options"].get("topic") or script.get("title") or "")
+            )
+            blueprint = chupchaap_blueprint.build_chupchaap_blueprint(
+                script=script,
+                words=words,
+                total_duration=total_dur,
+                job_dir=jdir,
+                aspect=aspect,
+                fps=30,
+                episode_id=job_id,
+                channel=str(job.get("channel_id") or ""),
+                law_title=law_title,
+                title=str(script.get("title") or job.get("title") or ""),
+                caption_style=caption_style,
+            )
+            bp_errors = chupchaap_blueprint.validate_chupchaap_blueprint(blueprint)
+            if bp_errors:
+                raise RuntimeError("Invalid chupchaap_2d/v1 blueprint:\n- " + "\n- ".join(bp_errors[:12]))
+        except Exception as e:
+            job["layers"]["visuals"]["status"] = "error"
+            job_store.save(job)
+            raise HTTPException(500, str(e)) from e
+        (jdir / chupchaap_renderer.CHUPCHAAP_EPISODE_FILE).write_text(
+            json.dumps(blueprint, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        job["layers"]["visuals"].update(status="done", model="chupchaap_2d_builder", visual_render_mode=vrm)
+        job["blueprint"] = blueprint
+        job_store.save(job)
+        return {
+            "ok": True,
+            "job_id": job_id,
+            "blueprint": blueprint,
+            "visual_render_mode": vrm,
+            "shots": [],
+            "set_id": None,
+            "total_frames": blueprint.get("total_frames"),
+            "beats": blueprint.get("beats", []),
+            "caption_style": caption_style,
+            "meta": blueprint.get("meta", {}),
+            "catalog": ASSET_CATALOG,
+        }
+
     job["layers"]["visuals"]["status"] = "running"
     job_store.save(job)
     try:
@@ -1744,6 +1813,94 @@ def api_layer3_render(job_id: str, req: Layer3RenderRequest):
     total_dur = remotion_renderer.resolve_episode_duration(
         jdir, script, voiceovers=voiceovers, master_wav=str(master_wav) if master_wav.is_file() else "",
     )
+
+    # ChupChaap 2D: dedicated props/SFX/fast-CPU render path (engine embeds VO+SFX,
+    # so there is no ffmpeg mux and no remotion-3d _write_props involvement).
+    if vrm == CHUPCHAAP_2D_MODE:
+        caption_style = chupchaap_blueprint.normalize_caption_style(
+            req.caption_style if req.caption_style is not None else job["options"].get("caption_style")
+        )
+        job["options"]["caption_style"] = caption_style
+        job["options"]["quality"] = quality
+        job["options"]["render_mode"] = render_mode
+        job["layers"]["visuals"]["status"] = "running"
+        job["layers"]["visuals"]["quality"] = quality
+        _update = _stage_writer(job)
+        _update(
+            status="running",
+            stage=f"Layer 3 · Rendering ChupChaap 2D ({quality.upper()})",
+            progress=LAYER3_START,
+            error=None,
+        )
+        try:
+            # Accept a hand-edited chupchaap blueprint; otherwise reuse the stored
+            # episode or build fresh from the L1 script + L2 Whisper words.
+            if req.episode is not None and req.episode.get("schema_version") == "chupchaap_2d/v1":
+                blueprint = req.episode
+            elif (jdir / chupchaap_renderer.CHUPCHAAP_EPISODE_FILE).is_file():
+                blueprint = json.loads(
+                    (jdir / chupchaap_renderer.CHUPCHAAP_EPISODE_FILE).read_text(encoding="utf-8")
+                )
+            else:
+                law_title = chupchaap_blueprint.derive_law_title(
+                    str(job["options"].get("topic") or script.get("title") or "")
+                )
+                blueprint = chupchaap_blueprint.build_chupchaap_blueprint(
+                    script=script,
+                    words=words,
+                    total_duration=total_dur,
+                    job_dir=jdir,
+                    aspect=aspect,
+                    fps=30,
+                    episode_id=job_id,
+                    channel=str(job.get("channel_id") or ""),
+                    law_title=law_title,
+                    title=str(script.get("title") or job.get("title") or ""),
+                    caption_style=caption_style,
+                )
+            bp_errors = chupchaap_blueprint.validate_chupchaap_blueprint(blueprint)
+            if bp_errors:
+                raise RuntimeError("Invalid chupchaap_2d/v1 blueprint:\n- " + "\n- ".join(bp_errors[:12]))
+            vis = chupchaap_renderer.render_chupchaap_episode(
+                blueprint=blueprint,
+                words=words,
+                job_dir=jdir,
+                master_wav=str(master_wav) if master_wav.is_file() else "",
+                render_mode=render_mode,
+                quality=quality,
+                caption_style=caption_style,
+                on_progress=lambda f: _update(progress=LAYER3_START + LAYER3_SPAN * f),
+                on_stage=lambda s: _update(stage=f"Layer 3 - {s}"),
+                strict_gpu=req.strict_gpu,
+            )
+            job["layers"]["visuals"].update(
+                status="done",
+                engine=vis["engine"],
+                render_mode=vis["render_mode"],
+                visual_render_mode=vis.get("visual_render_mode") or vrm,
+                scale=vis.get("scale"),
+            )
+            job["blueprint"] = vis.get("blueprint") or blueprint
+            _update(blueprint=job["blueprint"], progress=1.0, status="done", stage="Ready", error=None)
+        except Exception as e:
+            (jdir / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
+            job["layers"]["visuals"]["status"] = "error"
+            _update(status="error", stage="Failed", error=str(e))
+            raise HTTPException(500, str(e)) from e
+
+        return {
+            "ok": True,
+            "job_id": job_id,
+            "quality": quality,
+            "render_mode": vis["render_mode"],
+            "visual_render_mode": vis.get("visual_render_mode") or vrm,
+            "composition_id": vis.get("composition_id"),
+            "scale": vis.get("scale"),
+            "status": "done",
+            "blueprint": vis.get("blueprint") or blueprint,
+            "caption_style": caption_style,
+            "video_url": f"/api/jobs/{job_id}/video",
+        }
 
     # Accept a hand-edited blueprint; otherwise use existing episode.json or direct from storyboard.
     if req.episode is not None:

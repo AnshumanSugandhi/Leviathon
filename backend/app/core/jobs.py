@@ -20,7 +20,8 @@ def normalize_channel_id(channel_id: str | None) -> str:
     return cid if cid in ALLOWED_CHANNELS else DEFAULT_CHANNEL
 
 
-VISUAL_RENDER_MODES = ("3d_cartoon", "2d_frames")
+CHUPCHAAP_2D_MODE = "chupchaap-2d"
+VISUAL_RENDER_MODES = ("3d_cartoon", "2d_frames", CHUPCHAAP_2D_MODE)
 DEFAULT_VISUAL_RENDER_MODE = "3d_cartoon"
 TWO_D_DEFAULT_CHANNELS = frozenset({"deadlock", "chitraverse"})
 _VISUAL_RENDER_MODE_ALIASES = {
@@ -31,6 +32,10 @@ _VISUAL_RENDER_MODE_ALIASES = {
     "2d_frames": "2d_frames",
     "2dframe": "2d_frames",
     "deadlock_2d": "2d_frames",
+    # ChupChaap 2D fast-beat engine (engines/chupchaap-2d, composition ChupChaap2DShort).
+    "chupchaap-2d": CHUPCHAAP_2D_MODE,
+    "chupchaap_2d": CHUPCHAAP_2D_MODE,
+    "chupchaap2d": CHUPCHAAP_2D_MODE,
 }
 
 

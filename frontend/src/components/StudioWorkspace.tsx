@@ -32,6 +32,7 @@ import {
   type StudioJob,
   type VisualRenderMode,
   type VoiceoverScene,
+  type ChupCaptionStyle,
 } from "../api/client";
 import { DEFAULT_OFFICE_MOOD, type OfficeMood } from "../api/client";
 import { Bar, Btn, Card, Dot, Empty, Field, LayerRail, Pill, Spinner, fmtTime, statusClass } from "./ui";
@@ -134,6 +135,22 @@ const CAPTION_STYLES: Array<{ id: CaptionStyle; name: string; hint: string }> = 
   { id: "bold", name: "MrBeast Bold", hint: "Thick stroke · no box · punchy caps" },
   { id: "karaoke", name: "Karaoke Box", hint: "Accent fills only the spoken word" },
   { id: "minimal", name: "Clean Minimal", hint: "Crisp shadow · subtle lower-third" },
+];
+
+/**
+ * Server blueprints may come from the ChupChaap 2D beat engine (`chupchaap_2d/v1`,
+ * `beats[]`, no `shots`). The shot-editor UI assumes an array, so normalize
+ * server-loaded blueprints to always carry a `shots` list (empty for beats).
+ */
+const withShotList = (bp: EpisodeBlueprint | null | undefined): EpisodeBlueprint | null =>
+  bp ? { ...bp, shots: Array.isArray(bp.shots) ? bp.shots : [] } : bp ?? null;
+
+/** ChupChaap 2D bottom-caption styles (mirrors engines/chupchaap-2d src/overlays/Captions.tsx). */
+const CHUP_CAPTION_STYLES: Array<{ id: ChupCaptionStyle; name: string }> = [
+  { id: "punch_pills", name: "Punch Pills" },
+  { id: "karaoke_gold", name: "Karaoke Gold" },
+  { id: "comic_minimal", name: "Comic Minimal" },
+  { id: "none", name: "None" },
 ];
 
 const CAPTION_COLORS: Array<{ hex: string; label: string }> = [
@@ -854,7 +871,8 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [quality, setQuality] = useState<"draft" | "hd">("draft");
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [renderMode, setRenderMode] = useState<"auto" | "local" | "kaggle" | "colab">("auto");
-  // Visual mode (distinct from worker renderMode above): 3D Cartoon (Remotion) vs 2D Frames upload.
+  // Visual mode (distinct from worker renderMode above): 3D Cartoon (Remotion),
+  // 2D Frames upload, or ChupChaap 2D fast-beat engine (chupchaap-2d).
   const [visualRenderMode, setVisualRenderMode] = useState<VisualRenderMode>("3d_cartoon");
   const [jobFrames, setJobFrames] = useState<JobFrameInfo[]>([]);
   const [frameBust, setFrameBust] = useState(() => Date.now());
@@ -863,6 +881,9 @@ export const StudioWorkspace: React.FC<Props> = ({
   const bulkFramesInputRef = useRef<HTMLInputElement | null>(null);
   const bedInputRef = useRef<HTMLInputElement | null>(null);
   const is2dMode = visualRenderMode === "2d_frames";
+  const isChupchaapMode = visualRenderMode === "chupchaap-2d";
+  // ChupChaap 2D bottom caption style (engine `captionStyle` prop), persisted per job.
+  const [chupCaptionStyle, setChupCaptionStyle] = useState<ChupCaptionStyle>("punch_pills");
   const [strictGpu, setStrictGpu] = useState(false);
   const [videoBust, setVideoBust] = useState(() => Date.now());
   const [caption, setCaption] = useState<CaptionConfig>({ ...DEFAULT_CAPTION });
@@ -1437,7 +1458,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (activeJob.layers?.voice?.engine) setVoiceEngine(String(activeJob.layers.voice.engine));
     if (activeJob.layers?.voice?.duration) setVoiceDuration(Number(activeJob.layers.voice.duration));
     if (!blueprintDirty && activeJob.blueprint?.shots?.length) {
-      setBlueprint(activeJob.blueprint);
+      setBlueprint(withShotList(activeJob.blueprint));
     }
     const jobScore = activeJob.director_score || activeJob.blueprint?.director_score;
     if (!scoreDirty && jobScore) {
@@ -1445,6 +1466,9 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     if (activeJob.options?.caption_config) {
       setCaption((c) => ({ ...c, ...(activeJob.options?.caption_config || {}) }));
+    }
+    if (activeJob.options?.caption_style) {
+      setChupCaptionStyle(activeJob.options.caption_style);
     }
     if (!thumbDirty) {
       const tt = activeJob.thumbnail_text || activeJob.script?.thumbnail_text || "";
@@ -1487,7 +1511,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       job.options?.tts_engine === "custom_vo" ||
         String(job.layers?.voice?.engine || "").startsWith("custom-vo"),
     );
-    setBlueprint(job.blueprint || null);
+    setBlueprint(withShotList(job.blueprint));
     setBlueprintDirty(false);
     setSelectedShotIdx(0);
     setDirectorScore({ ...DEFAULT_SCORE, ...(job.director_score || job.blueprint?.director_score || {}) });
@@ -1505,12 +1529,13 @@ export const StudioWorkspace: React.FC<Props> = ({
     setRenderMode((job.options?.render_mode as typeof renderMode) || "auto");
     const jobVrm = job.render_mode || job.options?.visual_render_mode || job.blueprint?.visual_render_mode;
     setVisualRenderMode(
-      jobVrm === "2d_frames" || jobVrm === "3d_cartoon"
+      jobVrm === "2d_frames" || jobVrm === "3d_cartoon" || jobVrm === "chupchaap-2d"
         ? jobVrm
         : job.channel_id === "deadlock" || job.channel_id === "chitraverse"
           ? "2d_frames"
           : "3d_cartoon",
     );
+    setChupCaptionStyle(job.options?.caption_style || "punch_pills");
     setJobFrames([]);
     setBedName("");
     setFrameBust(Date.now());
@@ -1655,6 +1680,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       script: scenes.length > 0 ? { title: scriptTitle || topic, thumbnail_text: thumbnailText, scenes } : undefined,
       notes,
       caption_config: caption,
+      caption_style: chupCaptionStyle,
       run: false,
     });
     setStudioJobId(job.id);
@@ -1680,6 +1706,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       script: scenes.length > 0 ? { title: scriptTitle || topic || fallbackTitle, thumbnail_text: thumbnailText, scenes } : undefined,
       notes,
       caption_config: caption,
+      caption_style: chupCaptionStyle,
       run: false,
     });
     setStudioJobId(job.id);
@@ -2332,7 +2359,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     setOfficeMoodBusy(true);
     try {
       const res = await api.saveBlueprint(jid, nextBp);
-      setBlueprint(res.blueprint || nextBp);
+      setBlueprint(withShotList(res.blueprint) || nextBp);
       setBlueprintDirty(false);
       onRefreshJobs?.();
       notify(`Office mood set to ${next === "evening" ? "Evening (lamp-lit)" : "Day (sunlit)"}.`, "ok");
@@ -2363,6 +2390,8 @@ export const StudioWorkspace: React.FC<Props> = ({
         director_score: directorScore,
         // MP3: carry the chosen office mood through the re-direct.
         office_mood: officeMood,
+        // ChupChaap 2D: bottom caption style (persisted server-side per job).
+        caption_style: chupCaptionStyle,
       });
       if (res.catalog) setCatalog(res.catalog);
       setOfficeMood(
@@ -2370,7 +2399,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           ? res.blueprint.office_mood
           : officeMood,
       );
-      setBlueprint(res.blueprint);
+      setBlueprint(withShotList(res.blueprint));
       if (res.blueprint?.director_score) {
         setDirectorScore({ ...DEFAULT_SCORE, ...res.blueprint.director_score });
         setScoreDirty(false);
@@ -2684,7 +2713,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (!jid) return;
     try {
       const res = await api.saveBlueprint(jid, nextBp);
-      setBlueprint(res.blueprint || nextBp);
+      setBlueprint(withShotList(res.blueprint) || nextBp);
       setBlueprintDirty(false);
       onRefreshJobs?.();
     } catch (e) {
@@ -2807,7 +2836,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     try {
       const res = await api.saveBlueprint(jid, nextBp);
-      setBlueprint(res.blueprint || nextBp);
+      setBlueprint(withShotList(res.blueprint) || nextBp);
       setBlueprintDirty(false);
       notify(`Shot timing saved (${startSec.toFixed(1)}s–${endSec.toFixed(1)}s).`, "ok");
       onRefreshJobs?.();
@@ -2915,8 +2944,9 @@ export const StudioWorkspace: React.FC<Props> = ({
         visual_render_mode: visualRenderMode,
         strict_gpu: showRemoteGpu ? strictGpu : undefined,
         caption_config: caption,
+        caption_style: chupCaptionStyle,
       });
-      if (res.blueprint) setBlueprint(res.blueprint);
+      if (res.blueprint) setBlueprint(withShotList(res.blueprint));
       setBlueprintDirty(false);
       setVideoBust(Date.now());
       markJobAlerted(`${jid}:done`);
@@ -2960,6 +2990,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         aspect_ratio: aspectRatio,
         visual_render_mode: visualRenderMode,
         caption_config: caption,
+        caption_style: chupCaptionStyle,
       });
       void refreshFarm();
       notify(`Queued on ${res.item.worker_id} — keep working, watch it in the Render Farm.`, "ok");
@@ -2992,6 +3023,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         visual_render_mode: visualRenderMode,
         strict_gpu: showRemoteGpu ? strictGpu : undefined,
         caption_config: caption,
+        caption_style: chupCaptionStyle,
         use_remote: useRemote,
         lane: useRemote === true ? "colab" : useRemote === false ? "local" : undefined,
         episode_title: scriptTitle || topic || undefined,
@@ -3003,7 +3035,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       setBlueprintDirty(false);
       onRefreshJobs?.();
       notify(
-        `Queued ${is2dMode ? "2D" : "3D"} render (${item?.lane === "colab" ? "T4" : "LOCAL"}) — switch jobs freely, it renders in the background.`,
+        `Queued ${isChupchaapMode ? "ChupChaap 2D" : is2dMode ? "2D" : "3D"} render (${item?.lane === "colab" ? "T4" : "LOCAL"}) — switch jobs freely, it renders in the background.`,
         "ok",
       );
       void refreshRenderQueue();
@@ -3408,6 +3440,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           script: payloadScript,
           notes,
           caption_config: caption,
+          caption_style: chupCaptionStyle,
         });
         onLaunched(job);
         notify(`Running all 5 layers for "${job.title}" (${quality.toUpperCase()}).`, "ok");
@@ -3429,6 +3462,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           script: payloadScript,
           notes,
           caption_config: caption,
+          caption_style: chupCaptionStyle,
           run: true,
         });
         setStudioJobId(job.id);
@@ -5036,7 +5070,13 @@ export const StudioWorkspace: React.FC<Props> = ({
                     onClick={handleDirectBlueprint}
                     disabled={busyAction !== "" || isRunning || scenes.length === 0}
                   >
-                    {busyAction === "direct" ? <Spinner /> : is2dMode ? "Direct 2D Blueprint" : "Direct 3D Blueprint"}
+                    {busyAction === "direct"
+                      ? <Spinner />
+                      : isChupchaapMode
+                        ? "Direct ChupChaap Beats"
+                        : is2dMode
+                          ? "Direct 2D Blueprint"
+                          : "Direct 3D Blueprint"}
                   </Btn>
                 </div>
               }
@@ -5044,17 +5084,52 @@ export const StudioWorkspace: React.FC<Props> = ({
               <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
                 <div className="row" style={{ flexWrap: "wrap", gap: 6, alignItems: "center" }}>
                   <div className="toggle" role="group" aria-label="Visual mode">
-                    <button type="button" className={!is2dMode ? "active" : ""} onClick={() => setVisualRenderMode("3d_cartoon")} aria-pressed={!is2dMode}>
+                    <button
+                      type="button"
+                      className={!is2dMode && !isChupchaapMode ? "active" : ""}
+                      onClick={() => setVisualRenderMode("3d_cartoon")}
+                      aria-pressed={!is2dMode && !isChupchaapMode}
+                    >
                       3D Cartoon
                     </button>
                     <button type="button" className={is2dMode ? "active" : ""} onClick={() => setVisualRenderMode("2d_frames")} aria-pressed={is2dMode}>
                       2D Frames
                     </button>
+                    <button
+                      type="button"
+                      className={isChupchaapMode ? "active" : ""}
+                      onClick={() => setVisualRenderMode("chupchaap-2d")}
+                      aria-pressed={isChupchaapMode}
+                      title="100%-code fast 2D beats · 2-min CPU render"
+                    >
+                      ChupChaap 2D
+                    </button>
                   </div>
+                  {isChupchaapMode && (
+                    <span className="tiny" style={{ opacity: 0.75, letterSpacing: 0.4 }}>
+                      100%-code fast 2D beats · 2-min CPU render
+                    </span>
+                  )}
+                  {isChupchaapMode && (
+                    <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      <span className="tiny" style={{ letterSpacing: 0.8 }}>CAPTION STYLE</span>
+                      {CHUP_CAPTION_STYLES.map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          className={`chip${chupCaptionStyle === st.id ? " active" : ""}`}
+                          onClick={() => setChupCaptionStyle(st.id)}
+                          aria-pressed={chupCaptionStyle === st.id}
+                        >
+                          {st.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {blueprint ? (
                     <>
-                      <Pill tone="accent">Set: {blueprint.set_id}</Pill>
-                      <Pill>{blueprint.shots.length} shots</Pill>
+                      {blueprint.set_id ? <Pill tone="accent">Set: {blueprint.set_id}</Pill> : null}
+                      <Pill>{blueprint.shots?.length ? `${blueprint.shots.length} shots` : "beat blueprint"}</Pill>
                       <Pill>{fmtTime(blueprint.total_frames / Math.max(1, blueprint.fps || 30))}</Pill>
                       {blueprintDirty && <Pill tone="warn">Edited</Pill>}
                     </>

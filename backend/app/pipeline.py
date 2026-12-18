@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from .core.config import ACTIVE_CHANNEL_CTX, DEFAULT_CHANNEL
-from .core.jobs import job_store, job_visual_render_mode
+from .core.jobs import CHUPCHAAP_2D_MODE, job_store, job_visual_render_mode
 from .core.media import probe
+from .engines.chupchaap_2d import blueprint as chupchaap_blueprint
+from .engines.chupchaap_2d import renderer as chupchaap_renderer
 from .engines.remotion_3d import director, qa
 from .engines.remotion_3d import renderer as remotion_renderer
 from .engines.remotion_3d.schema import lint_and_repair_storyboard, normalize_episode_aspect_ratio, validate_blueprint
@@ -156,30 +158,75 @@ def run_pipeline(job: dict[str, Any]) -> None:
         # Layer 3: Visuals / Remotion 3D (Draft 0.5x or Final HD 1.0x)
         job["layers"]["visuals"]["status"] = "running"
         job["layers"]["visuals"]["quality"] = quality
+        vrm = job_visual_render_mode(job)
         _update(
             stage=f"Layer 3 · Directing & Rendering 3D ({quality.upper()}, {render_mode})",
             progress=LAYER3_START,
         )
-        vis = remotion_renderer.render_episode(
-            script=script,
-            words=vo["words"],
-            voiceovers=vo["voiceovers"],
-            job_dir=jdir,
-            aspect=aspect,
-            skill_ids=skill_ids,
-            render_mode=render_mode,
-            quality=quality,
-            master_wav=vo["master_wav"],
-            on_progress=lambda f: _update(progress=LAYER3_START + LAYER3_SPAN * f),
-            on_stage=lambda s: _update(stage=f"Layer 3 - {s}"),
-            caption_config=o.get("caption_config") or None,
-            snap_to_beat=bool(o.get("snap_to_beat", False)),
-            add_sfx=bool(o.get("procedural_sfx", True)),
-            bgm_path=str(o.get("bgm_path") or ""),
-            strict_gpu=o.get("strict_gpu"),
-            aspect_ratio=aspect,
-            visual_render_mode=job_visual_render_mode(job),
-        )
+        if vrm == CHUPCHAAP_2D_MODE:
+            # ChupChaap 2D fast-beat engine: beat blueprint + SFX bed + fast-CPU render.
+            caption_style = chupchaap_blueprint.normalize_caption_style(o.get("caption_style"))
+            o["caption_style"] = caption_style
+            master_wav = str(vo.get("master_wav") or "")
+            existing = job.get("blueprint") if isinstance(job.get("blueprint"), dict) else {}
+            if existing.get("schema_version") == "chupchaap_2d/v1":
+                blueprint = existing
+            elif (jdir / chupchaap_renderer.CHUPCHAAP_EPISODE_FILE).is_file():
+                blueprint = json.loads(
+                    (jdir / chupchaap_renderer.CHUPCHAAP_EPISODE_FILE).read_text(encoding="utf-8")
+                )
+            else:
+                voice_dur = float(probe(master_wav).get("duration") or 0.0) if master_wav and Path(master_wav).is_file() else 0.0
+                blueprint = chupchaap_blueprint.build_chupchaap_blueprint(
+                    script=script,
+                    words=vo["words"],
+                    total_duration=voice_dur,
+                    job_dir=jdir,
+                    aspect=aspect,
+                    fps=30,
+                    episode_id=job["id"],
+                    channel=channel_id,
+                    law_title=chupchaap_blueprint.derive_law_title(str(o.get("topic") or script.get("title") or "")),
+                    title=str(script.get("title") or job.get("title") or ""),
+                    caption_style=caption_style,
+                )
+            bp_errors = chupchaap_blueprint.validate_chupchaap_blueprint(blueprint)
+            if bp_errors:
+                raise RuntimeError("Invalid chupchaap_2d/v1 blueprint:\n- " + "\n- ".join(bp_errors[:12]))
+            _update(stage=f"Layer 3 · Rendering ChupChaap 2D ({quality.upper()}, {render_mode})")
+            vis = chupchaap_renderer.render_chupchaap_episode(
+                blueprint=blueprint,
+                words=vo["words"],
+                job_dir=jdir,
+                master_wav=master_wav,
+                render_mode=render_mode,
+                quality=quality,
+                caption_style=caption_style,
+                on_progress=lambda f: _update(progress=LAYER3_START + LAYER3_SPAN * f),
+                on_stage=lambda s: _update(stage=f"Layer 3 - {s}"),
+                strict_gpu=o.get("strict_gpu"),
+            )
+        else:
+            vis = remotion_renderer.render_episode(
+                script=script,
+                words=vo["words"],
+                voiceovers=vo["voiceovers"],
+                job_dir=jdir,
+                aspect=aspect,
+                skill_ids=skill_ids,
+                render_mode=render_mode,
+                quality=quality,
+                master_wav=vo["master_wav"],
+                on_progress=lambda f: _update(progress=LAYER3_START + LAYER3_SPAN * f),
+                on_stage=lambda s: _update(stage=f"Layer 3 - {s}"),
+                caption_config=o.get("caption_config") or None,
+                snap_to_beat=bool(o.get("snap_to_beat", False)),
+                add_sfx=bool(o.get("procedural_sfx", True)),
+                bgm_path=str(o.get("bgm_path") or ""),
+                strict_gpu=o.get("strict_gpu"),
+                aspect_ratio=aspect,
+                visual_render_mode=vrm,
+            )
         final_mp4 = Path(vis["final_mp4"])
         qa_report = qa.check_rendered_animation(
             final_mp4, vis["blueprint"], voice_wav=_qa_voice_wav(jdir, str(vo.get("master_wav") or "")),

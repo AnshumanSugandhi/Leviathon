@@ -1,0 +1,21 @@
+{
+  "name": "leviathon-chupchaap-2d",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fast-paced 100%-code 2D Remotion engine for ChupChaap Shorts: 1.5-3.0s beat blueprint, camera shifts, callout tags, speech bubbles, prop macro close-ups and info cards. Pure SVG + HTML/CSS — zero Three.js/WebGL, zero blur/drop-shadow filters for fast Colab CPU renders.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "validate": "node scripts/validate_blueprint.mjs",
+    "make-sfx": "node scripts/make_sfx_track.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "typescript": "^5.6.3"
+  }
+}

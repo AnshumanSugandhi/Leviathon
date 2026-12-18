@@ -1,6 +1,8 @@
 export type ChannelId = "chupchaap" | "deadlock" | "chitraverse" | "clipper";
 /** Visual render mode (distinct from the worker `render_mode`: auto/local/kaggle/colab). */
-export type VisualRenderMode = "3d_cartoon" | "2d_frames";
+export type VisualRenderMode = "3d_cartoon" | "2d_frames" | "chupchaap-2d";
+/** ChupChaap 2D bottom-caption style (engine `captionStyle` prop). */
+export type ChupCaptionStyle = "punch_pills" | "karaoke_gold" | "comic_minimal" | "none";
 export type ActiveChannel = "all" | ChannelId;
 
 export interface ChannelKeyStatus {
@@ -425,7 +427,7 @@ export interface VisualAssetCatalog {
 export interface EpisodeBlueprint {
   title: string;
   set_id: string;
-  /** Visual mode ("3d_cartoon" | "2d_frames"); 2d_frames renders via Deadlock2DShort. */
+  /** Visual mode ("3d_cartoon" | "2d_frames" | "chupchaap-2d"); chupchaap-2d renders via ChupChaap2DShort. */
   visual_render_mode?: string;
   /** Legacy style ID retained for backwards compatibility. */
   style?: string;
@@ -843,7 +845,7 @@ export interface InstagramQueueItem {
 export interface StudioJob {
   id: string;
   channel_id?: ChannelId;
-  /** Visual mode ("3d_cartoon" | "2d_frames") mirrored from options.visual_render_mode. */
+  /** Visual mode ("3d_cartoon" | "2d_frames" | "chupchaap-2d") mirrored from options.visual_render_mode. */
   render_mode?: string;
   title: string;
   status: "queued" | "running" | "done" | "error" | "draft" | "published";
@@ -873,6 +875,8 @@ export interface StudioJob {
     /** MP3: persisted office Day/Evening dressing for this job. */
     office_mood?: OfficeMood;
     caption_config?: Partial<CaptionConfig>;
+    /** ChupChaap 2D: persisted bottom caption style for this job. */
+    caption_style?: ChupCaptionStyle;
   };
   script?: ScriptData | null;
   blueprint?: EpisodeBlueprint | null;
@@ -1063,6 +1067,8 @@ export interface FxConfig {
 /** Layer 03 caption studio choice carried on job create / run / Layer 3 render calls. */
 export interface CaptionStudioPayload {
   caption_config?: Partial<CaptionConfig>;
+  /** ChupChaap 2D only: bottom caption style (punch_pills | karaoke_gold | comic_minimal | none). */
+  caption_style?: ChupCaptionStyle;
 }
 
 export interface Annotation {
@@ -1238,6 +1244,8 @@ export interface RenderQueueEnqueuePayload {
   composition_id?: string;
   episode_title?: string;
   caption_config?: Partial<CaptionConfig>;
+  /** ChupChaap 2D: bottom caption style for queued renders. */
+  caption_style?: ChupCaptionStyle;
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1476,10 +1484,13 @@ export const api = {
       blueprint: EpisodeBlueprint;
       visual_render_mode?: string;
       shots: BlueprintShot[];
-      set_id: string;
+      set_id: string | null;
       total_frames: number;
       meta: Record<string, unknown>;
       catalog?: AssetCatalog;
+      /** ChupChaap 2D: fast-beat timeline + resolved caption style. */
+      beats?: unknown[];
+      caption_style?: ChupCaptionStyle;
     }>(`/api/jobs/${jobId}/layer3-direct`, jsonInit(payload)),
   layer3Render: (
     jobId: string,
@@ -1496,6 +1507,8 @@ export const api = {
       status: string;
       blueprint?: EpisodeBlueprint;
       video_url: string;
+      /** ChupChaap 2D: resolved bottom caption style. */
+      caption_style?: ChupCaptionStyle;
     }>(`/api/jobs/${jobId}/layer3-render`, jsonInit(payload)),
   enqueueRenderQueue: (payload: RenderQueueEnqueuePayload) =>
     req<{ ok: boolean; item: RenderQueueItem }>("/api/studio/render-queue", jsonInit(payload)),
@@ -1676,6 +1689,8 @@ export const api = {
     aspect_ratio?: string;
     visual_render_mode?: VisualRenderMode;
     caption_config?: Partial<CaptionConfig>;
+    /** ChupChaap 2D: bottom caption style for farm renders. */
+    caption_style?: ChupCaptionStyle;
   }) => req<{ ok: boolean; item: FarmQueueItem }>("/api/studio/farm/enqueue", jsonInit(payload)),
   deleteFarmQueueItem: (queueId: string) =>
     req<{ ok: boolean; queue_id: string; status: string; item?: FarmQueueItem | null }>(

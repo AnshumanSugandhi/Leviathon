@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     data_dir: Path = REPO_ROOT / "data"
     repo_skills_dir: Path = REPO_ROOT / "skills"
     remotion_dir: Path = REPO_ROOT / "engines" / "remotion-3d"
+    chupchaap_dir: Path = REPO_ROOT / "engines" / "chupchaap-2d"
 
     # AI Provider keys (5-Layer Smart Model Router)
     groq_api_key: str = ""

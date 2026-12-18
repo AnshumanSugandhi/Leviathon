@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ...core.config import settings
-from ...core.jobs import normalize_visual_render_mode
+from ...core.jobs import CHUPCHAAP_2D_MODE, normalize_visual_render_mode
 from ...core.media import (
     detect_music_beats,
     probe,
@@ -69,6 +69,7 @@ DEFAULT_FX_CONFIG: dict[str, Any] = {
 
 COMPOSITION_3D = "Cartoon3DShort"
 COMPOSITION_2D = "Deadlock2DShort"
+COMPOSITION_CHUPCHAAP_2D = "ChupChaap2DShort"
 FRAME_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 BED_AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".ogg", ".flac")
 BED_VOLUME_DB = -18
@@ -82,7 +83,10 @@ def composition_for_visual_mode(visual_render_mode: Any = None, blueprint: dict[
     candidate = visual_render_mode
     if candidate is None and isinstance(blueprint, dict):
         candidate = blueprint.get("visual_render_mode") or blueprint.get("visualRenderMode")
-    return COMPOSITION_2D if normalize_visual_render_mode(candidate) == "2d_frames" else COMPOSITION_3D
+    mode = normalize_visual_render_mode(candidate)
+    if mode == CHUPCHAAP_2D_MODE:
+        return COMPOSITION_CHUPCHAAP_2D
+    return COMPOSITION_2D if mode == "2d_frames" else COMPOSITION_3D
 
 
 def _natural_frame_key(name: str) -> tuple[tuple[int, int, str], ...]:
