@@ -58,24 +58,33 @@ function hasAccessory(list: string[] | undefined, name: string): boolean {
   return list.some((a) => String(a).toLowerCase().includes(name));
 }
 
-/** Map global time to a deterministic 0..1 mouth-open envelope inside word windows. */
+/**
+ * Map global time to a deterministic 0..1 mouth-open envelope inside word
+ * windows. A small pad (default 1 frame @ 30fps) widens each window so fast
+ * Whisper words still visibly open the mouth instead of flashing shut.
+ */
 export function evaluateSpeechEnvelope(
   words: WordTiming[] | undefined,
   timeSec: number,
-  seedPhase: number
+  seedPhase: number,
+  padSec: number = 1 / 30
 ): { active: boolean; level: number; word: string; local: number } {
   if (!words || words.length === 0) return { active: false, level: 0, word: "", local: 0 };
-  const active = words.find((w) => timeSec >= w.s && timeSec <= w.e);
+  const pad = Math.max(0, padSec);
+  const active = words.find((w) => timeSec >= w.s - pad && timeSec <= w.e + pad);
   if (!active) return { active: false, level: 0, word: "", local: 0 };
-  const dur = Math.max(0.08, active.e - active.s);
-  const local = Math.max(0, Math.min(1, (timeSec - active.s) / dur));
+  const winStart = active.s - pad;
+  const winEnd = active.e + pad;
+  const dur = Math.max(0.08, winEnd - winStart);
+  const local = Math.max(0, Math.min(1, (timeSec - winStart) / dur));
   const letters = String(active.w || "").replace(/[^A-Za-z0-9]/g, "").length;
   const syllables = Math.max(1, Math.min(4, Math.round(letters / 3) || 1));
   const wave = Math.abs(Math.sin(Math.PI * syllables * local + seedPhase * Math.PI));
-  const attack = Math.min(1, local / 0.14);
-  const release = Math.min(1, (1 - local) / 0.16);
-  const edge = Math.max(0, Math.min(1, Math.min(attack, release)));
-  const level = Math.max(0.18, Math.min(1, 0.22 + wave * 0.78)) * edge;
+  // Fast words: keep a healthy floor so the mouth never reads as closed mid-word.
+  const attack = Math.min(1, local / 0.06);
+  const release = Math.min(1, (1 - local) / 0.08);
+  const edge = Math.max(0.35, Math.min(attack, release));
+  const level = Math.max(0.32, Math.min(1, 0.48 + wave * 0.52)) * edge;
   return { active: true, level, word: String(active.w || ""), local };
 }
 
@@ -163,12 +172,12 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   const outfitStyle = String(cast?.outfit_style || "kurta").toLowerCase();
   const hairStyle = String(cast?.hair_style || "short").toLowerCase();
 
-  const canTalk = Boolean(actor.talk);
+  const canTalk = Boolean(actor.speaking !== undefined ? actor.speaking : actor.talk);
   const handProp = resolveHandProp(actor.prop);
   const hasWordSync = Array.isArray(words) && words.length > 0;
   const nowSec = typeof time === "number" ? time : frame / safeFps;
   const speech = hasWordSync
-    ? evaluateSpeechEnvelope(words, nowSec, seedPhase)
+    ? evaluateSpeechEnvelope(words, nowSec, seedPhase, 1 / safeFps)
     : { active: false, level: 0, word: "", local: 0 };
   const isSpeaking = canTalk && (hasWordSync ? speech.active : true);
   const mouthShape = mouthShapeForWord(speech.word, speech.local);
@@ -242,7 +251,7 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
   const blinking = blinkPhase < 4 && tokens.eyeShape !== "arc_smile";
 
   const flap = hasWordSync ? (isSpeaking ? speech.level : 0) : canTalk ? 0.5 + 0.5 * Math.sin(t * 16.5 + seedPhase * 9.1) : 0;
-  const mouthOpening = Math.max(0, Math.min(1.2, tokens.mouthOpen + flap * 0.55));
+  const mouthOpening = Math.max(0, Math.min(1.2, tokens.mouthOpen + (isSpeaking ? 0 : flap * 0.55)));
 
   const headGroupTransform = `translate(${lean.toFixed(2)} ${bob.toFixed(2)}) rotate(${headTilt.toFixed(2)} 210 255) translate(210 255) scale(1.16) translate(-210 -255)`;
 
@@ -312,16 +321,45 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
 
   const renderMouth = () => {
     const my = 324;
-    if (isSpeaking && flap > 0.18 && tokens.mouth !== "o_gasp" && tokens.mouth !== "open_smile") {
-      if (mouthShape === "closed") {
-        return <line x1={190} y1={my + 2} x2={230} y2={my + 2} stroke={INK} strokeWidth={10} strokeLinecap="round" />;
-      }
-      const ry = mouthShape === "wide" ? 5 + 6 * flap : mouthShape === "tall" ? 7 + 15 * flap : 6 + 11 * flap;
-      const rx = mouthShape === "wide" ? 24 + 6 * flap : mouthShape === "tall" ? 13 + 3 * flap : 15 + 3 * flap;
+    // Speaking: ALWAYS override expression mouth while word windows are active
+    // (never stuck on a closed smile). Cycles crisp open / mid / wide shapes
+    // synced to the word cadence + syllable level.
+    if (isSpeaking) {
+      const cycle = Math.floor(speech.local * 3 + seedPhase * 3) % 3;
+      const shape =
+        mouthShape === "closed"
+          ? cycle === 2
+            ? "wide"
+            : "mid"
+          : mouthShape === "tall"
+            ? cycle === 1
+              ? "wide"
+              : "open"
+            : mouthShape === "wide"
+              ? cycle === 1
+                ? "open"
+                : "wide"
+              : cycle === 0
+                ? "open"
+                : "mid";
+      const lv = Math.max(0.35, Math.min(1, speech.level));
+      const rx = shape === "open" ? 16 + 5 * lv : shape === "mid" ? 20 + 5 * lv : 26 + 6 * lv;
+      const ry = shape === "open" ? 11 + 16 * lv : shape === "mid" ? 7 + 10 * lv : 5 + 6 * lv;
       return (
         <g>
           <ellipse cx={210} cy={my + 2} rx={rx} ry={ry} fill="#3A1620" stroke={INK} strokeWidth={8} />
-          <path d={`M ${210 - rx * 0.72} ${my - ry * 0.55} Q 210 ${my - ry * 0.2} ${210 + rx * 0.72} ${my - ry * 0.55}`} stroke="#F4E4C1" strokeWidth={4} fill="none" />
+          {/* Upper teeth hint */}
+          <path
+            d={`M ${210 - rx * 0.72} ${my + 2 - ry * 0.62} Q 210 ${my + 2 - ry * 0.3} ${210 + rx * 0.72} ${my + 2 - ry * 0.62}`}
+            stroke="#F4E4C1"
+            strokeWidth={4}
+            fill="none"
+            strokeLinecap="round"
+          />
+          {/* Tongue tip for tall/wide open shapes */}
+          {shape !== "mid" && (
+            <ellipse cx={210} cy={my + 2 + ry * 0.52} rx={rx * 0.5} ry={Math.max(2.5, ry * 0.3)} fill="#C4586A" opacity={0.9} />
+          )}
         </g>
       );
     }
@@ -440,6 +478,29 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
         </g>
       );
     }
+    // Silver-streaked combed hair (Client): neat executive sweep with crisp
+    // salt-and-pepper strands and a clean side part.
+    if (hairStyle === "combed_silver") {
+      return (
+        <g>
+          <path
+            d="M 88 234 Q 92 124 210 114 Q 328 124 332 234 Q 284 174 214 178 Q 146 182 88 234 Z"
+            fill={hairColor}
+            stroke={INK}
+            strokeWidth={10}
+            strokeLinejoin="round"
+          />
+          {/* Silver streaks combed back from the part */}
+          <g stroke="#D5DAE2" strokeWidth={6} strokeLinecap="round" fill="none" opacity={0.88}>
+            <path d="M 148 146 Q 206 128 268 150" />
+            <path d="M 138 170 Q 204 148 278 172" />
+            <path d="M 126 196 Q 190 170 286 196" />
+            <path d="M 162 128 Q 214 116 260 132" />
+          </g>
+          <path d="M 156 128 Q 150 162 148 190" stroke={INK} strokeWidth={6} strokeLinecap="round" fill="none" />
+        </g>
+      );
+    }
     return (
       <path
         d="M 88 230 Q 92 122 210 112 Q 328 122 332 230 Q 282 166 210 170 Q 138 166 88 230 Z"
@@ -474,6 +535,34 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
           {/* Double-breasted buttons */}
           {[540, 578].map((by, i) => (
             <circle key={i} cx={196} cy={by} r={5} fill="#D9A86A" stroke={INK} strokeWidth={3} />
+          ))}
+        </g>
+      );
+    }
+    // Client: slate-grey tailored blazer, pale-blue shirt, teal tie, crisp
+    // notched lapels + silver buttons (distinct senior-client silhouette).
+    if (outfitStyle === "client_suit") {
+      return (
+        <g>
+          {/* Pale-blue shirt V */}
+          <path d="M 180 406 L 210 460 L 240 406 L 228 394 L 210 418 L 192 394 Z" fill="#DCE8F2" stroke={INK} strokeWidth={6} strokeLinejoin="round" />
+          {/* Teal necktie: knot + blade */}
+          <path d="M 201 446 L 219 446 L 214 466 L 206 466 Z" fill="#1F7A7A" stroke={INK} strokeWidth={5} strokeLinejoin="round" />
+          <path d="M 206 466 L 214 466 L 220 552 L 210 570 L 200 552 Z" fill="#1F7A7A" stroke={INK} strokeWidth={5} strokeLinejoin="round" />
+          <line x1="207" y1="482" x2="214" y2="524" stroke="#7FD6D6" strokeWidth="4" strokeLinecap="round" opacity={0.8} />
+          {/* Sharp notched lapels */}
+          <path d="M 174 406 L 210 462 L 196 482 L 158 430 Z" fill={hexToRgba("#0F1620", 0.32)} stroke={INK} strokeWidth={6} strokeLinejoin="round" />
+          <path d="M 246 406 L 210 462 L 224 482 L 262 430 Z" fill={hexToRgba("#0F1620", 0.32)} stroke={INK} strokeWidth={6} strokeLinejoin="round" />
+          {/* Tailored shoulder seams */}
+          <line x1={148} y1={432} x2={172} y2={416} stroke={hexToRgba(INK, 0.45)} strokeWidth={5} strokeLinecap="round" />
+          <line x1={272} y1={432} x2={248} y2={416} stroke={hexToRgba(INK, 0.45)} strokeWidth={5} strokeLinecap="round" />
+          {/* Pale pocket square */}
+          <rect x={240} y={490} width={32} height={20} rx={4} fill="#DCE8F2" stroke={INK} strokeWidth={5} />
+          <line x1="246" y1="492" x2="252" y2="484" stroke="#1F7A7A" strokeWidth="4" strokeLinecap="round" />
+          <line x1="258" y1="492" x2="264" y2="484" stroke="#1F7A7A" strokeWidth="4" strokeLinecap="round" />
+          {/* Silver buttons */}
+          {[544, 584].map((by, i) => (
+            <circle key={i} cx={196} cy={by} r={5} fill="#D5DAE2" stroke={INK} strokeWidth={3} />
           ))}
         </g>
       );
@@ -623,6 +712,76 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
         </g>
       );
     }
+    if (p === "thick_file") {
+      return (
+        <g transform={`translate(${hx} ${hy}) rotate(${tilt}) translate(-84 -160)`}>
+          {/* Back cover + paper block edge (reads thick, not a slip) */}
+          <rect x="8" y="-14" width="160" height="204" rx="10" fill="#A9773F" stroke={INK} strokeWidth={8} />
+          <rect x="18" y="-8" width="142" height="194" rx="4" fill="#FFFDF7" stroke={INK} strokeWidth={5} />
+          {/* Kraft/manila front cover */}
+          <rect x="0" y="0" width="168" height="198" rx="10" fill="#D8A45C" stroke={INK} strokeWidth={9} />
+          {/* Folder tab */}
+          <path d="M 2 14 L 52 14 L 66 32 L 2 32 Z" fill="#D8A45C" stroke={INK} strokeWidth={7} strokeLinejoin="round" />
+          {/* Label plate */}
+          <rect x="22" y="42" width="124" height="68" rx="7" fill="#FFFDF7" stroke={INK} strokeWidth={6} />
+          <g transform={`translate(84 78) scale(${facingLeft ? -1 : 1} 1)`}>
+            <text x="0" y="17" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="48" fill="#B9472F" letterSpacing="2">
+              2 WKS
+            </text>
+          </g>
+          <line x1="26" y1="132" x2="142" y2="132" stroke={INK} strokeWidth={6} strokeLinecap="round" opacity="0.65" />
+          <line x1="26" y1="154" x2="118" y2="154" stroke={INK} strokeWidth={6} strokeLinecap="round" opacity="0.5" />
+          <rect x="26" y="168" width="46" height="12" rx="6" fill="#B9472F" />
+        </g>
+      );
+    }
+    if (p === "single_page") {
+      return (
+        <g transform={`translate(${hx} ${hy}) rotate(${tilt}) translate(-36 -116)`}>
+          <rect x="0" y="0" width="76" height="122" rx="6" fill="#FFFDF7" stroke={INK} strokeWidth={8} />
+          {/* Folded corner */}
+          <path d="M 52 0 L 76 24 L 52 24 Z" fill="#E8D9C0" stroke={INK} strokeWidth={5} strokeLinejoin="round" />
+          {/* Golden key-idea highlight */}
+          <rect x="12" y="38" width="48" height="11" rx="5" fill="#FFD166" stroke={INK} strokeWidth={3} />
+          {[60, 76, 92].map((ly, i) => (
+            <line key={i} x1="12" y1={ly} x2={64 - i * 10} y2={ly} stroke={INK} strokeWidth={5} strokeLinecap="round" opacity="0.75" />
+          ))}
+          {/* Subtle golden highlight glints */}
+          <path d="M 82 38 l 12 -6 M 84 54 l 12 2 M 82 74 l 9 -2" stroke="#FFD166" strokeWidth={5} strokeLinecap="round" />
+        </g>
+      );
+    }
+    if (p === "tablet_demo") {
+      return (
+        <g transform={`translate(${hx} ${hy}) rotate(${tilt + 4}) translate(-84 -124)`}>
+          {/* Sleek dark tablet frame */}
+          <rect x="0" y="0" width="168" height="122" rx="15" fill="#1B2430" stroke={INK} strokeWidth={9} />
+          <rect x="12" y="12" width="144" height="98" rx="8" fill="#0C1B16" stroke="#2E7D4F" strokeWidth="5" />
+          {/* Green live dot + mini chart */}
+          <circle cx="30" cy="30" r="6" fill="#5CE09A" />
+          <rect x="26" y="78" width="16" height="22" rx="2" fill="#2E7D4F" />
+          <rect x="50" y="66" width="16" height="34" rx="2" fill="#3FA66A" />
+          <rect x="74" y="52" width="16" height="48" rx="2" fill="#5CE09A" />
+          <polyline points="30,66 58,54 86,38 132,26" fill="none" stroke="#5CE09A" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Home button hint */}
+          <circle cx="84" cy="116" r="3" fill="#8A95A3" />
+        </g>
+      );
+    }
+    if (p === "signed_contract") {
+      return (
+        <g transform={`translate(${hx} ${hy}) rotate(${tilt}) translate(-80 -136)`}>
+          {/* Dark leather contract folder */}
+          <rect x="0" y="0" width="160" height="132" rx="10" fill="#3B1E28" stroke={INK} strokeWidth={9} />
+          <rect x="9" y="9" width="142" height="114" rx="6" fill="none" stroke="#D9A86A" strokeWidth="4" />
+          {/* Gold seal (symmetric crest, flip-safe) */}
+          <circle cx="80" cy="62" r="25" fill="#D9A86A" stroke={INK} strokeWidth={5} />
+          <polygon points="80,45 87,60 103,62 88,68 80,84 72,68 57,62 73,60" fill="#FFF3C4" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+          {/* Ribbon tails */}
+          <path d="M 70 86 L 62 116 L 80 106 L 98 116 L 90 86" fill="#B9472F" stroke={INK} strokeWidth="4" strokeLinejoin="round" />
+        </g>
+      );
+    }
     // Generic paper (resignation etc.): plain lines, NO percentage label.
     return (
       <g transform={`translate(${hx} ${hy}) rotate(${tilt}) translate(-42 -104)`}>
@@ -765,13 +924,41 @@ export const CharacterRig: React.FC<CharacterRigProps> = ({
             />
           )}
 
+          {/* Clean trimmed salt-and-pepper beard (Client) */}
+          {hasAccessory(accessories, "beard") && (
+            <g>
+              <path
+                d="M 124 294 Q 138 362 210 374 Q 282 362 296 294 Q 286 330 262 340 Q 244 348 210 348 Q 176 348 158 340 Q 134 330 124 294 Z"
+                fill={hexToRgba(hairColor, 0.86)}
+                stroke={INK}
+                strokeWidth={5}
+                strokeLinejoin="round"
+              />
+              <path
+                d="M 170 306 Q 210 294 250 306 Q 232 316 210 311 Q 188 316 170 306 Z"
+                fill={hexToRgba(hairColor, 0.82)}
+                stroke={INK}
+                strokeWidth={4}
+                strokeLinejoin="round"
+              />
+              {/* Silver streaks in the beard */}
+              <g stroke="#D5DAE2" strokeWidth={4} strokeLinecap="round" opacity={0.75} fill="none">
+                <path d="M 154 334 Q 178 350 204 352" />
+                <path d="M 216 352 Q 244 350 266 334" />
+                <path d="M 140 314 Q 150 334 166 344" />
+                <path d="M 280 314 Q 270 334 254 344" />
+                <path d="M 190 306 Q 210 300 230 306" />
+              </g>
+            </g>
+          )}
+
           {renderMouth()}
 
-          {/* Sharp rectangular glasses (Kabir) */}
+          {/* Sharp rectangular glasses (Kabir + Client) */}
           {hasAccessory(accessories, "glasses") && (
             <g fill={hexToRgba("#FFFFFF", 0.14)} stroke={INK} strokeWidth={8}>
-              <rect x={130} y={224} width={72} height={52} rx={6} />
-              <rect x={218} y={224} width={72} height={52} rx={6} />
+              <rect x={130} y={224} width={72} height={52} rx={3} />
+              <rect x={218} y={224} width={72} height={52} rx={3} />
               <line x1={202} y1={244} x2={218} y2={244} strokeWidth={7} />
               <line x1={130} y1={238} x2={112} y2={232} strokeWidth={6} strokeLinecap="round" />
               <line x1={290} y1={238} x2={308} y2={232} strokeWidth={6} strokeLinecap="round" />

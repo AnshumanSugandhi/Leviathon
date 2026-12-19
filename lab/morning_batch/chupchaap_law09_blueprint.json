@@ -59,6 +59,23 @@
       "skin_color": "#E3A35D",
       "voice_id": "",
       "scale": 1.0
+    },
+    {
+      "id": "client",
+      "name": "Client",
+      "role": "client",
+      "outfit_style": "client_suit",
+      "outfit_color": "#4A5568",
+      "accent_color": "#1F7A7A",
+      "hair_style": "combed_silver",
+      "hair_color": "#2A2D36",
+      "accessories": [
+        "glasses",
+        "beard"
+      ],
+      "skin_color": "#C98950",
+      "voice_id": "",
+      "scale": 1.02
     }
   ],
   "beats": [
@@ -82,7 +99,7 @@
             "x": 0.3,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "boss"
         },
         {
@@ -94,9 +111,9 @@
             "x": 0.72,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "bunty",
-          "prop": "paper"
+          "prop": "thick_file"
         }
       ],
       "callout_tag": {
@@ -128,7 +145,7 @@
             "x": 0.3,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "boss"
         },
         {
@@ -140,9 +157,9 @@
             "x": 0.72,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "bunty",
-          "prop": "paper"
+          "prop": "thick_file"
         }
       ],
       "callout_tag": {
@@ -216,7 +233,7 @@
             "x": 0.3,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "boss"
         },
         {
@@ -228,7 +245,7 @@
             "x": 0.72,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "bunty"
         }
       ],
@@ -262,7 +279,7 @@
             "x": 0.3,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "boss"
         },
         {
@@ -274,7 +291,7 @@
             "x": 0.72,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "bunty"
         }
       ],
@@ -308,7 +325,7 @@
             "x": 0.3,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "boss"
         },
         {
@@ -320,7 +337,7 @@
             "x": 0.72,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "bunty"
         }
       ],
@@ -354,7 +371,7 @@
             "x": 0.3,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "boss"
         },
         {
@@ -366,7 +383,7 @@
             "x": 0.72,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "bunty"
         }
       ],
@@ -400,7 +417,7 @@
             "x": 0.3,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": true,
           "look_at": "boss"
         },
         {
@@ -412,7 +429,7 @@
             "x": 0.72,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "bunty"
         }
       ],
@@ -442,7 +459,7 @@
             "x": 0.26,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "boss"
         },
         {
@@ -454,7 +471,7 @@
             "x": 0.74,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "bunty"
         }
       ],
@@ -487,7 +504,7 @@
             "x": 0.3,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "boss"
         },
         {
@@ -499,7 +516,7 @@
             "x": 0.72,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": true,
           "look_at": "bunty"
         }
       ],
@@ -533,9 +550,9 @@
             "x": 0.32,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "boss",
-          "prop": "paper"
+          "prop": "single_page"
         },
         {
           "cast_id": "boss",
@@ -546,7 +563,7 @@
             "x": 0.74,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": false,
           "look_at": "bunty"
         }
       ],
@@ -567,17 +584,16 @@
       "start_sec": 29.433,
       "end_sec": 32.367,
       "kind": "prop_macro",
-      "prop_macro": "document_sheet",
+      "prop_macro": "dustbin_pull_page",
       "prop_macro_spec": {
-        "title": "1 SINGLE PAGE",
-        "badge": "KEY IDEA",
-        "caption": "DUSTBIN SE NIKALA",
-        "caption_top_pct": 84,
-        "caption_color": "#FFD166",
+        "title": "1 PAGE · KEY IDEA",
         "lines": [
           "EK PAGE · EK IDEA",
           "BAKI SAB NOISE"
-        ]
+        ],
+        "caption": "DUSTBIN SE NIKALA",
+        "caption_top_pct": 12,
+        "caption_color": "#FFD166"
       },
       "backdrop": "slate",
       "sfx": "silent"
@@ -613,32 +629,20 @@
       "start_sec": 34.467,
       "end_sec": 36.633,
       "kind": "scene",
-      "set": "boss_cabin",
-      "camera": "tight_left",
+      "set": "late_night_desk",
+      "camera": "hold",
       "actors": [
         {
           "cast_id": "bunty",
           "expression": "stern",
           "pose": "rest",
-          "facing": "right",
+          "facing": "camera",
           "anchor": {
             "x": 0.3,
             "y": 0.87
           },
-          "talk": false,
-          "look_at": "boss"
-        },
-        {
-          "cast_id": "boss",
-          "expression": "smug",
-          "pose": "rest",
-          "facing": "left",
-          "anchor": {
-            "x": 0.72,
-            "y": 0.87
-          },
-          "talk": false,
-          "look_at": "bunty"
+          "speaking": false,
+          "look_at": "camera"
         }
       ],
       "callout_tag": {
@@ -659,32 +663,20 @@
       "start_sec": 36.633,
       "end_sec": 39.133,
       "kind": "scene",
-      "set": "boss_cabin",
-      "camera": "hold",
+      "set": "late_night_desk",
+      "camera": "push_in",
       "actors": [
         {
           "cast_id": "bunty",
           "expression": "stern",
           "pose": "rest",
-          "facing": "right",
+          "facing": "camera",
           "anchor": {
             "x": 0.3,
             "y": 0.87
           },
-          "talk": false,
-          "look_at": "boss"
-        },
-        {
-          "cast_id": "boss",
-          "expression": "smug",
-          "pose": "rest",
-          "facing": "left",
-          "anchor": {
-            "x": 0.72,
-            "y": 0.87
-          },
-          "talk": false,
-          "look_at": "bunty"
+          "speaking": false,
+          "look_at": "camera"
         }
       ],
       "callout_tag": {
@@ -704,18 +696,14 @@
       "start_sec": 39.133,
       "end_sec": 41.8,
       "kind": "prop_macro",
-      "prop_macro": "document_sheet",
+      "prop_macro": "laptop_prototype",
       "prop_macro_spec": {
-        "title": "LIVE PROTOTYPE READY",
+        "title": "LIVE DEMO",
         "badge": "100% WORKING",
-        "badge_color": "#2E7D4F",
-        "highlight_color": "#2E7D4F",
-        "pen": true,
-        "caption": "WORKING PROTOTYPE",
+        "caption": "LIVE DEMO · 100% WORKING",
         "caption_top_pct": 12,
         "caption_color": "#5CE09A",
         "lines": [
-          "1 PAGE → FULL DEMO",
           "RAAT DIN · ZERO BREAK"
         ]
       },
@@ -729,33 +717,33 @@
       "start_sec": 41.8,
       "end_sec": 44.8,
       "kind": "scene",
-      "set": "boss_cabin",
+      "set": "boardroom",
+      "screen": "boss_slides_x",
       "camera": "push_in",
       "actors": [
         {
-          "cast_id": "bunty",
-          "expression": "composed",
+          "cast_id": "boss",
+          "expression": "smug",
           "pose": "rest",
           "facing": "right",
           "anchor": {
-            "x": 0.3,
+            "x": 0.34,
             "y": 0.87
           },
-          "talk": false,
-          "look_at": "boss"
+          "speaking": false,
+          "look_at": "client"
         },
         {
-          "cast_id": "boss",
-          "expression": "smug",
-          "pose": "present_prop",
+          "cast_id": "client",
+          "expression": "stern",
+          "pose": "rest",
           "facing": "left",
           "anchor": {
             "x": 0.72,
             "y": 0.87
           },
-          "talk": false,
-          "look_at": "bunty",
-          "prop": "paper"
+          "speaking": false,
+          "look_at": "boss"
         }
       ],
       "callout_tag": {
@@ -763,7 +751,8 @@
         "theme": "red",
         "variant": "pill",
         "at_pct": 0.46,
-        "side": "right"
+        "side": "right",
+        "y": 0.2
       },
       "punch_text": "CLIENT MEETING"
     },
@@ -780,13 +769,15 @@
         "title": "CLIENT MEETING",
         "left": {
           "label": "BOSS SLIDES",
-          "value": "BAND ❌",
-          "theme": "red"
+          "value": "BAND",
+          "theme": "red",
+          "icon": "cross"
         },
         "right": {
           "label": "BUNTY DEMO",
-          "value": "LIVE ✅",
-          "theme": "green"
+          "value": "LIVE",
+          "theme": "green",
+          "icon": "check"
         },
         "center_badge": "VS"
       },
@@ -799,67 +790,79 @@
       "b": 1472,
       "start_sec": 47.0,
       "end_sec": 49.067,
-      "kind": "prop_macro",
-      "prop_macro": "document_sheet",
-      "prop_macro_spec": {
-        "title": "CLIENT DEAL",
-        "badge": "SIGNED ✓",
-        "badge_color": "#2E7D4F",
-        "highlight_color": "#2E7D4F",
-        "pen": true,
-        "caption": "DEAL SIGN",
-        "caption_top_pct": 12,
-        "caption_color": "#1A161A",
-        "lines": [
-          "BUNTY LIVE DEMO",
-          "CLIENT APPROVED"
-        ]
-      },
-      "backdrop": "mustard"
-    },
-    {
-      "id": "beat_21_deal_signed_stamp",
-      "index": 20,
-      "a": 1472,
-      "b": 1534,
-      "start_sec": 49.067,
-      "end_sec": 51.133,
       "kind": "scene",
-      "set": "boss_cabin",
+      "set": "boardroom",
+      "screen": "bunty_live_demo",
       "camera": "hold",
       "actors": [
         {
           "cast_id": "bunty",
           "expression": "composed",
-          "pose": "rest",
+          "pose": "present_prop",
           "facing": "right",
           "anchor": {
-            "x": 0.3,
+            "x": 0.26,
             "y": 0.87
           },
-          "talk": false,
-          "look_at": "boss"
+          "speaking": false,
+          "look_at": "client",
+          "prop": "tablet_demo"
         },
         {
-          "cast_id": "boss",
-          "expression": "shocked",
-          "pose": "rest",
+          "cast_id": "client",
+          "expression": "warm",
+          "pose": "present_prop",
           "facing": "left",
           "anchor": {
-            "x": 0.72,
+            "x": 0.74,
             "y": 0.87
           },
-          "talk": false,
-          "look_at": "bunty"
+          "speaking": true,
+          "look_at": "bunty",
+          "prop": "signed_contract"
         }
       ],
+      "callout_tag": {
+        "text": "CLIENT IMPRESSED",
+        "theme": "green",
+        "variant": "pill",
+        "at_pct": 0.2,
+        "side": "left",
+        "y": 0.2
+      },
+      "punch_text": "BUNTY LIVE DEMO"
+    },
+    {
+      "id": "beat_21_deal_signed",
+      "index": 20,
+      "a": 1472,
+      "b": 1534,
+      "start_sec": 49.067,
+      "end_sec": 51.133,
+      "kind": "prop_macro",
       "stamp": {
         "text": "DEAL SIGNED",
         "theme": "green",
-        "at_pct": 0.34,
+        "at_pct": 0.56,
         "rotate": -6
       },
-      "punch_text": null
+      "prop_macro": "document_sheet",
+      "prop_macro_spec": {
+        "title": "CLIENT DEAL",
+        "badge": "SIGNED",
+        "badge_icon": "check",
+        "badge_color": "#2E7D4F",
+        "highlight_color": "#2E7D4F",
+        "pen": true,
+        "caption": "CLIENT APPROVED",
+        "caption_top_pct": 12,
+        "caption_color": "#1A161A",
+        "lines": [
+          "LIVE DEMO WON",
+          "DEAL FINAL"
+        ]
+      },
+      "backdrop": "mustard"
     },
     {
       "id": "beat_22_boss_shocked",
@@ -869,32 +872,21 @@
       "start_sec": 51.133,
       "end_sec": 53.467,
       "kind": "scene",
-      "set": "boss_cabin",
+      "set": "boardroom",
+      "screen": "bunty_live_demo",
       "camera": "tight_right",
       "actors": [
-        {
-          "cast_id": "bunty",
-          "expression": "composed",
-          "pose": "rest",
-          "facing": "right",
-          "anchor": {
-            "x": 0.3,
-            "y": 0.87
-          },
-          "talk": false,
-          "look_at": "boss"
-        },
         {
           "cast_id": "boss",
           "expression": "shocked",
           "pose": "arms_up_shock",
           "facing": "left",
           "anchor": {
-            "x": 0.72,
+            "x": 0.62,
             "y": 0.87
           },
-          "talk": false,
-          "look_at": "bunty"
+          "speaking": false,
+          "look_at": "left"
         }
       ],
       "callout_tag": {
@@ -903,7 +895,7 @@
         "variant": "pill",
         "at_pct": 0.15,
         "side": "right",
-        "y": 0.22
+        "y": 0.2
       },
       "punch_text": "BOSS SHOCKED"
     },
@@ -915,7 +907,8 @@
       "start_sec": 53.467,
       "end_sec": 56.067,
       "kind": "scene",
-      "set": "boss_cabin",
+      "set": "boardroom",
+      "screen": "bunty_live_demo",
       "camera": "tight_left",
       "actors": [
         {
@@ -924,23 +917,11 @@
           "pose": "rest",
           "facing": "right",
           "anchor": {
-            "x": 0.3,
+            "x": 0.34,
             "y": 0.87
           },
-          "talk": false,
-          "look_at": "boss"
-        },
-        {
-          "cast_id": "boss",
-          "expression": "shocked",
-          "pose": "rest",
-          "facing": "left",
-          "anchor": {
-            "x": 0.72,
-            "y": 0.87
-          },
-          "talk": false,
-          "look_at": "bunty"
+          "speaking": false,
+          "look_at": "right"
         }
       ],
       "callout_tag": {
@@ -949,7 +930,7 @@
         "variant": "pill",
         "at_pct": 0.28,
         "side": "left",
-        "y": 0.22
+        "y": 0.2
       },
       "punch_text": "SIRF SMILE"
     },
@@ -973,7 +954,7 @@
             "x": 0.5,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": true,
           "look_at": "camera"
         }
       ],
@@ -1003,14 +984,16 @@
       "card": {
         "title": "LAW #9",
         "left": {
-          "label": "EGO → BEHAS",
-          "value": "❌",
-          "theme": "red"
+          "label": "EGO -> BEHAS",
+          "value": "",
+          "theme": "red",
+          "icon": "cross"
         },
         "right": {
-          "label": "ACTION → JEET",
-          "value": "✅",
-          "theme": "green"
+          "label": "ACTION -> JEET",
+          "value": "",
+          "theme": "green",
+          "icon": "check"
         },
         "center_badge": "VS"
       },
@@ -1036,7 +1019,7 @@
             "x": 0.5,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": true,
           "look_at": "camera"
         }
       ],
@@ -1069,7 +1052,7 @@
             "x": 0.5,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": true,
           "look_at": "camera"
         }
       ],
@@ -1102,7 +1085,7 @@
             "x": 0.5,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": true,
           "look_at": "camera"
         }
       ],
@@ -1118,6 +1101,7 @@
       "kind": "info_card",
       "layout": "stamp_verdict",
       "card": {
+        "eyebrow": "YOUR TURN",
         "verdict": "COMMENT: LAW 9",
         "subtitle": "AAJ HI LIKHO"
       },
@@ -1143,7 +1127,7 @@
             "x": 0.5,
             "y": 0.87
           },
-          "talk": false,
+          "speaking": true,
           "look_at": "camera"
         }
       ],
@@ -1166,6 +1150,7 @@
       "kind": "info_card",
       "layout": "stamp_verdict",
       "card": {
+        "eyebrow": "NEXT EPISODE",
         "verdict": "NEXT: LAW #10",
         "subtitle": "TOXIC FRIEND SE KAISE BACHE?"
       },
@@ -1181,8 +1166,9 @@
       "kind": "info_card",
       "layout": "stamp_verdict",
       "card": {
-        "verdict": "AAJ HI",
-        "subtitle": "FOLLOW KARO — CHUPCHAAP"
+        "eyebrow": "CHUPCHAAP",
+        "verdict": "FOLLOW KARO",
+        "subtitle": "AAJ HI"
       },
       "backdrop": "mustard"
     }
@@ -2324,8 +2310,8 @@
     "words_source": "lab/morning_batch/chupchaap_law09_words.json",
     "audio_file": "lab/morning_batch/chupchaap_law09_viraj.mp3",
     "audio_duration_sec": 78.445688,
-    "beat_style": "hand-directed fast 2D: 32 beats (1.5-3.0s), tight cut-pairs, prop macros, info cards, upper safe-zone stamps",
-    "render_note": "Pure SVG/CSS 2D — no WebGL, no blur filters; whisper twist beat sfx=silent",
+    "beat_style": "hand-directed fast 2D sequel: 32 beats (1.5-3.0s), boardroom + late_night_desk sets, client actor, prop macros, crisp SVG icon cards, fixed lip sync (speaking)",
+    "render_note": "Pure SVG/CSS 2D — no WebGL, no blur filters, zero Unicode emoji (inline SVG icons only); whisper twist beat sfx=silent",
     "caption_style": "punch_pills"
   }
 }

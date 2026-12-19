@@ -46,7 +46,13 @@ export type ChupCamera =
   | "tight_left"
   | "tight_right";
 
-export type ChupSetId = "boss_cabin" | "worli_rooftop";
+export type ChupSetId = "boss_cabin" | "worli_rooftop" | "boardroom" | "late_night_desk";
+
+/** Boardroom wall-screen state (scene-level `beat.screen`). */
+export type ChupBoardroomScreen = "boss_slides_x" | "bunty_live_demo";
+
+/** Crisp inline SVG icon badges (NEVER Unicode emoji — avoids Colab tofu). */
+export type ChupSvgIcon = "check" | "cross" | "bolt" | "chart" | "laptop";
 
 /** Bold flat / subtly-striped card backdrops for prop_macro + info_card. */
 export type ChupBackdrop = "teal" | "mustard" | "crimson" | "slate";
@@ -73,7 +79,9 @@ export type ChupPropMacro =
   | "dustbin_file"
   | "phone_alert"
   | "email_screen"
-  | "calendar_grid";
+  | "calendar_grid"
+  | "dustbin_pull_page"
+  | "laptop_prototype";
 
 /**
  * Optional text/label overrides for a prop_macro beat. Law #8 macros ignore
@@ -117,6 +125,8 @@ export interface ChupPropMacroSpec {
   highlight_color?: string;
   /** document_sheet: animate the fountain pen tracing the highlight ellipse. */
   pen?: boolean;
+  /** document_sheet badge: crisp inline SVG icon rendered beside the badge text. */
+  badge_icon?: ChupSvgIcon;
 }
 
 /** Bottom-caption styles (`captionStyle` prop; CPU-safe, zero blur). */
@@ -142,7 +152,11 @@ export type ChupHandProp =
   | "white_envelope"
   | "offer_letter"
   | "paper"
-  | "chai_cup";
+  | "chai_cup"
+  | "thick_file"
+  | "single_page"
+  | "tablet_demo"
+  | "signed_contract";
 
 export interface WordTiming {
   w: string;
@@ -184,8 +198,14 @@ export interface ChupActor {
    * field entirely when the actor holds nothing (zero prop guessing).
    */
   prop?: ChupHandProp;
-  /** Word-sync lip flap driver (narration VO is voice-over, so usually false). */
+  /** Word-sync lip flap driver (legacy alias; `speaking` wins when both exist). */
   talk?: boolean;
+  /**
+   * Lip-sync driver: true -> cycles open/mid/wide speaking mouth shapes
+   * synced to active `blueprint.words` windows (never stuck on a closed smile);
+   * false/omitted -> holds the expression mouth (no random flapping).
+   */
+  speaking?: boolean;
   scale?: number;
   /** Eye-gaze target: "camera" | "left" | "right" | another cast_id. */
   look_at?: string;
@@ -226,8 +246,8 @@ export interface ChupSplitSide {
   label: string;
   value: string;
   theme?: ChupTagTheme;
-  /** Optional mini document icon above the label (2-document reveals). */
-  icon?: "resignation" | "offer_letter";
+  /** Mini icon above the label: doc icons + crisp inline SVG badges. */
+  icon?: "resignation" | "offer_letter" | ChupSvgIcon;
 }
 
 export interface ChupLedgerRow {
@@ -249,6 +269,8 @@ export interface ChupInfoCardSpec {
   total?: string;
   /** calendar_check highlighted day numbers (1-based). */
   days?: number[];
+  /** stamp_verdict top kicker eyebrow (default "VERDICT"). */
+  eyebrow?: string;
   /** stamp_verdict verdict text + slammed stamp. */
   verdict?: string;
   stamp?: string;
@@ -267,6 +289,8 @@ export interface ChupBeat {
 
   // --- scene-only fields ---
   set?: ChupSetId;
+  /** Optional boardroom wall-screen state for `set: "boardroom"`. */
+  screen?: ChupBoardroomScreen;
   camera?: ChupCamera;
   actors?: ChupActor[];
   callout_tag?: ChupCalloutTag | null;

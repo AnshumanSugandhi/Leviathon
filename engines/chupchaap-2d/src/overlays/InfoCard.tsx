@@ -17,8 +17,9 @@ import React from "react";
 import { spring, useVideoConfig } from "remotion";
 import { CardBackdrop } from "../sets/CardBackdrop";
 import { StampOverlay } from "./StampOverlay";
+import { SvgIconBadge } from "./SvgIcons";
 import { INK, TAG_THEME_COLORS } from "../spec";
-import type { ChupBackdrop, ChupInfoCardSpec, ChupInfoCardLayout } from "../types";
+import type { ChupBackdrop, ChupInfoCardSpec, ChupInfoCardLayout, ChupSvgIcon } from "../types";
 
 export interface InfoCardProps {
   layout: ChupInfoCardLayout;
@@ -121,8 +122,17 @@ export const InfoCard: React.FC<InfoCardProps> = ({
       case "split_compare": {
         const left = card.left || { label: "", value: "" };
         const right = card.right || { label: "", value: "" };
-        // Mini document icons for 2-document reveals (resignation / offer).
+        // Mini icons above each column label: doc icons + crisp inline SVG
+        // badges (check / cross / bolt / chart / laptop) — NEVER Unicode emoji.
+        const SVG_ICON_NAMES: ChupSvgIcon[] = ["check", "cross", "bolt", "chart", "laptop"];
         const docIcon = (icon: string | undefined) => {
+          if (icon && (SVG_ICON_NAMES as string[]).includes(icon)) {
+            return (
+              <div style={{ display: "flex", justifyContent: "center", margin: "0 auto 18px" }}>
+                <SvgIconBadge icon={icon as ChupSvgIcon} size={120} />
+              </div>
+            );
+          }
           if (icon === "resignation") {
             return (
               <svg width="120" height="150" viewBox="0 0 120 150" style={{ display: "block", margin: "0 auto 14px" }}>
@@ -156,22 +166,32 @@ export const InfoCard: React.FC<InfoCardProps> = ({
           }
           return null;
         };
-        const col = (side: typeof left, theme: string) => (
-          <div
-            style={{
-              flex: 1,
-              background: (TAG_THEME_COLORS as Record<string, { fill: string }>)[theme]?.fill || "#FFFDF7",
-              border: `8px solid ${INK}`,
-              borderRadius: 18,
-              padding: "26px 18px",
-              textAlign: "center",
-            }}
-          >
-            {docIcon(side.icon)}
-            <div style={{ ...labelStyle, fontSize: 28 }}>{side.label}</div>
-            <div style={{ ...valueStyle, fontSize: side.value.length > 6 ? 76 : 110, marginTop: 12 }}>{side.value}</div>
-          </div>
-        );
+        const col = (side: typeof left, theme: string) => {
+          const hasValue = Boolean(String(side.value || "").trim());
+          return (
+            <div
+              style={{
+                flex: 1,
+                background: (TAG_THEME_COLORS as Record<string, { fill: string }>)[theme]?.fill || "#FFFDF7",
+                border: `8px solid ${INK}`,
+                borderRadius: 18,
+                padding: hasValue ? "26px 18px" : "34px 18px",
+                textAlign: "center",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+              }}
+            >
+              {docIcon(side.icon)}
+              <div style={{ ...labelStyle, fontSize: hasValue ? 28 : 36, lineHeight: 1.18 }}>{side.label}</div>
+              {hasValue && (
+                <div style={{ ...valueStyle, fontSize: side.value.length > 6 ? 76 : 110, marginTop: 12 }}>
+                  {side.value}
+                </div>
+              )}
+            </div>
+          );
+        };
         return (
           <div>
             {card.title && (
@@ -314,7 +334,20 @@ export const InfoCard: React.FC<InfoCardProps> = ({
                       color: hit ? "#FFFDF7" : INK,
                     }}
                   >
-                    {hit ? "✓" : d}
+                    {hit ? (
+                      <svg width="42" height="42" viewBox="0 0 48 48" style={{ display: "block" }}>
+                        <path
+                          d="M 9 25 L 20 36 L 39 12"
+                          fill="none"
+                          stroke="#FFFDF7"
+                          strokeWidth="8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    ) : (
+                      d
+                    )}
                   </div>
                 );
               })}
@@ -332,7 +365,9 @@ export const InfoCard: React.FC<InfoCardProps> = ({
       default:
         return (
           <div style={{ textAlign: "center", position: "relative", minHeight: 420 }}>
-            <div style={{ ...labelStyle, fontSize: 40, marginBottom: 18 }}>VERDICT</div>
+            <div style={{ ...labelStyle, fontSize: 40, marginBottom: 18 }}>
+              {(card.eyebrow || "VERDICT").toUpperCase()}
+            </div>
             <div
               style={{
                 fontFamily: "BebasNeue, Poppins, sans-serif",

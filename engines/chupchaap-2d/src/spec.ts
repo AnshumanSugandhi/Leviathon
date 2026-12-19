@@ -5,6 +5,7 @@
  */
 import type {
   ChupBeatBlueprint,
+  ChupBoardroomScreen,
   ChupCamera,
   ChupCaptionStyle,
   ChupChaap2DProps,
@@ -13,6 +14,7 @@ import type {
   ChupInfoCardLayout,
   ChupPose,
   ChupPropMacro,
+  ChupSetId,
   ChupStampTheme,
   ChupTagTheme,
 } from "./types";
@@ -83,6 +85,20 @@ export const PROP_MACRO_ORDER: readonly ChupPropMacro[] = [
   "phone_alert",
   "email_screen",
   "calendar_grid",
+  "dustbin_pull_page",
+  "laptop_prototype",
+] as const;
+
+export const SET_ORDER: readonly ChupSetId[] = [
+  "boss_cabin",
+  "worli_rooftop",
+  "boardroom",
+  "late_night_desk",
+] as const;
+
+export const BOARDROOM_SCREEN_ORDER: readonly ChupBoardroomScreen[] = [
+  "boss_slides_x",
+  "bunty_live_demo",
 ] as const;
 
 export const CAPTION_STYLE_ORDER: readonly ChupCaptionStyle[] = [
@@ -117,6 +133,10 @@ export const HAND_PROP_ORDER: readonly ChupHandProp[] = [
   "offer_letter",
   "paper",
   "chai_cup",
+  "thick_file",
+  "single_page",
+  "tablet_demo",
+  "signed_contract",
 ] as const;
 
 export const BACKDROP_ORDER = ["teal", "mustard", "crimson", "slate"] as const;
@@ -203,12 +223,17 @@ export function getExpressionTokens(expression: ChupExpression | undefined): Exp
 
 /** Normalise any raw prop name to a distinct pinned hand prop (most-specific first). */
 export function resolveHandProp(raw: string | undefined | null): ChupHandProp | undefined {
-  const p = String(raw || "").toLowerCase();
+  const p = String(raw || "").trim().toLowerCase();
   if (!p) return undefined;
   if (p.includes("offer")) return "offer_letter";
   if (p.includes("appraisal")) return "appraisal_paper";
   if (p.includes("envelope") || p.includes("lifafa")) return "white_envelope";
   if (p.includes("chai") || p.includes("cup") || p.includes("tea")) return "chai_cup";
+  // Law #9+ distinct props (checked before the generic paper fallback).
+  if (p.includes("thick") || p.includes("manila") || p.includes("kraft") || p === "file" || p.includes("file")) return "thick_file";
+  if (p.includes("tablet") || p.includes("demo")) return "tablet_demo";
+  if (p.includes("contract") || p.includes("signed")) return "signed_contract";
+  if (p.includes("single") || p.includes("page")) return "single_page";
   if (p.includes("paper") || p.includes("letter") || p.includes("resignation")) return "paper";
   return undefined;
 }

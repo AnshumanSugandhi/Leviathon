@@ -68,6 +68,12 @@ export const CalloutTag: React.FC<CalloutTagProps> = ({
   const defaultY = wideCabin ? WIDE_CABIN_DEFAULT_Y : DEFAULT_Y;
   const topPct = Math.max(0.2, tag.y ?? defaultY) * 100;
   const chipTilt = isStat ? -4 : 0;
+  // Readable floor: short punchy tags (NA SHIKAYAT) keep a confident size,
+  // longer lines step down gently without ever shrinking into a tiny chip.
+  const textLen = String(tag.text || "").trim().length;
+  const fontSize = Math.max(46, textLen > 22 ? 46 : textLen > 16 ? 50 : textLen > 10 ? 56 : 62);
+  const padY = isStat ? 12 : 14;
+  const padX = Math.max(34, Math.round(fontSize * 0.66));
 
   return (
     <div
@@ -89,10 +95,12 @@ export const CalloutTag: React.FC<CalloutTagProps> = ({
           color: text,
           border: `6px solid ${INK}`,
           borderRadius: isStat ? 14 : 999,
-          padding: isStat ? "10px 30px" : "12px 34px",
+          padding: `${padY}px ${padX}px`,
+          minWidth: isStat ? 190 : 230,
+          textAlign: "center",
           boxShadow: `4px 4px 0 ${INK}`,
           fontFamily: "BebasNeue, Poppins, sans-serif",
-          fontSize: tag.text.length > 14 ? 50 : 58,
+          fontSize,
           letterSpacing: 2.5,
           whiteSpace: "nowrap",
           lineHeight: 1.05,

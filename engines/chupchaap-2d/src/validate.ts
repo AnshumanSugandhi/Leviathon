@@ -15,15 +15,17 @@
  *   - all word timestamps well-formed and monotonic
  */
 import {
+  BACKDROP_ORDER,
+  BOARDROOM_SCREEN_ORDER,
   CAMERA_ORDER,
   EXPRESSION_ORDER,
   HAND_PROP_ORDER,
   INFO_CARD_LAYOUT_ORDER,
   POSE_ORDER,
   PROP_MACRO_ORDER,
+  SET_ORDER,
   STAMP_THEME_ORDER,
   TAG_THEME_ORDER,
-  BACKDROP_ORDER,
 } from "./spec";
 import type { ChupBeat, ChupBeatBlueprint } from "./types";
 
@@ -31,7 +33,15 @@ export const MIN_BEAT_FRAMES = 45; // 1.5s @ 30fps
 export const MAX_BEAT_FRAMES = 90; // 3.0s @ 30fps
 
 /** Canonical 180-degree screen order: lower index = more screen-LEFT. */
-const SCREEN_ORDER: Record<string, number> = { bunty: 0, kabir: 1, boss: 2 };
+const SCREEN_ORDER: Record<string, number> = { bunty: 0, kabir: 1, boss: 2, client: 3 };
+
+/**
+ * Unicode emoji / checkmark glyphs are forbidden in blueprints: Colab's
+ * headless Linux image lacks emoji fonts and renders tofu boxes. Use crisp
+ * inline SVG icons instead ("check", "cross", "bolt", "chart", "laptop").
+ */
+export const FORBIDDEN_GLYPH_RE =
+  /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{20E3}]/u;
 
 const inEnum = <T extends string>(value: unknown, order: readonly T[]): value is T =>
   typeof value === "string" && (order as readonly string[]).includes(value);
@@ -60,8 +70,11 @@ function validateBeat(beat: ChupBeat, i: number, bp: ChupBeatBlueprint, errors: 
   }
 
   if (beat.kind === "scene") {
-    if (beat.set !== "boss_cabin" && beat.set !== "worli_rooftop") {
-      errors.push(`${at}: scene needs set "boss_cabin" | "worli_rooftop" (got "${String(beat.set)}")`);
+    if (!inEnum(beat.set, SET_ORDER)) {
+      errors.push(`${at}: scene needs set from ${SET_ORDER.join("|")} (got "${String(beat.set)}")`);
+    }
+    if (beat.screen !== undefined && !inEnum(beat.screen, BOARDROOM_SCREEN_ORDER)) {
+      errors.push(`${at}: unknown boardroom screen "${String(beat.screen)}"`);
     }
     if (!inEnum(beat.camera, CAMERA_ORDER)) {
       errors.push(`${at}: scene needs explicit camera from ${CAMERA_ORDER.join("|")} (got "${String(beat.camera)}")`);
@@ -98,6 +111,9 @@ function validateBeat(beat: ChupBeat, i: number, bp: ChupBeatBlueprint, errors: 
       }
       if (!["left", "right", "camera"].includes(String(actor.facing))) {
         errors.push(`${who}: facing must be left|right|camera (got "${String(actor.facing)}")`);
+      }
+      if (actor.speaking !== undefined && typeof actor.speaking !== "boolean") {
+        errors.push(`${who}: speaking must be boolean`);
       }
       // Zero prop guessing: only explicit enum props, no free strings.
       if (actor.prop !== undefined && !HAND_PROP_ORDER.includes(actor.prop)) {
@@ -192,6 +208,13 @@ export function validateBeatBlueprint(bp: ChupBeatBlueprint | undefined | null):
     if (w.s < prevEnd - 0.001) errors.push(`words[${i}] ("${w.w}"): non-monotonic`);
     prevEnd = w.e;
   });
+
+  // Zero Unicode emoji / checkmark glyphs anywhere in the blueprint payload.
+  const raw = JSON.stringify(bp);
+  const bad = raw.match(FORBIDDEN_GLYPH_RE);
+  if (bad) {
+    errors.push(`blueprint contains forbidden Unicode emoji/checkmark glyph "${bad[0]}" — use inline SVG icons`);
+  }
 
   return errors;
 }

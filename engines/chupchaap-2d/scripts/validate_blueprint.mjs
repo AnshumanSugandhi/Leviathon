@@ -37,13 +37,22 @@ const MACROS = [
   "appraisal_5pct", "white_envelope_drop", "offer_letter_40pct", "calendar_3days", "dustbin_teaser",
   // Generic reusable macros (text/labels via beat.prop_macro_spec).
   "document_sheet", "dustbin_file", "phone_alert", "email_screen", "calendar_grid",
+  "dustbin_pull_page", "laptop_prototype",
 ];
 const LAYOUTS = ["split_compare", "ledger_math", "calendar_check", "stamp_verdict", "law_title"];
 const TAGS = ["yellow", "green", "red", "white"];
 const STAMPS = ["red", "green", "ink"];
-const HAND_PROPS = ["appraisal_paper", "white_envelope", "offer_letter", "paper", "chai_cup"];
+const HAND_PROPS = [
+  "appraisal_paper", "white_envelope", "offer_letter", "paper", "chai_cup",
+  "thick_file", "single_page", "tablet_demo", "signed_contract",
+];
 const BACKDROPS = ["teal", "mustard", "crimson", "slate"];
-const SCREEN_ORDER = { bunty: 0, kabir: 1, boss: 2 };
+const SETS = ["boss_cabin", "worli_rooftop", "boardroom", "late_night_desk"];
+const SCREENS = ["boss_slides_x", "bunty_live_demo"];
+const ICONS = ["resignation", "offer_letter", "check", "cross", "bolt", "chart", "laptop"];
+const SCREEN_ORDER = { bunty: 0, kabir: 1, boss: 2, client: 3 };
+/** Unicode emoji / checkmark glyphs are forbidden in blueprint strings (tofu on Colab). */
+const FORBIDDEN_GLYPH_RE = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{20E3}]/u;
 
 const inList = (v, list) => typeof v === "string" && list.includes(v);
 
@@ -69,7 +78,8 @@ for (const [i, beat] of beats.entries()) {
   if (beat.sfx !== undefined && !["silent", "normal", "soft"].includes(beat.sfx)) errors.push(`${at}: sfx ${beat.sfx}`);
 
   if (beat.kind === "scene") {
-    if (!["boss_cabin", "worli_rooftop"].includes(beat.set)) errors.push(`${at}: set ${beat.set}`);
+    if (!SETS.includes(beat.set)) errors.push(`${at}: set ${beat.set}`);
+    if (beat.screen !== undefined && !inList(beat.screen, SCREENS)) errors.push(`${at}: screen ${beat.screen}`);
     if (!inList(beat.camera, CAMERAS)) errors.push(`${at}: camera ${beat.camera}`);
     const actors = beat.actors || [];
     if (actors.length === 0) errors.push(`${at}: no actors`);
@@ -88,6 +98,7 @@ for (const [i, beat] of beats.entries()) {
       if (!inList(a.expression, EXPRESSIONS)) errors.push(`${at}.${a.cast_id}: expression ${a.expression}`);
       if (a.pose !== undefined && !inList(a.pose, POSES)) errors.push(`${at}.${a.cast_id}: pose ${a.pose}`);
       if (!["left", "right", "camera"].includes(a.facing)) errors.push(`${at}.${a.cast_id}: facing ${a.facing}`);
+      if (a.speaking !== undefined && typeof a.speaking !== "boolean") errors.push(`${at}.${a.cast_id}: speaking not boolean`);
       if (a.prop !== undefined && !inList(a.prop, HAND_PROPS)) errors.push(`${at}.${a.cast_id}: prop ${a.prop}`);
     }
     if (beat.callout_tag) {
@@ -114,10 +125,24 @@ for (const [i, beat] of beats.entries()) {
     if (!beat.backdrop) errors.push(`${at}: missing backdrop`);
     if (!beat.card) errors.push(`${at}: missing card`);
     if (beat.punch_text) errors.push(`${at}: info_card must not have punch_text`);
+    for (const sideKey of ["left", "right"]) {
+      const side = sideKey === "left" ? beat.card?.left : beat.card?.right;
+      const icon = side?.icon;
+      if (icon !== undefined && !inList(icon, ICONS)) errors.push(`${at}: card.${sideKey}.icon ${icon}`);
+    }
+    if (beat.card?.eyebrow !== undefined && typeof beat.card.eyebrow !== "string") {
+      errors.push(`${at}: card.eyebrow must be string`);
+    }
   }
 }
 if (beats.length && beats[beats.length - 1].b !== bp.total_frames) {
   errors.push(`last b ${beats[beats.length - 1].b} != total_frames ${bp.total_frames}`);
+}
+
+// Zero Unicode emoji / checkmark glyphs anywhere in the blueprint payload.
+const badGlyph = JSON.stringify(bp).match(FORBIDDEN_GLYPH_RE);
+if (badGlyph) {
+  errors.push(`blueprint contains forbidden Unicode emoji/checkmark glyph "${badGlyph[0]}" — use inline SVG icons`);
 }
 
 // Words preserved verbatim vs the source timing JSON (only enforced when the

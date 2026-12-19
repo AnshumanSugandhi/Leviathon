@@ -26,6 +26,7 @@ import React from "react";
 import { spring, useVideoConfig } from "remotion";
 import { CardBackdrop } from "../sets/CardBackdrop";
 import { FountainPen } from "./FountainPen";
+import { SvgIconBadge } from "./SvgIcons";
 import { INK } from "../spec";
 import type { ChupBackdrop, ChupPropMacro, ChupPropMacroSpec } from "../types";
 
@@ -384,6 +385,8 @@ export const PropMacro: React.FC<PropMacroProps> = ({ kind, backdrop, frame, bea
         const badgeColor = String(spec?.badge_color || "#B9472F").trim() || "#B9472F";
         const highlightColor = String(spec?.highlight_color || "#D64535").trim() || "#D64535";
         const showPen = Boolean(spec?.pen) && !(spec?.title || "").toUpperCase().includes("SINGLE PAGE");
+        const badgeIcon = spec?.badge_icon;
+        const badgeW = Math.max(380, badge.length * 38 + (badgeIcon ? 96 : 0) + 64);
         const badgeT = Math.min(1.08, spring({
           frame: Math.max(0, beatLocalFrame - 36),
           fps,
@@ -442,10 +445,21 @@ export const PropMacro: React.FC<PropMacroProps> = ({ kind, backdrop, frame, bea
             {/* Badge slam (e.g. REJECTED / APPROVED / 100% WORKING) */}
             {badge && badgeT > 0 && (
               <g transform={`translate(540 1130) rotate(-9) scale(${Math.max(0.001, 0.6 + 0.4 * badgeT).toFixed(3)})`}>
-                <rect x="-190" y="-52" width="380" height="104" rx="14" fill="none" stroke={badgeColor} strokeWidth="12" />
-                <text x="0" y="26" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="72" fill={badgeColor} letterSpacing="4">
-                  {badge}
-                </text>
+                <rect x={-badgeW / 2} y="-52" width={badgeW} height="104" rx="14" fill="none" stroke={badgeColor} strokeWidth="12" />
+                {badgeIcon ? (
+                  <>
+                    <g transform={`translate(${-badgeW / 2 + 66} 0)`}>
+                      <SvgIconBadge icon={badgeIcon} size={72} />
+                    </g>
+                    <text x={30} y="26" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="72" fill={badgeColor} letterSpacing="4">
+                      {badge}
+                    </text>
+                  </>
+                ) : (
+                  <text x="0" y="26" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="72" fill={badgeColor} letterSpacing="4">
+                    {badge}
+                  </text>
+                )}
               </g>
             )}
           </g>
@@ -603,6 +617,205 @@ export const PropMacro: React.FC<PropMacroProps> = ({ kind, backdrop, frame, bea
         const TODAY = Number(spec?.today || 0);
         const TICKED = Array.isArray(spec?.ticked) ? spec.ticked.map(Number) : [];
         const DEADLINE = Number(spec?.deadline || 0);
+
+        // Short sprints (deadline <= 3): clean 3-day tracker with big equal
+        // cards (24H / 48H / 72H), SVG tick badges on completed days and a
+        // pinned red PITCH DAY / DEADLINE badge on Day 3 — never shrunken
+        // tiles or red clipping. Deadlines > 3 keep the uniform 1-14 grid.
+        if (DEADLINE > 0 && DEADLINE <= 3) {
+          const CARD_W = 284;
+          const CARD_GAP = 34;
+          const CARD_X0 = 80;
+          const CARD_Y = 600;
+          const CARD_H = 560;
+          const cards = [
+            { day: 1, hours: 24 },
+            { day: 2, hours: 48 },
+            { day: 3, hours: 72 },
+          ];
+          return (
+            <g>
+              <g transform={`translate(540 372) scale(${popScale.toFixed(3)})`}>
+                <rect x="-330" y="-70" width="660" height="130" rx="16" fill="#F4E4C1" stroke={INK} strokeWidth="12" />
+                <text x="0" y="26" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="88" fill={INK} letterSpacing="4">
+                  {header}
+                </text>
+              </g>
+              <text
+                x="540"
+                y="516"
+                textAnchor="middle"
+                fontFamily="Poppins, sans-serif"
+                fontWeight={800}
+                fontSize="30"
+                fill="#FFFDF7"
+                stroke={INK}
+                strokeWidth="5"
+                paintOrder="stroke"
+                letterSpacing="4"
+              >
+                SPRINT TRACKER
+              </text>
+              {cards.map((c, i) => {
+                const x = CARD_X0 + i * (CARD_W + CARD_GAP);
+                const cx = x + CARD_W / 2;
+                const cy = CARD_Y + CARD_H / 2;
+                const p = Math.min(1.08, cellPop(i));
+                const isDeadline = c.day === 3;
+                const ticked = TICKED.includes(c.day) || (TICKED.length === 0 && c.day < DEADLINE);
+                return (
+                  <g
+                    key={c.day}
+                    transform={`translate(${cx} ${cy}) scale(${p.toFixed(3)}) translate(${-cx} ${-cy})`}
+                  >
+                    <rect
+                      x={x}
+                      y={CARD_Y}
+                      width={CARD_W}
+                      height={CARD_H}
+                      rx="26"
+                      fill={isDeadline ? "#B9472F" : "#FFFDF7"}
+                      stroke={INK}
+                      strokeWidth="11"
+                    />
+                    <rect
+                      x={x + 12}
+                      y={CARD_Y + 12}
+                      width={CARD_W - 24}
+                      height="108"
+                      rx="16"
+                      fill={isDeadline ? "#8F2F22" : "#F4E4C1"}
+                      stroke={INK}
+                      strokeWidth="7"
+                    />
+                    <text
+                      x={cx}
+                      y={CARD_Y + 86}
+                      textAnchor="middle"
+                      fontFamily="BebasNeue, Poppins, sans-serif"
+                      fontSize="76"
+                      fill={isDeadline ? "#FFFDF7" : INK}
+                      letterSpacing="2"
+                    >
+                      {`${c.hours}H`}
+                    </text>
+                    <text
+                      x={cx}
+                      y={CARD_Y + 198}
+                      textAnchor="middle"
+                      fontFamily="Poppins, sans-serif"
+                      fontWeight={800}
+                      fontSize="46"
+                      fill={isDeadline ? "#FFE7B0" : "#5C4666"}
+                      letterSpacing="3"
+                    >
+                      {`DAY ${c.day}`}
+                    </text>
+                    {isDeadline ? (
+                      <>
+                        <text
+                          x={cx}
+                          y={CARD_Y + 372}
+                          textAnchor="middle"
+                          fontFamily="BebasNeue, Poppins, sans-serif"
+                          fontSize="210"
+                          fill="#FFFDF7"
+                        >
+                          3
+                        </text>
+                        <g transform={`translate(${cx} ${CARD_Y + CARD_H - 112}) rotate(-5)`}>
+                          <rect x="-134" y="-48" width="268" height="96" rx="16" fill="#FFD166" stroke={INK} strokeWidth="9" />
+                          <text
+                            x="0"
+                            y="-2"
+                            textAnchor="middle"
+                            fontFamily="BebasNeue, Poppins, sans-serif"
+                            fontSize="46"
+                            fill={INK}
+                            letterSpacing="2"
+                          >
+                            PITCH DAY
+                          </text>
+                          <text
+                            x="0"
+                            y="32"
+                            textAnchor="middle"
+                            fontFamily="Poppins, sans-serif"
+                            fontWeight={800}
+                            fontSize="24"
+                            fill="#8F2F22"
+                            letterSpacing="3"
+                          >
+                            DEADLINE
+                          </text>
+                        </g>
+                      </>
+                    ) : ticked ? (
+                      <>
+                        <g transform={`translate(${cx} ${CARD_Y + 320})`}>
+                          <circle cx="0" cy="0" r="86" fill="#3F9B6B" stroke={INK} strokeWidth="10" />
+                          <path
+                            d="M -42 2 L -10 34 L 46 -34"
+                            fill="none"
+                            stroke={INK}
+                            strokeWidth="26"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M -42 2 L -10 34 L 46 -34"
+                            fill="none"
+                            stroke="#FFFDF7"
+                            strokeWidth="14"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </g>
+                        <text
+                          x={cx}
+                          y={CARD_Y + 488}
+                          textAnchor="middle"
+                          fontFamily="BebasNeue, Poppins, sans-serif"
+                          fontSize="44"
+                          fill="#2E7D4F"
+                          letterSpacing="3"
+                        >
+                          DONE
+                        </text>
+                      </>
+                    ) : (
+                      <>
+                        <text
+                          x={cx}
+                          y={CARD_Y + 392}
+                          textAnchor="middle"
+                          fontFamily="BebasNeue, Poppins, sans-serif"
+                          fontSize="200"
+                          fill={INK}
+                        >
+                          {c.day}
+                        </text>
+                        <text
+                          x={cx}
+                          y={CARD_Y + 488}
+                          textAnchor="middle"
+                          fontFamily="Poppins, sans-serif"
+                          fontWeight={800}
+                          fontSize="30"
+                          fill="#5C4666"
+                          letterSpacing="2"
+                        >
+                          IN PROGRESS
+                        </text>
+                      </>
+                    )}
+                  </g>
+                );
+              })}
+            </g>
+          );
+        }
+
         const GRID_X0 = 104;
         const CELL = 116;
         const GAP = 10;
@@ -723,6 +936,289 @@ export const PropMacro: React.FC<PropMacroProps> = ({ kind, backdrop, frame, bea
                   </g>
                 )}
               </>
+            )}
+          </g>
+        );
+      }
+
+      case "dustbin_pull_page": {
+        // Whisper twist: dark dramatic vignette, metallic dustbin bottom with
+        // crumpled papers, one crisp glowing sheet rises with golden lines.
+        const title = String(spec?.title || "1 PAGE · KEY IDEA").trim().toUpperCase();
+        const lines = (spec?.lines || ["EK PAGE · EK IDEA", "BAKI SAB NOISE"]).slice(0, 2);
+        const riseSpring = spring({
+          frame: Math.max(0, beatLocalFrame - 5),
+          fps,
+          config: { damping: 13, stiffness: 88, mass: 0.9 },
+        });
+        const rise = Math.min(1.05, Math.max(0, riseSpring));
+        const sheetY = 1310 - 480 * rise;
+        const sheetTilt = -4 + (1 - Math.min(1, rise)) * 9;
+        const glow = 0.55 + 0.45 * Math.abs(Math.sin(beatLocalFrame / 9));
+        return (
+          <g>
+            <defs>
+              <radialGradient id="dp-vignette" cx="0.5" cy="0.44" r="0.78">
+                <stop offset="0" stopColor="#1E2438" />
+                <stop offset="0.55" stopColor="#10131F" />
+                <stop offset="1" stopColor="#04050A" />
+              </radialGradient>
+              <radialGradient id="dp-gold" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stopColor="#FFD166" stopOpacity={0.5 * glow} />
+                <stop offset="1" stopColor="#FFD166" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            {/* Dark dramatic vignette */}
+            <rect x="0" y="0" width="1080" height="1920" fill="url(#dp-vignette)" />
+            <ellipse cx="540" cy={sheetY - 40} rx="420" ry="480" fill="url(#dp-gold)" />
+            {/* Subtle dramatic spotlight rays */}
+            <g stroke="#FFD166" strokeWidth="8" strokeLinecap="round" opacity={0.2 * glow}>
+              <line x1="180" y1="360" x2="310" y2="620" />
+              <line x1="900" y1="360" x2="770" y2="620" />
+              <line x1="540" y1="250" x2="540" y2="560" />
+            </g>
+
+            {/* Rising crisp glowing sheet */}
+            <g transform={`translate(540 ${sheetY.toFixed(2)}) rotate(${sheetTilt.toFixed(2)}) scale(${(0.72 + 0.3 * Math.min(1, rise)).toFixed(3)})`}>
+              {/* Golden halo blocks (no blur) */}
+              <rect x="-206" y="-282" width="412" height="564" rx="22" fill="#FFD166" opacity={0.22 * glow} />
+              <rect x="-194" y="-270" width="388" height="540" rx="18" fill="#FFD166" opacity={0.24 * glow} />
+              {/* Sheet + hard shadow */}
+              <rect x="-182" y="-252" width="380" height="536" rx="16" fill="#0A0B10" opacity="0.65" transform="translate(14 16)" />
+              <rect x="-190" y="-260" width="380" height="536" rx="16" fill="#FFFDF7" stroke={INK} strokeWidth="12" />
+              <rect x="-174" y="-244" width="348" height="504" rx="9" fill="none" stroke="#FFD166" strokeWidth="7" />
+              {/* Title highlight plate */}
+              <rect x="-152" y="-214" width="304" height="66" rx="10" fill="#FFD166" stroke={INK} strokeWidth="5" />
+              <text
+                x="0"
+                y="-170"
+                textAnchor="middle"
+                fontFamily="BebasNeue, Poppins, sans-serif"
+                fontSize={title.length > 14 ? 38 : 44}
+                fill={INK}
+                letterSpacing="2"
+              >
+                {title}
+              </text>
+              {/* Golden highlight lines */}
+              {[
+                { y: -112, w: 284, c: "#FFD166" },
+                { y: -64, w: 232, c: "#FFD166" },
+                { y: -16, w: 264, c: "#FFD166" },
+              ].map((ln, i) => (
+                <rect key={i} x="-142" y={ln.y} width={ln.w} height="18" rx="9" fill={ln.c} stroke={INK} strokeWidth="4" />
+              ))}
+              {/* Body lines */}
+              {lines.map((ln, i) => (
+                <text
+                  key={i}
+                  x="0"
+                  y={68 + i * 48}
+                  textAnchor="middle"
+                  fontFamily="BebasNeue, Poppins, sans-serif"
+                  fontSize="36"
+                  fill={INK}
+                  letterSpacing="1.5"
+                >
+                  {String(ln).toUpperCase()}
+                </text>
+              ))}
+              {/* Small golden bolt/spark glyph */}
+              <path d="M 132 -238 L 102 -182 L 124 -182 L 112 -140 L 154 -198 L 130 -198 Z" fill="#FFD166" stroke={INK} strokeWidth="5" strokeLinejoin="round" />
+            </g>
+
+            {/* Crumpled papers around the bin rim */}
+            {[
+              { x: 304, y: 1480, r: -12, s: 1.0 },
+              { x: 806, y: 1470, r: 16, s: 1.12 },
+              { x: 920, y: 1430, r: 8, s: 0.82 },
+            ].map((p, i) => (
+              <g key={i} transform={`translate(${p.x} ${p.y}) rotate(${p.r}) scale(${p.s})`}>
+                <polygon points="-48,-10 -32,-44 6,-54 42,-34 52,4 30,42 -14,48 -44,24" fill="#E8DCC4" stroke={INK} strokeWidth="7" strokeLinejoin="round" />
+                <path d="M -26 -24 L 4 -10 L -8 18 M 22 -28 L 34 6 L 6 26" fill="none" stroke={INK} strokeWidth="5" strokeLinecap="round" opacity="0.65" />
+              </g>
+            ))}
+
+            {/* Metallic dustbin (bottom, slightly open) */}
+            <g transform="translate(540 1430)">
+              <polygon points="-158,40 158,40 120,420 -120,420" fill="#46515C" stroke={INK} strokeWidth="14" strokeLinejoin="round" />
+              {/* Metallic front highlight + ridges */}
+              <polygon points="-130,58 -86,58 -66,400 -98,400" fill="#7C8994" opacity="0.55" />
+              {[-80, 0, 80].map((x) => (
+                <line key={x} x1={x} y1="66" x2={x * 0.78} y2="396" stroke={INK} strokeWidth="8" opacity="0.55" />
+              ))}
+              {/* Rim */}
+              <rect x="-184" y="-4" width="368" height="58" rx="18" fill="#6C7884" stroke={INK} strokeWidth="13" />
+              <ellipse cx="0" cy="24" rx="142" ry="16" fill="#12161E" opacity="0.55" />
+              {/* Open lid leaning behind */}
+              <path d="M 178 -12 Q 236 -92 196 -150 L 96 -140 Q 132 -86 142 -20 Z" fill="#55616D" stroke={INK} strokeWidth="12" strokeLinejoin="round" />
+              <path d="M 160 -52 Q 200 -98 178 -134 L 134 -126 Q 152 -88 150 -44 Z" fill="#7C8994" opacity="0.5" />
+            </g>
+          </g>
+        );
+      }
+
+      case "laptop_prototype": {
+        // Bunty's 72-hour build: sleek coded 2D laptop showing a live animated
+        // dashboard (climbing bars, green LIVE dot, code/metric tiles) plus a
+        // crisp SVG-check "100% WORKING" badge. Zero paper, zero pen.
+        const badgeText = String(spec?.badge || "100% WORKING").trim().toUpperCase();
+        const title = String(spec?.title || "LIVE DEMO").trim().toUpperCase();
+        const grow = Math.max(0, Math.min(1, (beatLocalFrame - 4) / 48));
+        const pulse = 0.55 + 0.45 * Math.abs(Math.sin(beatLocalFrame / 7));
+        const badgeT = Math.min(1.08, spring({
+          frame: Math.max(0, beatLocalFrame - 24),
+          fps,
+          config: { damping: 10, stiffness: 220, mass: 0.6 },
+        }));
+        const badgeW = Math.max(430, badgeText.length * 31 + 150);
+        const bars = [110, 160, 212, 272, 336].map((h, i) => ({
+          h: Math.max(18, h * Math.max(0, Math.min(1, grow * 1.15 - i * 0.06))),
+          x: 514 + i * 76,
+          w: 54,
+        }));
+        const trend = bars
+          .map((b, i) => `${b.x + b.w / 2},${968 - b.h - 10 - i * 3}`)
+          .join(" ");
+        return (
+          <g transform={`translate(540 960) scale(${popScale.toFixed(3)}) translate(-540 -960)`}>
+            {/* Laptop bezel + hard shadow */}
+            <rect x="112" y="416" width="856" height="696" rx="40" fill={INK} transform="translate(18 20)" />
+            <rect x="112" y="416" width="856" height="696" rx="40" fill="#151D27" stroke={INK} strokeWidth="14" />
+            {/* Screen */}
+            <rect x="150" y="462" width="780" height="604" rx="16" fill="#0A1D18" stroke="#2E7D4F" strokeWidth="6" />
+            {/* Top status bar */}
+            <rect x="150" y="462" width="780" height="72" rx="16" fill="#103A2C" />
+            <rect x="150" y="518" width="780" height="16" fill="#103A2C" />
+            <line x1="150" y1="534" x2="930" y2="534" stroke="#2E7D4F" strokeWidth="4" />
+            <circle cx="194" cy="499" r="16" fill="#5CE09A" opacity={0.3 + 0.4 * pulse} />
+            <circle cx="194" cy="499" r="9" fill="#5CE09A" />
+            <text x="220" y="512" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="40" fill="#5CE09A" letterSpacing="3">
+              {title}
+            </text>
+            <circle cx="905" cy="499" r="7" fill="#5CE09A" opacity={0.5 + 0.5 * pulse} />
+            <text x="892" y="510" textAnchor="end" fontFamily="Poppins, sans-serif" fontWeight={800} fontSize="20" fill="#8FD9B6" letterSpacing="1">
+              BUNTY.APP
+            </text>
+
+            {/* Code tile (left top) */}
+            <rect x="172" y="556" width="270" height="238" rx="14" fill="#10251F" stroke="#2E7D4F" strokeWidth="5" />
+            <text x="192" y="592" fontFamily="Poppins, sans-serif" fontWeight={800} fontSize="20" fill="#8FD9B6" letterSpacing="2">
+              PROTOTYPE.JS
+            </text>
+            {[
+              { y: 624, w: 170, c: "#5CE09A" },
+              { y: 652, w: 216, c: "#EAFBF2" },
+              { y: 680, w: 132, c: "#8FD9B6" },
+              { y: 708, w: 196, c: "#5CE09A" },
+              { y: 736, w: 154, c: "#FFD166" },
+              { y: 764, w: 110, c: "#8FD9B6" },
+            ].map((ln, i) => (
+              <rect key={i} x={192 + (i % 2) * 18} y={ln.y} width={ln.w} height="12" rx="6" fill={ln.c} opacity="0.9" />
+            ))}
+
+            {/* Metric tiles (left bottom) */}
+            <rect x="172" y="810" width="128" height="236" rx="14" fill="#10251F" stroke="#2E7D4F" strokeWidth="5" />
+            <text x="236" y="858" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="42" fill="#EAFBF2" letterSpacing="1">
+              0.8s
+            </text>
+            <text x="236" y="892" textAnchor="middle" fontFamily="Poppins, sans-serif" fontWeight={700} fontSize="16" fill="#8FD9B6" letterSpacing="1">
+              LOAD TIME
+            </text>
+            <rect x="192" y="918" width="88" height="12" rx="6" fill="#2E7D4F" />
+            <rect x="192" y="944" width="64" height="12" rx="6" fill="#2E7D4F" />
+            <rect x="212" y="986" width="48" height="34" rx="8" fill="#5CE09A" stroke={INK} strokeWidth="4" />
+            <rect x="314" y="810" width="128" height="236" rx="14" fill="#10251F" stroke="#2E7D4F" strokeWidth="5" />
+            <text x="378" y="858" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="42" fill="#EAFBF2" letterSpacing="1">
+              100%
+            </text>
+            <text x="378" y="892" textAnchor="middle" fontFamily="Poppins, sans-serif" fontWeight={700} fontSize="16" fill="#8FD9B6" letterSpacing="1">
+              UPTIME
+            </text>
+            <rect x="334" y="918" width="88" height="12" rx="6" fill="#2E7D4F" />
+            <rect x="334" y="944" width="72" height="12" rx="6" fill="#3FA66A" />
+            <circle cx="378" cy="1004" r="26" fill="#3FA66A" stroke={INK} strokeWidth="5" />
+            <path d="M 366 1004 L 375 1013 L 392 994" fill="none" stroke="#FFFDF7" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+
+            {/* Live chart panel (right) */}
+            <rect x="458" y="556" width="448" height="490" rx="14" fill="#10251F" stroke="#2E7D4F" strokeWidth="5" />
+            <text x="482" y="594" fontFamily="Poppins, sans-serif" fontWeight={800} fontSize="20" fill="#8FD9B6" letterSpacing="2">
+              LIVE TRACTION
+            </text>
+            {[670, 760, 850, 968].map((gy) => (
+              <line key={gy} x1="482" y1={gy} x2="880" y2={gy} stroke="#1E4A3A" strokeWidth="3" strokeDasharray="10 10" />
+            ))}
+            {bars.map((b, i) => (
+              <rect
+                key={i}
+                x={b.x}
+                y={968 - b.h}
+                width={b.w}
+                height={b.h}
+                rx="7"
+                fill={i % 2 === 0 ? "#3FA66A" : "#5CE09A"}
+                stroke={INK}
+                strokeWidth="5"
+              />
+            ))}
+            <line x1="482" y1="968" x2="884" y2="968" stroke="#3FA66A" strokeWidth="6" />
+            <polyline points={trend} fill="none" stroke="#EAFBF2" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+            {bars.map((b, i) => (
+              <circle
+                key={i}
+                cx={b.x + b.w / 2}
+                cy={968 - b.h - 10 - i * 3}
+                r="8"
+                fill="#FFD166"
+                stroke={INK}
+                strokeWidth="4"
+              />
+            ))}
+
+            {/* Laptop base / keyboard deck */}
+            <polygon points="72,1112 1008,1112 928,1216 152,1216" fill="#C9D2DB" stroke={INK} strokeWidth="13" strokeLinejoin="round" />
+            <line x1="136" y1="1150" x2="944" y2="1150" stroke={INK} strokeWidth="7" opacity="0.5" />
+            {[0, 1, 2].map((row) => (
+              <g key={row}>
+                {Array.from({ length: 8 }, (_, i) => {
+                  const kx = 208 + i * 84 - row * 12;
+                  return (
+                    <rect
+                      key={i}
+                      x={kx}
+                      y={1128 + row * 22}
+                      width="64"
+                      height="14"
+                      rx="4"
+                      fill="#2B3644"
+                      stroke={INK}
+                      strokeWidth="4"
+                    />
+                  );
+                })}
+              </g>
+            ))}
+
+            {/* 100% WORKING SVG-check badge */}
+            {badgeT > 0 && (
+              <g transform={`translate(540 1310) rotate(-4) scale(${Math.max(0.001, 0.55 + 0.45 * badgeT).toFixed(3)})`}>
+                <rect x={-badgeW / 2 + 10} y="-52" width={badgeW} height="104" rx="20" fill={INK} opacity="0.85" />
+                <rect x={-badgeW / 2} y="-62" width={badgeW} height="104" rx="20" fill="#FFFDF7" stroke={INK} strokeWidth="10" />
+                <g transform={`translate(${-badgeW / 2 + 58} -10)`}>
+                  <SvgIconBadge icon="check" size={74} />
+                </g>
+                <text
+                  x={36}
+                  y="9"
+                  textAnchor="middle"
+                  fontFamily="BebasNeue, Poppins, sans-serif"
+                  fontSize="60"
+                  fill="#2E7D4F"
+                  letterSpacing="3"
+                >
+                  {badgeText}
+                </text>
+              </g>
             )}
           </g>
         );

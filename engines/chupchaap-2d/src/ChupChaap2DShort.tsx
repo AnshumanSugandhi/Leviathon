@@ -17,6 +17,8 @@ import { AbsoluteFill, Audio, staticFile, useCurrentFrame, useVideoConfig } from
 import { CameraRig, evaluateCameraTransform } from "./CameraRig";
 import { CharacterRig } from "./CharacterRig";
 import { BossCabinBackdrop, BossCabinDesk } from "./sets/BossCabinSet";
+import { BoardroomBackdrop, BoardroomTable } from "./sets/BoardroomSet";
+import { LateNightDeskBackdrop, LateNightDeskForeground } from "./sets/LateNightDeskSet";
 import { WorliRooftopSet } from "./sets/WorliRooftopSet";
 import { CalloutTag } from "./overlays/CalloutTag";
 import { Captions } from "./overlays/Captions";
@@ -127,7 +129,11 @@ export const ChupChaap2DShort: React.FC<ChupChaap2DProps> = (props) => {
       progress: beatProgress,
       localFrame: beatLocalFrame,
     });
-    const isCabin = beat.set !== "worli_rooftop";
+    const sceneSet = beat.set || "boss_cabin";
+    const isCabin = sceneSet === "boss_cabin";
+    const isRooftop = sceneSet === "worli_rooftop";
+    const isBoardroom = sceneSet === "boardroom";
+    const isLateNight = sceneSet === "late_night_desk";
     const bubbleActor = beat.speech_bubble
       ? (beat.actors || []).find((a) => a.cast_id === beat.speech_bubble?.cast_id)
       : undefined;
@@ -136,7 +142,16 @@ export const ChupChaap2DShort: React.FC<ChupChaap2DProps> = (props) => {
       <>
         <CameraRig transform={camera}>
           {/* Background plate behind the cast */}
-          {isCabin ? <BossCabinBackdrop frame={frame} /> : <WorliRooftopSet frame={frame} />}
+          {isRooftop && <WorliRooftopSet frame={frame} />}
+          {isCabin && <BossCabinBackdrop frame={frame} />}
+          {isBoardroom && (
+            <BoardroomBackdrop
+              frame={frame}
+              localFrame={beatLocalFrame}
+              screen={beat.screen || "boss_slides_x"}
+            />
+          )}
+          {isLateNight && <LateNightDeskBackdrop frame={frame} />}
           {actors.map((actor, idx) => (
             <CharacterRig
               key={`${actor.cast_id}-${idx}`}
@@ -153,9 +168,11 @@ export const ChupChaap2DShort: React.FC<ChupChaap2DProps> = (props) => {
               totalActors={actors.length}
             />
           ))}
-          {/* Cabin foreground: mahogany desk in FRONT of lower torsos/legs so
-              Boss & Bunty read waist-up behind the desk (never on the drawers). */}
+          {/* Foreground set plates: desk / table in FRONT of lower torsos so
+              cast read waist-up behind them (never standing on drawers). */}
           {isCabin && <BossCabinDesk />}
+          {isBoardroom && <BoardroomTable frame={frame} />}
+          {isLateNight && <LateNightDeskForeground frame={frame} />}
         </CameraRig>
 
         {beat.callout_tag && (
@@ -207,6 +224,15 @@ export const ChupChaap2DShort: React.FC<ChupChaap2DProps> = (props) => {
           beatFrames={beatFrames}
           spec={beat.prop_macro_spec}
         />
+        {beat.stamp && (
+          <StampOverlay
+            stamp={beat.stamp}
+            beatLocalFrame={beatLocalFrame}
+            beatFrames={beatFrames}
+            centerYpct={0.74}
+            scaleX={0.8}
+          />
+        )}
         <Captions
           captionStyle={captionStyle}
           words={words}

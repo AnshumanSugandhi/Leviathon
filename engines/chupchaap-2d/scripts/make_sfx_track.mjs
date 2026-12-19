@@ -141,12 +141,22 @@ for (const beat of bp.beats) {
     if (beat.speech_bubble) addAt(t0 + (beat.speech_bubble.at_pct ?? 0.15) * beatSec, uiPop(0.055), 0.22);
     // Callout tags: silent (chime removed — was firing on every shot).
   } else if (beat.kind === "prop_macro") {
-    addAt(t0 + 0.04, paperSlide(0.055), 0.24);
-    if (beat.prop_macro === "white_envelope_drop") {
+    const macro = beat.prop_macro;
+    if (macro === "laptop_prototype") {
+      // Live demo boot blip, no paper rustle.
+      addAt(t0 + 0.06, uiPop(0.06), 0.24);
+    } else if (macro === "dustbin_pull_page") {
+      // Whisper twist (normally beat.sfx="silent"): only a faint paper drift.
+      addAt(t0 + 0.05, paperSlide(0.03), 0.18);
+    } else {
+      addAt(t0 + 0.04, paperSlide(0.055), 0.24);
+    }
+    if (beat.stamp) addAt(t0 + (beat.stamp.at_pct ?? 0.3) * beatSec, thud(0.13), 0.4);
+    if (macro === "white_envelope_drop") {
       // Soft desk thud when the envelope lands (~frame 22 into the beat).
       addAt(t0 + 22 / FPS, thud(0.11), 0.32);
     }
-    if (beat.prop_macro === "calendar_3days" || beat.prop_macro === "calendar_grid") {
+    if (macro === "calendar_3days" || macro === "calendar_grid") {
       // Crisp clock ticks while the deadline ring draws on (generic grids
       // only tick when the blueprint actually sets a deadline day).
       const hasDeadline =
@@ -156,15 +166,15 @@ for (const beat of bp.beats) {
         for (let k = 0; k < 3; k++) addAt(t0 + 0.55 + k * 0.42, clockTick(0.06), 0.09);
       }
     }
-    if (beat.prop_macro === "dustbin_teaser" || beat.prop_macro === "dustbin_file") {
+    if (macro === "dustbin_teaser" || macro === "dustbin_file") {
       // Major location jump: scene -> dustbin.
       addAt(t0, whoosh(0.07), 0.36);
     }
-    if (beat.prop_macro === "phone_alert") {
+    if (macro === "phone_alert") {
       // Notification blip as the alert banner springs in (~frame 10).
       addAt(t0 + 10 / FPS, chime(0.07), 0.26);
     }
-    if (beat.prop_macro === "document_sheet" && String((beat.prop_macro_spec || {}).badge || "").trim()) {
+    if (macro === "document_sheet" && String((beat.prop_macro_spec || {}).badge || "").trim() && !beat.stamp) {
       // Badge slam thud (~frame 36 into the beat).
       addAt(t0 + 36 / FPS, thud(0.11), 0.32);
     }
