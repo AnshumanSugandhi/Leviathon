@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 
 import uvicorn
@@ -30,8 +31,28 @@ from .services import instagram_scheduler
 from .engines.remotion_3d.renderer import QUALITY_SCALES
 
 
+log = logging.getLogger(__name__)
+
+
+def _log_oauth_callback_urls() -> None:
+    """Print the exact OAuth redirect URIs so they can be matched against the
+    Google Cloud Console / Meta app 'Authorized redirect URIs' at a glance."""
+    from .core import social_accounts
+
+    base = social_accounts.get_public_base_url("")
+    log.info("[social] OAuth callback base URL: %s", base)
+    log.info("[social] Authorized Redirect URI (YouTube): %s", social_accounts.redirect_for("youtube"))
+    log.info("[social] Authorized Redirect URI (Instagram): %s", social_accounts.redirect_for("instagram"))
+    log.info(
+        "[social] App credentials — google: %s, instagram: %s",
+        "configured" if social_accounts.can_connect("youtube") else "MISSING (set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)",
+        "configured" if social_accounts.can_connect("instagram") else "missing (optional; IG .env tokens still work)",
+    )
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _log_oauth_callback_urls()
     start_scheduler()
     instagram_scheduler.initialize(recover_interrupted=True)
     scheduler_task = asyncio.create_task(instagram_scheduler.scheduler_loop())

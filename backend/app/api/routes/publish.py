@@ -146,6 +146,16 @@ def api_bind_account(account_id: str, req: BindAccountRequest):
         raise HTTPException(400, str(e)) from e
 
 
+@router.post("/accounts/{account_id}/test")
+def api_test_account(account_id: str):
+    """Test Connection: validate a connected account's token against the platform
+    before queueing a Reel. Never logs or echoes the token."""
+    acc = social_accounts.get(account_id)
+    if acc is None:
+        raise HTTPException(404, "Account not found.")
+    return social_accounts.test_connection(acc)
+
+
 @router.delete("/accounts/{account_id}")
 def api_delete_account(account_id: str):
     if not social_accounts.remove(account_id):

@@ -122,17 +122,24 @@ def test_publisher_runs_create_poll_publish_with_channel_credentials(monkeypatch
 
     assert media_id == "published-1"
     assert [call[0] for call in calls] == ["POST", "GET", "POST"]
+    # Non-EAA token -> Instagram Login host (graph.instagram.com).
+    assert calls[0][1].startswith("https://graph.instagram.com/v21.0/")
     assert calls[0][1].endswith("/channel-user/media")
+    # The access token must travel ONLY in the Authorization header — never in
+    # form data or query params, where httpx exception strings (persisted to the
+    # SQLite queue and shown in the UI) could leak it.
+    assert calls[0][2]["headers"]["Authorization"] == "Bearer channel-token"
     assert calls[0][2]["data"] == {
         "media_type": "REELS",
         "video_url": "https://studio.example/api/ig-media/opaque-token",
         "caption": "x" * 2200,
         "share_to_feed": "true",
-        "access_token": "channel-token",
     }
     assert calls[1][2]["params"]["fields"] == "status_code,status"
+    assert calls[1][2]["headers"]["Authorization"] == "Bearer channel-token"
     assert calls[2][1].endswith("/channel-user/media_publish")
     assert calls[2][2]["data"]["creation_id"] == "container-1"
+    assert "access_token" not in calls[2][2]["data"]
 
 
 def test_publisher_failure_is_persisted_in_queue(isolated_instagram, monkeypatch: pytest.MonkeyPatch):

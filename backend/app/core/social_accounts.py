@@ -9,6 +9,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -21,7 +22,17 @@ from urllib.parse import urlencode
 import httpx
 from dotenv import load_dotenv
 
-from .config import ALLOWED_CHANNELS, REPO_ROOT, ig_env_lookup, normalize_ig_channel_key, settings
+from .config import (
+    ALLOWED_CHANNELS,
+    REPO_ROOT,
+    ig_env_lookup,
+    ig_token_problem,
+    normalize_ig_channel_key,
+    sanitize_ig_token,
+    settings,
+)
+
+log = logging.getLogger(__name__)
 
 for _env_file in (REPO_ROOT / ".env", REPO_ROOT / "backend" / ".env"):
     if _env_file.is_file():
@@ -108,7 +119,12 @@ def _env_first(*names: str) -> str:
 
 
 def get_public_base_url(request_origin: str = "") -> str:
-    """Base URL used for OAuth callbacks & Instagram signed MP4 links."""
+    """Base URL used for OAuth callbacks & Instagram signed MP4 links.
+
+    Priority: data/social/apps.json override → PUBLIC_BASE_URL env → request origin →
+    backend localhost default (the backend serves /api/publish/callback/*, so the
+    clean default must point at the backend port, not the Vite dev server).
+    """
     saved = str(_apps_saved().get("public_base_url") or "").strip().rstrip("/")
     if saved:
         return saved
@@ -120,7 +136,7 @@ def get_public_base_url(request_origin: str = "") -> str:
         return env_url
     if request_origin:
         return request_origin.strip().rstrip("/")
-    return "http://localhost:5173"
+    return f"http://localhost:{settings.port}"
 
 
 def is_public_https(base_url: str) -> bool:
@@ -276,6 +292,9 @@ def connect_url(platform: str, channel_id: str = "", request_origin: str = "") -
     ch = channel_id.strip().lower() if channel_id and channel_id.strip().lower() in ALLOWED_CHANNELS else ""
     state = _new_state(platform, ch)
     redirect = redirect_for(platform, request_origin)
+    # Log the exact callback URL so it can be verified against the Google Cloud Console
+    # (or Meta app dashboard) authorized redirect URIs in seconds.
+    log.info("[social] %s OAuth start (channel=%s) redirect_uri=%s", platform, ch or "none", redirect)
 
     if platform == "youtube":
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
@@ -471,14 +490,17 @@ def channel_bindings() -> dict[str, dict[str, str | None]]:
 
 
 def _ig_env_credentials(channel_id: str) -> tuple[str | None, str | None]:
-    """(user_id, access_token) from per-channel env vars, then global IG env vars."""
+    """(user_id, access_token) from per-channel env vars, then global IG env vars.
+
+    The token is sanitized (quotes/whitespace/'Bearer ' prefix stripped) so a
+    dirty .env value never reaches the Graph API.
+    """
     upper = normalize_ig_channel_key(channel_id).upper()
-    token = (
+    token = sanitize_ig_token(
         ig_env_lookup(f"IG_ACCESS_TOKEN_{upper}")
         or ig_env_lookup(f"IG_TOKEN_{upper}")
         or ig_env_lookup("IG_ACCESS_TOKEN")
         or ig_env_lookup("IG_TOKEN")
-        or None
     )
     uid = ig_env_lookup(f"IG_USER_ID_{upper}") or ig_env_lookup("IG_USER_ID") or None
     if not uid or not token:
@@ -515,7 +537,27 @@ def account_for_channel(channel_id: str, platform: str) -> dict[str, Any] | None
     return None
 
 
+def account_status(a: dict[str, Any]) -> tuple[str, str]:
+    """(status, note) health of a stored account, for UI badges.
+
+    status ∈ connected | token_expired | missing_upload_scope | reconnect_required
+    """
+    if a.get("platform") == "youtube":
+        if a.get("refresh_error"):
+            return "token_expired", f"Last refresh failed: {str(a.get('refresh_error'))[:120]}"
+        if not a.get("refresh_token"):
+            return "reconnect_required", "No refresh token stored — reconnect."
+        scopes = a.get("scopes") or []
+        if scopes and not any("youtube.upload" in str(s) for s in scopes):
+            return "missing_upload_scope", "Granted scopes lack youtube.upload — reconnect and allow uploading."
+        return "connected", ""
+    if a.get("token"):
+        return "connected", ""
+    return "reconnect_required", "No access token stored — reconnect."
+
+
 def _public_account(a: dict[str, Any]) -> dict[str, Any]:
+    status, note = account_status(a)
     return {
         "id": a["id"],
         "platform": a["platform"],
@@ -524,6 +566,8 @@ def _public_account(a: dict[str, Any]) -> dict[str, Any]:
         "added": a.get("added"),
         "detail": a.get("detail") or "",
         "channels": [c for c in (a.get("channels") or []) if c in ALLOWED_CHANNELS],
+        "status": status,
+        "status_note": note,
     }
 
 
@@ -583,6 +627,7 @@ def _youtube_finish(code: str, request_origin: str = "") -> dict[str, Any]:
     if not ch.get("items"):
         raise ValueError("That Google account has no YouTube channel. Create one on YouTube first.")
     item = ch["items"][0]
+    granted = [s for s in str(tok.get("scope") or "").split() if s] or list(YT_SCOPES.split())
     acc = {
         "id": f"yt_{item['id']}",
         "platform": "youtube",
@@ -591,29 +636,60 @@ def _youtube_finish(code: str, request_origin: str = "") -> dict[str, Any]:
         "refresh_token": tok["refresh_token"],
         "access_token": tok["access_token"],
         "expires": time.time() + int(tok.get("expires_in", 3600)) - 60,
+        "scopes": granted,
     }
+    if "youtube.upload" not in " ".join(granted):
+        log.warning("[social] YouTube connection granted without youtube.upload scope: %s", granted)
     _put(acc)
     return acc
 
 
 def _yt_token(acc: dict[str, Any]) -> str:
+    """Return a valid YouTube access token, refreshing (and persisting) it when expired.
+
+    On refresh failure (expired/revoked refresh token) the error is persisted on the
+    account so the UI can badge it, and a re-auth action is raised.
+    """
     if float(acc.get("expires") or 0) > time.time():
         return str(acc["access_token"])
+    refresh_token = str(acc.get("refresh_token") or "")
+    if not refresh_token:
+        raise RuntimeError(
+            "YouTube sign-in has no refresh token stored. Reconnect this account in Settings → Connected Accounts."
+        )
     cid, secret = app_keys("google")
-    tok = _check(
-        httpx.post(
-            "https://oauth2.googleapis.com/token",
-            data={
-                "client_id": cid,
-                "client_secret": secret,
-                "refresh_token": acc["refresh_token"],
-                "grant_type": "refresh_token",
-            },
-            timeout=30,
-        ),
-        "Refreshing YouTube sign-in",
-    ).json()
+    if not cid or not secret:
+        raise RuntimeError(
+            "Google OAuth app is not configured (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET missing). "
+            "Add them in Settings → Connected Accounts, then reconnect YouTube."
+        )
+    try:
+        tok = _check(
+            httpx.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "client_id": cid,
+                    "client_secret": secret,
+                    "refresh_token": refresh_token,
+                    "grant_type": "refresh_token",
+                },
+                timeout=30,
+            ),
+            "Refreshing YouTube sign-in",
+        ).json()
+    except Exception as e:
+        acc["refresh_error"] = str(e)[:300]
+        acc["refresh_error_at"] = time.time()
+        _put(acc)
+        log.warning("[social] YouTube token refresh failed for %s: %s", acc.get("id"), str(e)[:200])
+        raise RuntimeError(
+            "YouTube sign-in expired or was revoked — reconnect this account in Settings → Connected Accounts."
+        ) from e
     acc.update(access_token=tok["access_token"], expires=time.time() + int(tok.get("expires_in", 3600)) - 60)
+    if tok.get("refresh_token"):
+        acc["refresh_token"] = str(tok["refresh_token"])  # Google may rotate refresh tokens
+    acc.pop("refresh_error", None)
+    acc.pop("refresh_error_at", None)
     _put(acc)
     return str(acc["access_token"])
 
@@ -897,29 +973,109 @@ def _instagram_finish(code: str, request_origin: str = "") -> dict[str, Any]:
 
 
 def _ig_host(acc: dict[str, Any]) -> str:
-    return FB if acc.get("api") == "facebook" else IG
+    """Graph host for an account. The token type wins: EAA (Facebook Login) tokens
+    are only valid on graph.facebook.com, Instagram Login tokens on graph.instagram.com.
+    An explicit api='facebook' flag also forces the Facebook host."""
+    if acc.get("api") == "facebook" or str(acc.get("token") or "").startswith("EAA"):
+        return FB
+    return IG
 
 
 def _ig_token(acc: dict[str, Any]) -> str:
+    """Return a usable Instagram/Facebook access token for an account.
+
+    Sanitizes the stored token and fails fast (actionable error) when it is
+    structurally unusable, so callers never send garbage to Meta. Expired-token
+    refresh stays best-effort: a refresh failure keeps the old token working
+    (if still valid) but is now logged instead of silently swallowed.
+    """
+    token = sanitize_ig_token(acc.get("token"))
+    problem = ig_token_problem(token)
+    if problem:
+        raise RuntimeError(
+            f"Instagram account '{acc.get('name') or acc.get('id')}' has an unusable access token ({problem}). "
+            "Fix it in .env or reconnect the account in Settings → Connected Accounts."
+        )
     if time.time() - float(acc.get("token_time") or 0) > 7 * 86400:
         try:
             if acc.get("api") == "facebook":
-                acc.update(token=_fb_long(acc["token"]), token_time=time.time())
+                acc.update(token=_fb_long(token), token_time=time.time())
             else:
                 r = _check(
                     httpx.get(
                         f"{IG}/refresh_access_token",
                         params={"grant_type": "ig_refresh_token"},
-                        headers={"Authorization": f"Bearer {acc['token']}"},
+                        headers={"Authorization": f"Bearer {token}"},
                         timeout=30,
                     ),
                     "Refreshing Instagram token",
                 ).json()
                 acc.update(token=r["access_token"], token_time=time.time())
             _put(acc)
-        except Exception:
-            pass
-    return str(acc["token"])
+        except Exception as e:
+            log.warning("[social] Instagram token refresh failed for %s: %s", acc.get("id"), str(e)[:160])
+    # After a successful refresh acc["token"] holds the fresh token; otherwise fall
+    # back to the sanitized stored token.
+    return sanitize_ig_token(acc.get("token") or token)
+
+
+def test_connection(acc: dict[str, Any]) -> dict[str, Any]:
+    """Fail-fast validation of an Instagram account's token via Meta's /me endpoint.
+
+    Calls GET {host}/me?fields=id,username with the sanitized token in the
+    Authorization header. Facebook *user* tokens reject the deprecated `username`
+    field (error #12), so one id-only retry follows. The token is never logged
+    or returned.
+    """
+    if acc.get("platform") != "instagram":
+        return {"ok": False, "error": "Test Connection is only available for Instagram accounts."}
+    token = sanitize_ig_token(acc.get("token"))
+    problem = ig_token_problem(token)
+    if problem:
+        return {
+            "ok": False,
+            "error": f"Stored access token is unusable ({problem}). Fix it in .env or reconnect this account.",
+        }
+    host = _ig_host(acc)
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        r = httpx.get(f"{host}/me", params={"fields": "id,username"}, headers=headers, timeout=20)
+    except httpx.HTTPError as e:
+        log.warning("[social] Instagram connection test unreachable for %s: %s", acc.get("id"), type(e).__name__)
+        return {"ok": False, "error": f"Could not reach {host} ({type(e).__name__})."}
+    try:
+        body = r.json()
+    except ValueError:
+        body = {}
+    err = body.get("error") if isinstance(body, dict) else None
+    err = err if isinstance(err, dict) else {}
+    if r.status_code >= 400 or err:
+        msg = str(err.get("message") or "")[:200] or f"HTTP {r.status_code}"
+        if err.get("code") == 12 or ("username" in msg.lower() and "deprecated" in msg.lower()):
+            # Facebook user tokens: `username` is deprecated -> verify identity with id only.
+            try:
+                r2 = httpx.get(f"{host}/me", params={"fields": "id"}, headers=headers, timeout=20)
+                body2 = r2.json()
+            except (httpx.HTTPError, ValueError):
+                body2 = {}
+            if r2.status_code < 400 and isinstance(body2, dict) and body2.get("id"):
+                log.info("[social] Instagram connection test OK for %s (id-only)", acc.get("id"))
+                return {
+                    "ok": True,
+                    "user_id": str(body2.get("id") or ""),
+                    "username": "",
+                    "host": host,
+                    "note": "Token valid — 'username' is deprecated for this token type; identity verified by id.",
+                }
+        log.info("[social] Instagram connection test FAILED for %s: %s", acc.get("id"), msg[:120])
+        return {"ok": False, "error": msg}
+    log.info("[social] Instagram connection test OK for %s", acc.get("id"))
+    return {
+        "ok": True,
+        "user_id": str(body.get("id") or ""),
+        "username": str(body.get("username") or ""),
+        "host": host,
+    }
 
 
 def instagram_upload(

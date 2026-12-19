@@ -5,6 +5,7 @@ import contextvars
 import copy
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -239,6 +240,62 @@ def _settings_value(attr: str) -> str:
     return str(getattr(settings, attr, "") or "").strip()
 
 
+# ------------------------------------------------------------------ Instagram/Facebook token hygiene
+# Meta access tokens are opaque [A-Za-z0-9_-] strings. Tokens pasted into .env or
+# shell environments often carry surrounding quotes, stray whitespace/newlines or
+# an accidental "Bearer " prefix; Meta then rejects them with
+# "Invalid OAuth access token". These helpers normalize and validate tokens so
+# publishing fails fast with an actionable message instead of a late 401.
+
+_IG_BEARER_PREFIX_RE = re.compile(r"^\s*bearer\s+", re.IGNORECASE)
+_IG_TOKEN_CHARSET_RE = re.compile(r"[A-Za-z0-9_\-]+")
+IG_GRAPH_HOSTS = {"facebook": "https://graph.facebook.com", "instagram": "https://graph.instagram.com"}
+
+
+def sanitize_ig_token(raw: str | None) -> str:
+    """Normalize a raw Meta access token.
+
+    Strips surrounding whitespace/newlines, one accidental "Bearer " prefix,
+    one layer of matching surrounding quotes, and any inner whitespace
+    (tokens pasted across line wraps). Never raises; returns "" for empty input.
+    """
+    t = str(raw or "").strip()
+    t = _IG_BEARER_PREFIX_RE.sub("", t, count=1).strip()
+    if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"'):
+        t = t[1:-1].strip()
+    return re.sub(r"\s+", "", t)
+
+
+def ig_token_problem(raw: str | None) -> str:
+    """Return a human-readable reason the token looks unusable ('' when it looks fine).
+
+    Cheap structural checks only — real validity is proven by Test Connection.
+    """
+    t = sanitize_ig_token(raw)
+    if not t:
+        return "empty"
+    if len(t) < 10:
+        return "too short to be a Meta access token"
+    if not _IG_TOKEN_CHARSET_RE.fullmatch(t):
+        return "contains characters Meta access tokens never contain (quotes, spaces, % or dots)"
+    return ""
+
+
+def ig_token_kind(token: str | None) -> str:
+    """'facebook' for Facebook Login tokens (EAA...), 'instagram' for Instagram Login tokens.
+
+    The two Meta hosts are not interchangeable: graph.facebook.com expects EAA
+    tokens, graph.instagram.com expects Instagram Login tokens. Sending an EAA
+    token to graph.instagram.com fails with "Invalid OAuth access token".
+    """
+    return "facebook" if sanitize_ig_token(token).startswith("EAA") else "instagram"
+
+
+def ig_graph_host(token: str | None) -> str:
+    """Graph API host that matches the token type (no version suffix)."""
+    return IG_GRAPH_HOSTS[ig_token_kind(token)]
+
+
 def resolve_ig_credentials(channel_id: str | None = None) -> tuple[str, str]:
     """Resolve (access_token, user_id) for a channel.
 
@@ -278,7 +335,9 @@ def resolve_ig_credentials(channel_id: str | None = None) -> tuple[str, str]:
             if env_user_id and env_user_id.strip():
                 global_user_id = env_user_id.strip()
         user_id = global_user_id
-    return token, user_id
+    # Sanitize once at the exit so quotes/whitespace/'Bearer ' prefixes from .env,
+    # settings fields or shell-injected env never reach the Graph API.
+    return sanitize_ig_token(token), user_id
 
 
 def ig_missing_env_vars(channel_id: str | None = None) -> list[str]:

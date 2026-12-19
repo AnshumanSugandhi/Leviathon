@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   api,
+  SOCIAL_STATUS_META,
   type ChannelBindingsMap,
   type ChannelId,
   type PublishPack,
@@ -93,6 +94,11 @@ export const PublishModal: React.FC<Props> = ({ job, seoOverride, onClose, onPub
 
   const boundYtId = bindings?.[channelId]?.youtube || "";
   const boundIgId = bindings?.[channelId]?.instagram || "";
+
+  // Health of the YouTube account that would actually be used for publishing.
+  const selectedYtAccount =
+    ytAccounts.find((a) => a.id === ytAccountId) || ytAccounts.find((a) => a.id === boundYtId) || null;
+  const ytStatusMeta = selectedYtAccount?.status ? SOCIAL_STATUS_META[selectedYtAccount.status] : undefined;
 
   const handlePublish = async () => {
     const platforms: SocialPlatform[] = [];
@@ -247,16 +253,53 @@ export const PublishModal: React.FC<Props> = ({ job, seoOverride, onClose, onPub
                   {boundYtId && <Pill tone="ok">Channel Bound</Pill>}
                 </label>
                 {ytAccounts.length === 0 ? (
-                  <div className="tiny">No YouTube account connected.</div>
+                  <div className="tiny">
+                    No YouTube account connected. YouTube uses Google OAuth — save the Google Client ID/Secret once in
+                    Settings, then click <strong>1-Click Connect YouTube</strong>.
+                    <div style={{ marginTop: 8 }}>
+                      <Btn
+                        variant="ghost"
+                        sm
+                        onClick={() => {
+                          onClose();
+                          navigate("/settings");
+                        }}
+                      >
+                        Connect YouTube →
+                      </Btn>
+                    </div>
+                  </div>
                 ) : (
-                  <select value={ytAccountId} onChange={(e) => setYtAccountId(e.target.value)} disabled={!useYt}>
-                    {ytAccounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                        {a.id === boundYtId ? " (Bound)" : ""}
-                      </option>
-                    ))}
-                  </select>
+                  <>
+                    <select value={ytAccountId} onChange={(e) => setYtAccountId(e.target.value)} disabled={!useYt}>
+                      {ytAccounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                          {a.id === boundYtId ? " (Bound)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                    {ytStatusMeta && (
+                      <div className="row" style={{ gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                        <Pill tone={ytStatusMeta.tone}>{ytStatusMeta.label}</Pill>
+                        {selectedYtAccount?.status_note && (
+                          <span className="tiny">{selectedYtAccount.status_note}</span>
+                        )}
+                        {ytStatusMeta.tone !== "ok" && (
+                          <Btn
+                            variant="ghost"
+                            sm
+                            onClick={() => {
+                              onClose();
+                              navigate("/settings");
+                            }}
+                          >
+                            Reconnect →
+                          </Btn>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 

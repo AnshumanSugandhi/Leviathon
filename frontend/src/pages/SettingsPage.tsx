@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   api,
+  SOCIAL_STATUS_META,
   type ChannelBindingsMap,
   type ChannelId,
   type SettingsSnapshot,
@@ -259,6 +260,23 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const testAccount = async (acc: SocialAccount) => {
+    setSocialBusy(`test:${acc.id}`);
+    try {
+      const res = await api.testSocialAccount(acc.id);
+      if (res.ok) {
+        const who = res.username ? `@${res.username}` : res.user_id ? `id ${res.user_id}` : "";
+        notify(`Connection test OK${who ? ` (${who})` : ""}${res.note ? ` — ${res.note}` : ""}.`, "ok");
+      } else {
+        notify(res.error || "Connection test failed.", "err");
+      }
+    } catch (e) {
+      notify(String(e), "err");
+    } finally {
+      setSocialBusy("");
+    }
+  };
+
   const disconnectAccount = async (acc: SocialAccount) => {
     setSocialBusy(`del:${acc.id}`);
     try {
@@ -435,7 +453,7 @@ export const SettingsPage: React.FC = () => {
                 Public Base URL (for Instagram Reels signed MP4 links via ngrok / tunnel)
               </label>
               <div className="tiny">
-                Active URL: <code>{socialApps?.effective_base_url || "http://localhost:5173"}</code>{" "}
+                Active URL: <code>{socialApps?.effective_base_url || "http://localhost:8765"}</code>{" "}
                 {socialApps?.https ? (
                   <Pill tone="ok">HTTPS signed links active</Pill>
                 ) : (
@@ -499,7 +517,12 @@ export const SettingsPage: React.FC = () => {
                 <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                   <Pill tone="accent">{acc.label}</Pill>
                   <strong>{acc.name}</strong>
-                  {acc.detail && <span className="tiny">{acc.detail}</span>}
+                  {acc.status && SOCIAL_STATUS_META[acc.status] && (
+                    <Pill tone={SOCIAL_STATUS_META[acc.status].tone}>{SOCIAL_STATUS_META[acc.status].label}</Pill>
+                  )}
+                  {(acc.detail || acc.status_note) && (
+                    <span className="tiny">{acc.status_note || acc.detail}</span>
+                  )}
                 </div>
 
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -518,6 +541,17 @@ export const SettingsPage: React.FC = () => {
                       </button>
                     );
                   })}
+                  {acc.platform === "instagram" && (
+                    <Btn
+                      variant="ghost"
+                      sm
+                      onClick={() => testAccount(acc)}
+                      disabled={socialBusy === `test:${acc.id}`}
+                      title="Verify the stored token against Meta before queueing a Reel"
+                    >
+                      {socialBusy === `test:${acc.id}` ? <Spinner /> : "Test Connection"}
+                    </Btn>
+                  )}
                   <Btn
                     variant="danger"
                     sm

@@ -762,6 +762,12 @@ export interface SocialAppsSnapshot {
   platforms: Record<SocialPlatform, SocialAppPlatformInfo>;
 }
 
+export type SocialAccountStatus =
+  | "connected"
+  | "token_expired"
+  | "missing_upload_scope"
+  | "reconnect_required";
+
 export interface SocialAccount {
   id: string;
   platform: SocialPlatform;
@@ -770,6 +776,27 @@ export interface SocialAccount {
   added?: number;
   detail?: string;
   channels: ChannelId[];
+  status?: SocialAccountStatus;
+  status_note?: string;
+}
+
+export const SOCIAL_STATUS_META: Record<
+  SocialAccountStatus,
+  { label: string; tone: "ok" | "warn" | "err" }
+> = {
+  connected: { label: "Connected", tone: "ok" },
+  token_expired: { label: "Token Expired — Reconnect", tone: "err" },
+  missing_upload_scope: { label: "Missing Upload Scope", tone: "warn" },
+  reconnect_required: { label: "Reconnect Required", tone: "err" },
+};
+
+export interface SocialConnectionTestResult {
+  ok: boolean;
+  user_id?: string;
+  username?: string;
+  host?: string;
+  note?: string;
+  error?: string;
 }
 
 export type ChannelBindingsMap = Record<ChannelId, Record<SocialPlatform, string | null>>;
@@ -1728,6 +1755,8 @@ export const api = {
       `/api/publish/accounts/${accountId}`,
       { method: "DELETE" },
     ),
+  testSocialAccount: (accountId: string) =>
+    req<SocialConnectionTestResult>(`/api/publish/accounts/${accountId}/test`, { method: "POST" }),
   publishJob: (
     jobId: string,
     payload: {
