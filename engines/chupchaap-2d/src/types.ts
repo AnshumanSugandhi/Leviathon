@@ -111,6 +111,12 @@ export interface ChupPropMacroSpec {
   deadline?: number;
   /** dustbin_file label printed on the tossed file. */
   file_label?: string;
+  /** document_sheet badge ink color override (default crimson #B9472F). */
+  badge_color?: string;
+  /** document_sheet highlight color override (default crimson #D64535). */
+  highlight_color?: string;
+  /** document_sheet: animate the fountain pen tracing the highlight ellipse. */
+  pen?: boolean;
 }
 
 /** Bottom-caption styles (`captionStyle` prop; CPU-safe, zero blur). */
@@ -281,6 +287,8 @@ export interface ChupBeat {
   // --- shared ---
   /** Card backdrop color for prop_macro / info_card beats. */
   backdrop?: ChupBackdrop;
+  /** Per-beat SFX override consumed by scripts/make_sfx_track.mjs ("silent" = no synth SFX). */
+  sfx?: "silent" | "soft" | "normal";
 }
 
 export interface ChupBeatBlueprint {

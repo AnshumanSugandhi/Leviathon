@@ -381,12 +381,25 @@ export const PropMacro: React.FC<PropMacroProps> = ({ kind, backdrop, frame, bea
         const title = String(spec?.title || "OFFICIAL DOCUMENT").trim().toUpperCase();
         const lines = (spec?.lines || []).slice(0, 4);
         const badge = String(spec?.badge || "").trim().toUpperCase();
+        const badgeColor = String(spec?.badge_color || "#B9472F").trim() || "#B9472F";
+        const highlightColor = String(spec?.highlight_color || "#D64535").trim() || "#D64535";
+        const showPen = Boolean(spec?.pen) && !(spec?.title || "").toUpperCase().includes("SINGLE PAGE");
         const badgeT = Math.min(1.08, spring({
           frame: Math.max(0, beatLocalFrame - 36),
           fps,
           config: { damping: 10, stiffness: 230, mass: 0.6 },
         }));
         const rows = Array.from({ length: 4 }, (_, i) => lines[i] || "");
+        // Fountain pen rides the highlight ellipse (same math as offer_letter_40pct).
+        const theta = -Math.PI / 2 + circle * Math.PI * 2;
+        const ex = 240 * Math.cos(theta);
+        const ey = 120 * Math.sin(theta);
+        const cosR = Math.cos((-6 * Math.PI) / 180);
+        const sinR = Math.sin((-6 * Math.PI) / 180);
+        const penX = 540 + ex * cosR - ey * sinR;
+        const penY = 880 + ex * sinR + ey * cosR;
+        const penAngle = (theta * 180) / Math.PI + 90;
+        const penBob = circle >= 1 ? Math.sin(beatLocalFrame / 6) * 3 : 0;
         return (
           <g transform={`translate(540 900) rotate(-3) scale(${popScale.toFixed(3)}) translate(-540 -900)`}>
             {/* Sheet + hard offset shadow */}
@@ -415,18 +428,22 @@ export const PropMacro: React.FC<PropMacroProps> = ({ kind, backdrop, frame, bea
               rx="240"
               ry="120"
               fill="none"
-              stroke="#D64535"
+              stroke={highlightColor}
               strokeWidth="13"
               strokeLinecap="round"
               strokeDasharray={1180}
               strokeDashoffset={1180 * (1 - circle)}
               transform="rotate(-6 540 880)"
             />
-            {/* Badge slam (e.g. REJECTED / APPROVED) */}
+            {/* Optional fountain pen tracing the highlight (demo/deal prototypes) */}
+            {showPen && (
+              <FountainPen x={penX} y={penY + penBob} angleDeg={penAngle} />
+            )}
+            {/* Badge slam (e.g. REJECTED / APPROVED / 100% WORKING) */}
             {badge && badgeT > 0 && (
               <g transform={`translate(540 1130) rotate(-9) scale(${Math.max(0.001, 0.6 + 0.4 * badgeT).toFixed(3)})`}>
-                <rect x="-190" y="-52" width="380" height="104" rx="14" fill="none" stroke="#B9472F" strokeWidth="12" />
-                <text x="0" y="26" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="72" fill="#B9472F" letterSpacing="4">
+                <rect x="-190" y="-52" width="380" height="104" rx="14" fill="none" stroke={badgeColor} strokeWidth="12" />
+                <text x="0" y="26" textAnchor="middle" fontFamily="BebasNeue, Poppins, sans-serif" fontSize="72" fill={badgeColor} letterSpacing="4">
                   {badge}
                 </text>
               </g>

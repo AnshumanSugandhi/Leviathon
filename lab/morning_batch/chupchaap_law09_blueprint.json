@@ -1,0 +1,2331 @@
+{
+  "schema_version": "chupchaap_2d/v1",
+  "engine": "chupchaap_2d",
+  "title": "ChupChaap Law #9 — Win Through Actions, Never Through Argument (Fast 2D)",
+  "episode_id": "chupchaap_law09",
+  "channel": "chupchaap",
+  "aspect": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "total_frames": 2353,
+  "duration_sec": 78.433,
+  "audio": "chupchaap_law09_viraj.mp3",
+  "sfx_audio": "chupchaap_law09_sfx.wav",
+  "cast": [
+    {
+      "id": "bunty",
+      "name": "Bunty",
+      "role": "protagonist",
+      "outfit_style": "shirt_smart",
+      "outfit_color": "#CFE0EE",
+      "accent_color": "#2C7A7B",
+      "hair_style": "textured",
+      "hair_color": "#1B1725",
+      "accessories": [],
+      "skin_color": "#E3A35D",
+      "voice_id": "",
+      "scale": 0.96
+    },
+    {
+      "id": "boss",
+      "name": "Boss",
+      "role": "authority",
+      "outfit_style": "suit",
+      "outfit_color": "#2B3242",
+      "accent_color": "#D9A86A",
+      "hair_style": "side_part",
+      "hair_color": "#1B1725",
+      "accessories": [
+        "moustache"
+      ],
+      "skin_color": "#D9954A",
+      "voice_id": "",
+      "scale": 1.04
+    },
+    {
+      "id": "kabir",
+      "name": "Kabir",
+      "role": "narrator",
+      "outfit_style": "mandarin",
+      "outfit_color": "#2B2320",
+      "accent_color": "#C9A86A",
+      "hair_style": "side_swept",
+      "hair_color": "#1B1725",
+      "accessories": [
+        "glasses",
+        "stubble"
+      ],
+      "skin_color": "#E3A35D",
+      "voice_id": "",
+      "scale": 1.0
+    }
+  ],
+  "beats": [
+    {
+      "id": "beat_01_hook_pitch",
+      "index": 0,
+      "a": 0,
+      "b": 57,
+      "start_sec": 0.0,
+      "end_sec": 1.9,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "push_in",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "present_prop",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty",
+          "prop": "paper"
+        }
+      ],
+      "callout_tag": {
+        "text": "30 MIN LEFT",
+        "theme": "yellow",
+        "variant": "stat",
+        "at_pct": 0.1,
+        "side": "right"
+      },
+      "punch_text": "30 MIN PITCH"
+    },
+    {
+      "id": "beat_02_hook_file",
+      "index": 1,
+      "a": 57,
+      "b": 129,
+      "start_sec": 1.9,
+      "end_sec": 4.3,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "hold",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "present_prop",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty",
+          "prop": "paper"
+        }
+      ],
+      "callout_tag": {
+        "text": "2 HAFTE KI FILE",
+        "theme": "red",
+        "variant": "pill",
+        "at_pct": 0.4,
+        "side": "left"
+      },
+      "punch_text": "SABKE SAAMNE"
+    },
+    {
+      "id": "beat_03_hook_dustbin",
+      "index": 2,
+      "a": 129,
+      "b": 194,
+      "start_sec": 4.3,
+      "end_sec": 6.467,
+      "kind": "prop_macro",
+      "prop_macro": "dustbin_file",
+      "prop_macro_spec": {
+        "file_label": "2 WEEKS WORK",
+        "caption": "DUSTBIN MEIN",
+        "caption_top_pct": 12,
+        "caption_color": "#FFD166"
+      },
+      "backdrop": "slate"
+    },
+    {
+      "id": "beat_04_stakes_appraisal_izzat",
+      "index": 3,
+      "a": 194,
+      "b": 266,
+      "start_sec": 6.467,
+      "end_sec": 8.867,
+      "kind": "info_card",
+      "layout": "split_compare",
+      "card": {
+        "title": "APPRAISAL YA IZZAT",
+        "left": {
+          "label": "APPRAISAL",
+          "value": "GAYA",
+          "theme": "red"
+        },
+        "right": {
+          "label": "IZZAT",
+          "value": "GAYI",
+          "theme": "yellow"
+        },
+        "center_badge": "YA"
+      },
+      "backdrop": "crimson"
+    },
+    {
+      "id": "beat_05_lad_padega",
+      "index": 4,
+      "a": 266,
+      "b": 350,
+      "start_sec": 8.867,
+      "end_sec": 11.667,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "tight_left",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "LAD PADEGA?",
+        "theme": "yellow",
+        "variant": "pill",
+        "at_pct": 0.55,
+        "side": "left",
+        "y": 0.22
+      },
+      "punch_text": "SABKO LAGA"
+    },
+    {
+      "id": "beat_06_maafi_maangi",
+      "index": 5,
+      "a": 350,
+      "b": 435,
+      "start_sec": 11.667,
+      "end_sec": 14.5,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "tight_right",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "MAAFI MANGI?",
+        "theme": "red",
+        "variant": "pill",
+        "at_pct": 0.5,
+        "side": "right",
+        "y": 0.22
+      },
+      "punch_text": "NAUKRI BACHANE"
+    },
+    {
+      "id": "beat_07_ulta_hua",
+      "index": 6,
+      "a": 435,
+      "b": 519,
+      "start_sec": 14.5,
+      "end_sec": 17.3,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "tight_left",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "ULTA HUA!",
+        "theme": "green",
+        "variant": "pill",
+        "at_pct": 0.42,
+        "side": "left",
+        "y": 0.22
+      },
+      "punch_text": null
+    },
+    {
+      "id": "beat_08_halki_smile",
+      "index": 7,
+      "a": 519,
+      "b": 590,
+      "start_sec": 17.3,
+      "end_sec": 19.667,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "tight_left",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "warm",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "HALKI SI SMILE",
+        "theme": "white",
+        "variant": "pill",
+        "at_pct": 0.2,
+        "side": "left",
+        "y": 0.22
+      },
+      "punch_text": "HALKI SMILE"
+    },
+    {
+      "id": "beat_09_theek_hai_sir",
+      "index": 8,
+      "a": 590,
+      "b": 665,
+      "start_sec": 19.667,
+      "end_sec": 22.167,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "tight_left",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "speech_bubble": {
+        "cast_id": "bunty",
+        "text": "THEEK HAI SIR.",
+        "at_pct": 0.06
+      }
+    },
+    {
+      "id": "beat_10_calm_exit",
+      "index": 9,
+      "a": 665,
+      "b": 750,
+      "start_sec": 22.167,
+      "end_sec": 25.0,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "pull_out",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.26,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.74,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "BINA EK SHABD",
+        "theme": "white",
+        "variant": "pill",
+        "at_pct": 0.12,
+        "side": "left"
+      },
+      "punch_text": "CALM EXIT"
+    },
+    {
+      "id": "beat_11_boss_laughs",
+      "index": 10,
+      "a": 750,
+      "b": 838,
+      "start_sec": 25.0,
+      "end_sec": 27.933,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "tight_right",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "hands_on_hips",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "EK CHEEZ MISS KI",
+        "theme": "yellow",
+        "variant": "pill",
+        "at_pct": 0.48,
+        "side": "right",
+        "y": 0.22
+      },
+      "punch_text": "BOSS HASNE LAGA"
+    },
+    {
+      "id": "beat_12_page_pulled",
+      "index": 11,
+      "a": 838,
+      "b": 883,
+      "start_sec": 27.933,
+      "end_sec": 29.433,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "whip_left",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "present_prop",
+          "facing": "right",
+          "anchor": {
+            "x": 0.32,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss",
+          "prop": "paper"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.74,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "DUSTBIN SE?",
+        "theme": "white",
+        "variant": "pill",
+        "at_pct": 0.15,
+        "side": "left"
+      },
+      "punch_text": "1 SINGLE PAGE"
+    },
+    {
+      "id": "beat_13_whisper_single_page",
+      "index": 12,
+      "a": 883,
+      "b": 971,
+      "start_sec": 29.433,
+      "end_sec": 32.367,
+      "kind": "prop_macro",
+      "prop_macro": "document_sheet",
+      "prop_macro_spec": {
+        "title": "1 SINGLE PAGE",
+        "badge": "KEY IDEA",
+        "caption": "DUSTBIN SE NIKALA",
+        "caption_top_pct": 84,
+        "caption_color": "#FFD166",
+        "lines": [
+          "EK PAGE · EK IDEA",
+          "BAKI SAB NOISE"
+        ]
+      },
+      "backdrop": "slate",
+      "sfx": "silent"
+    },
+    {
+      "id": "beat_14_72_hours",
+      "index": 13,
+      "a": 971,
+      "b": 1034,
+      "start_sec": 32.367,
+      "end_sec": 34.467,
+      "kind": "prop_macro",
+      "prop_macro": "calendar_grid",
+      "prop_macro_spec": {
+        "header": "72 HOURS",
+        "today": 1,
+        "ticked": [
+          1,
+          2
+        ],
+        "deadline": 3,
+        "caption": "NO COMPLAINT · ONLY BUILD",
+        "caption_top_pct": 84,
+        "caption_color": "#FFD166"
+      },
+      "backdrop": "teal"
+    },
+    {
+      "id": "beat_15_no_shikayat",
+      "index": 14,
+      "a": 1034,
+      "b": 1099,
+      "start_sec": 34.467,
+      "end_sec": 36.633,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "tight_left",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "stern",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "NA SHIKAYAT",
+        "theme": "white",
+        "variant": "pill",
+        "at_pct": 0.2,
+        "side": "left",
+        "y": 0.22
+      },
+      "punch_text": "NA BEHAS"
+    },
+    {
+      "id": "beat_16_sirf_build",
+      "index": 15,
+      "a": 1099,
+      "b": 1174,
+      "start_sec": 36.633,
+      "end_sec": 39.133,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "hold",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "stern",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "RAAT DIN",
+        "theme": "yellow",
+        "variant": "pill",
+        "at_pct": 0.25,
+        "side": "left"
+      },
+      "punch_text": "SIRF BUILD"
+    },
+    {
+      "id": "beat_17_live_prototype",
+      "index": 16,
+      "a": 1174,
+      "b": 1254,
+      "start_sec": 39.133,
+      "end_sec": 41.8,
+      "kind": "prop_macro",
+      "prop_macro": "document_sheet",
+      "prop_macro_spec": {
+        "title": "LIVE PROTOTYPE READY",
+        "badge": "100% WORKING",
+        "badge_color": "#2E7D4F",
+        "highlight_color": "#2E7D4F",
+        "pen": true,
+        "caption": "WORKING PROTOTYPE",
+        "caption_top_pct": 12,
+        "caption_color": "#5CE09A",
+        "lines": [
+          "1 PAGE → FULL DEMO",
+          "RAAT DIN · ZERO BREAK"
+        ]
+      },
+      "backdrop": "slate"
+    },
+    {
+      "id": "beat_18_khel_khatam",
+      "index": 17,
+      "a": 1254,
+      "b": 1344,
+      "start_sec": 41.8,
+      "end_sec": 44.8,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "push_in",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "smug",
+          "pose": "present_prop",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty",
+          "prop": "paper"
+        }
+      ],
+      "callout_tag": {
+        "text": "KHEL KHATAM?",
+        "theme": "red",
+        "variant": "pill",
+        "at_pct": 0.46,
+        "side": "right"
+      },
+      "punch_text": "CLIENT MEETING"
+    },
+    {
+      "id": "beat_19_slides_vs_demo",
+      "index": 18,
+      "a": 1344,
+      "b": 1410,
+      "start_sec": 44.8,
+      "end_sec": 47.0,
+      "kind": "info_card",
+      "layout": "split_compare",
+      "card": {
+        "title": "CLIENT MEETING",
+        "left": {
+          "label": "BOSS SLIDES",
+          "value": "BAND ❌",
+          "theme": "red"
+        },
+        "right": {
+          "label": "BUNTY DEMO",
+          "value": "LIVE ✅",
+          "theme": "green"
+        },
+        "center_badge": "VS"
+      },
+      "backdrop": "slate"
+    },
+    {
+      "id": "beat_20_client_deal",
+      "index": 19,
+      "a": 1410,
+      "b": 1472,
+      "start_sec": 47.0,
+      "end_sec": 49.067,
+      "kind": "prop_macro",
+      "prop_macro": "document_sheet",
+      "prop_macro_spec": {
+        "title": "CLIENT DEAL",
+        "badge": "SIGNED ✓",
+        "badge_color": "#2E7D4F",
+        "highlight_color": "#2E7D4F",
+        "pen": true,
+        "caption": "DEAL SIGN",
+        "caption_top_pct": 12,
+        "caption_color": "#1A161A",
+        "lines": [
+          "BUNTY LIVE DEMO",
+          "CLIENT APPROVED"
+        ]
+      },
+      "backdrop": "mustard"
+    },
+    {
+      "id": "beat_21_deal_signed_stamp",
+      "index": 20,
+      "a": 1472,
+      "b": 1534,
+      "start_sec": 49.067,
+      "end_sec": 51.133,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "hold",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "shocked",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "stamp": {
+        "text": "DEAL SIGNED",
+        "theme": "green",
+        "at_pct": 0.34,
+        "rotate": -6
+      },
+      "punch_text": null
+    },
+    {
+      "id": "beat_22_boss_shocked",
+      "index": 21,
+      "a": 1534,
+      "b": 1604,
+      "start_sec": 51.133,
+      "end_sec": 53.467,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "tight_right",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "shocked",
+          "pose": "arms_up_shock",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "MAZAAK UDANE WALE",
+        "theme": "white",
+        "variant": "pill",
+        "at_pct": 0.15,
+        "side": "right",
+        "y": 0.22
+      },
+      "punch_text": "BOSS SHOCKED"
+    },
+    {
+      "id": "beat_23_ek_shabd_nahi",
+      "index": 22,
+      "a": 1604,
+      "b": 1682,
+      "start_sec": 53.467,
+      "end_sec": 56.067,
+      "kind": "scene",
+      "set": "boss_cabin",
+      "camera": "tight_left",
+      "actors": [
+        {
+          "cast_id": "bunty",
+          "expression": "composed",
+          "pose": "rest",
+          "facing": "right",
+          "anchor": {
+            "x": 0.3,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "boss"
+        },
+        {
+          "cast_id": "boss",
+          "expression": "shocked",
+          "pose": "rest",
+          "facing": "left",
+          "anchor": {
+            "x": 0.72,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "bunty"
+        }
+      ],
+      "callout_tag": {
+        "text": "EK SHABD NAHI THA",
+        "theme": "yellow",
+        "variant": "pill",
+        "at_pct": 0.28,
+        "side": "left",
+        "y": 0.22
+      },
+      "punch_text": "SIRF SMILE"
+    },
+    {
+      "id": "beat_24_robert_greene",
+      "index": 23,
+      "a": 1682,
+      "b": 1754,
+      "start_sec": 56.067,
+      "end_sec": 58.467,
+      "kind": "scene",
+      "set": "worli_rooftop",
+      "camera": "push_in",
+      "actors": [
+        {
+          "cast_id": "kabir",
+          "expression": "calm",
+          "pose": "present_prop",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.5,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "camera"
+        }
+      ],
+      "callout_tag": {
+        "text": "ROBERT GREENE",
+        "theme": "white",
+        "variant": "pill",
+        "at_pct": 0.32,
+        "side": "right"
+      },
+      "stamp": {
+        "text": "LAW #9",
+        "theme": "red",
+        "at_pct": 0.68,
+        "rotate": -6
+      }
+    },
+    {
+      "id": "beat_25_ego_vs_action",
+      "index": 24,
+      "a": 1754,
+      "b": 1841,
+      "start_sec": 58.467,
+      "end_sec": 61.367,
+      "kind": "info_card",
+      "layout": "split_compare",
+      "card": {
+        "title": "LAW #9",
+        "left": {
+          "label": "EGO → BEHAS",
+          "value": "❌",
+          "theme": "red"
+        },
+        "right": {
+          "label": "ACTION → JEET",
+          "value": "✅",
+          "theme": "green"
+        },
+        "center_badge": "VS"
+      },
+      "backdrop": "crimson"
+    },
+    {
+      "id": "beat_26_action_jeet",
+      "index": 25,
+      "a": 1841,
+      "b": 1895,
+      "start_sec": 61.367,
+      "end_sec": 63.167,
+      "kind": "scene",
+      "set": "worli_rooftop",
+      "camera": "push_in",
+      "actors": [
+        {
+          "cast_id": "kabir",
+          "expression": "smug",
+          "pose": "point_out",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.5,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "camera"
+        }
+      ],
+      "callout_tag": {
+        "text": "ACTION = JEET",
+        "theme": "green",
+        "variant": "pill",
+        "at_pct": 0.15,
+        "side": "right"
+      },
+      "punch_text": "ACTION JEET"
+    },
+    {
+      "id": "beat_27_ladoge_ya_game",
+      "index": 26,
+      "a": 1895,
+      "b": 1965,
+      "start_sec": 63.167,
+      "end_sec": 65.5,
+      "kind": "scene",
+      "set": "worli_rooftop",
+      "camera": "push_in",
+      "actors": [
+        {
+          "cast_id": "kabir",
+          "expression": "smug",
+          "pose": "point_out",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.5,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "camera"
+        }
+      ],
+      "callout_tag": {
+        "text": "LADOGE YA GAME PALTOGE?",
+        "theme": "yellow",
+        "variant": "pill",
+        "at_pct": 0.12,
+        "side": "right"
+      },
+      "punch_text": "TUM BATAO"
+    },
+    {
+      "id": "beat_28_game_palat_doge",
+      "index": 27,
+      "a": 1965,
+      "b": 2032,
+      "start_sec": 65.5,
+      "end_sec": 67.733,
+      "kind": "scene",
+      "set": "worli_rooftop",
+      "camera": "push_in",
+      "actors": [
+        {
+          "cast_id": "kabir",
+          "expression": "smug",
+          "pose": "hands_on_hips",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.5,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "camera"
+        }
+      ],
+      "punch_text": "GAME PALAT DOGE"
+    },
+    {
+      "id": "beat_29_cta_comment_law9",
+      "index": 28,
+      "a": 2032,
+      "b": 2096,
+      "start_sec": 67.733,
+      "end_sec": 69.867,
+      "kind": "info_card",
+      "layout": "stamp_verdict",
+      "card": {
+        "verdict": "COMMENT: LAW 9",
+        "subtitle": "AAJ HI LIKHO"
+      },
+      "backdrop": "crimson"
+    },
+    {
+      "id": "beat_30_next_law10_pill",
+      "index": 29,
+      "a": 2096,
+      "b": 2182,
+      "start_sec": 69.867,
+      "end_sec": 72.733,
+      "kind": "scene",
+      "set": "worli_rooftop",
+      "camera": "push_in",
+      "actors": [
+        {
+          "cast_id": "kabir",
+          "expression": "smug",
+          "pose": "present_prop",
+          "facing": "camera",
+          "anchor": {
+            "x": 0.5,
+            "y": 0.87
+          },
+          "talk": false,
+          "look_at": "camera"
+        }
+      ],
+      "callout_tag": {
+        "text": "NEXT: LAW #10",
+        "theme": "red",
+        "variant": "pill",
+        "at_pct": 0.35,
+        "side": "right"
+      },
+      "punch_text": "TOXIC FRIEND"
+    },
+    {
+      "id": "beat_31_teaser_law10",
+      "index": 30,
+      "a": 2182,
+      "b": 2269,
+      "start_sec": 72.733,
+      "end_sec": 75.633,
+      "kind": "info_card",
+      "layout": "stamp_verdict",
+      "card": {
+        "verdict": "NEXT: LAW #10",
+        "subtitle": "TOXIC FRIEND SE KAISE BACHE?"
+      },
+      "backdrop": "teal"
+    },
+    {
+      "id": "beat_32_follow_chupchaap",
+      "index": 31,
+      "a": 2269,
+      "b": 2353,
+      "start_sec": 75.633,
+      "end_sec": 78.433,
+      "kind": "info_card",
+      "layout": "stamp_verdict",
+      "card": {
+        "verdict": "AAJ HI",
+        "subtitle": "FOLLOW KARO — CHUPCHAAP"
+      },
+      "backdrop": "mustard"
+    }
+  ],
+  "words": [
+    {
+      "w": "30",
+      "s": 0.0,
+      "e": 0.36
+    },
+    {
+      "w": "minute",
+      "s": 0.36,
+      "e": 0.62
+    },
+    {
+      "w": "mein",
+      "s": 0.62,
+      "e": 0.78
+    },
+    {
+      "w": "client",
+      "s": 0.78,
+      "e": 1.12
+    },
+    {
+      "w": "pitch",
+      "s": 1.12,
+      "e": 1.36
+    },
+    {
+      "w": "thi",
+      "s": 1.36,
+      "e": 1.86
+    },
+    {
+      "w": "aur",
+      "s": 1.86,
+      "e": 2.36
+    },
+    {
+      "w": "boss",
+      "s": 2.36,
+      "e": 2.66
+    },
+    {
+      "w": "ne",
+      "s": 2.66,
+      "e": 2.84
+    },
+    {
+      "w": "sabke",
+      "s": 2.84,
+      "e": 3.36
+    },
+    {
+      "w": "saamne",
+      "s": 3.36,
+      "e": 3.74
+    },
+    {
+      "w": "bunty",
+      "s": 3.74,
+      "e": 4.16
+    },
+    {
+      "w": "ki",
+      "s": 4.16,
+      "e": 4.3
+    },
+    {
+      "w": "do",
+      "s": 4.3,
+      "e": 4.56
+    },
+    {
+      "w": "hafte",
+      "s": 4.56,
+      "e": 4.9
+    },
+    {
+      "w": "ki",
+      "s": 4.9,
+      "e": 5.06
+    },
+    {
+      "w": "file",
+      "s": 5.06,
+      "e": 5.34
+    },
+    {
+      "w": "dustbin",
+      "s": 5.34,
+      "e": 5.78
+    },
+    {
+      "w": "mein",
+      "s": 5.78,
+      "e": 5.94
+    },
+    {
+      "w": "phenk",
+      "s": 5.94,
+      "e": 6.16
+    },
+    {
+      "w": "di",
+      "s": 6.16,
+      "e": 6.46
+    },
+    {
+      "w": "ya",
+      "s": 6.46,
+      "e": 7.04
+    },
+    {
+      "w": "to",
+      "s": 7.04,
+      "e": 7.18
+    },
+    {
+      "w": "aaj",
+      "s": 7.18,
+      "e": 7.32
+    },
+    {
+      "w": "bunty",
+      "s": 7.32,
+      "e": 7.7
+    },
+    {
+      "w": "ka",
+      "s": 7.7,
+      "e": 7.84
+    },
+    {
+      "w": "appraisal",
+      "s": 7.84,
+      "e": 8.24
+    },
+    {
+      "w": "gaya",
+      "s": 8.24,
+      "e": 8.72
+    },
+    {
+      "w": "ya",
+      "s": 8.72,
+      "e": 9.22
+    },
+    {
+      "w": "uski",
+      "s": 9.22,
+      "e": 9.5
+    },
+    {
+      "w": "izzat",
+      "s": 9.5,
+      "e": 10.16
+    },
+    {
+      "w": "sabko",
+      "s": 10.16,
+      "e": 10.841
+    },
+    {
+      "w": "laga",
+      "s": 10.841,
+      "e": 11.061
+    },
+    {
+      "w": "bunty",
+      "s": 11.061,
+      "e": 11.421
+    },
+    {
+      "w": "wahin",
+      "s": 11.421,
+      "e": 11.741
+    },
+    {
+      "w": "lad",
+      "s": 11.741,
+      "e": 11.981
+    },
+    {
+      "w": "padega",
+      "s": 11.981,
+      "e": 12.861
+    },
+    {
+      "w": "kya",
+      "s": 12.861,
+      "e": 12.981
+    },
+    {
+      "w": "usne",
+      "s": 12.981,
+      "e": 13.221
+    },
+    {
+      "w": "apni",
+      "s": 13.221,
+      "e": 13.421
+    },
+    {
+      "w": "naukri",
+      "s": 13.421,
+      "e": 13.761
+    },
+    {
+      "w": "bachane",
+      "s": 13.761,
+      "e": 14.181
+    },
+    {
+      "w": "ke",
+      "s": 14.181,
+      "e": 14.341
+    },
+    {
+      "w": "liye",
+      "s": 14.341,
+      "e": 14.401
+    },
+    {
+      "w": "boss",
+      "s": 14.401,
+      "e": 14.681
+    },
+    {
+      "w": "se",
+      "s": 14.681,
+      "e": 14.861
+    },
+    {
+      "w": "maafi",
+      "s": 14.861,
+      "e": 15.121
+    },
+    {
+      "w": "maangi",
+      "s": 15.121,
+      "e": 15.681
+    },
+    {
+      "w": "ulta",
+      "s": 15.681,
+      "e": 16.421
+    },
+    {
+      "w": "hua",
+      "s": 16.421,
+      "e": 17.161
+    },
+    {
+      "w": "bunty",
+      "s": 17.161,
+      "e": 17.541
+    },
+    {
+      "w": "ne",
+      "s": 17.541,
+      "e": 17.681
+    },
+    {
+      "w": "bas",
+      "s": 17.681,
+      "e": 17.861
+    },
+    {
+      "w": "halki",
+      "s": 17.861,
+      "e": 18.281
+    },
+    {
+      "w": "si",
+      "s": 18.281,
+      "e": 18.441
+    },
+    {
+      "w": "smile",
+      "s": 18.441,
+      "e": 18.801
+    },
+    {
+      "w": "di",
+      "s": 18.801,
+      "e": 19.341
+    },
+    {
+      "w": "bola",
+      "s": 19.341,
+      "e": 19.761
+    },
+    {
+      "w": "theek",
+      "s": 19.761,
+      "e": 20.321
+    },
+    {
+      "w": "hai",
+      "s": 20.321,
+      "e": 20.421
+    },
+    {
+      "w": "sir",
+      "s": 20.421,
+      "e": 20.721
+    },
+    {
+      "w": "aur",
+      "s": 21.078,
+      "e": 21.238
+    },
+    {
+      "w": "bina",
+      "s": 21.238,
+      "e": 21.618
+    },
+    {
+      "w": "ek",
+      "s": 21.618,
+      "e": 21.778
+    },
+    {
+      "w": "shabd",
+      "s": 21.778,
+      "e": 22.058
+    },
+    {
+      "w": "bole",
+      "s": 22.058,
+      "e": 22.518
+    },
+    {
+      "w": "chupchaap",
+      "s": 22.518,
+      "e": 23.038
+    },
+    {
+      "w": "bahar",
+      "s": 23.038,
+      "e": 23.298
+    },
+    {
+      "w": "nikal",
+      "s": 23.298,
+      "e": 23.538
+    },
+    {
+      "w": "gaya",
+      "s": 23.538,
+      "e": 23.998
+    },
+    {
+      "w": "boss",
+      "s": 23.998,
+      "e": 24.718
+    },
+    {
+      "w": "hasne",
+      "s": 24.718,
+      "e": 25.118
+    },
+    {
+      "w": "laga",
+      "s": 25.118,
+      "e": 25.878
+    },
+    {
+      "w": "par",
+      "s": 25.878,
+      "e": 26.038
+    },
+    {
+      "w": "usne",
+      "s": 26.038,
+      "e": 26.278
+    },
+    {
+      "w": "ek",
+      "s": 26.278,
+      "e": 26.698
+    },
+    {
+      "w": "cheez",
+      "s": 26.698,
+      "e": 26.878
+    },
+    {
+      "w": "notice",
+      "s": 26.878,
+      "e": 27.258
+    },
+    {
+      "w": "nahi",
+      "s": 27.258,
+      "e": 27.478
+    },
+    {
+      "w": "ki",
+      "s": 27.478,
+      "e": 27.938
+    },
+    {
+      "w": "bunty",
+      "s": 27.938,
+      "e": 28.578
+    },
+    {
+      "w": "us",
+      "s": 28.578,
+      "e": 28.778
+    },
+    {
+      "w": "dustbin",
+      "s": 28.778,
+      "e": 29.238
+    },
+    {
+      "w": "se",
+      "s": 29.238,
+      "e": 29.398
+    },
+    {
+      "w": "ek",
+      "s": 29.398,
+      "e": 29.698
+    },
+    {
+      "w": "single",
+      "s": 29.698,
+      "e": 30.198
+    },
+    {
+      "w": "page",
+      "s": 30.266,
+      "e": 30.466
+    },
+    {
+      "w": "nikal",
+      "s": 30.466,
+      "e": 30.826
+    },
+    {
+      "w": "kar",
+      "s": 30.826,
+      "e": 31.026
+    },
+    {
+      "w": "apne",
+      "s": 31.026,
+      "e": 31.226
+    },
+    {
+      "w": "saath",
+      "s": 31.226,
+      "e": 31.546
+    },
+    {
+      "w": "le",
+      "s": 31.546,
+      "e": 31.706
+    },
+    {
+      "w": "gaya",
+      "s": 31.706,
+      "e": 31.986
+    },
+    {
+      "w": "tha",
+      "s": 31.986,
+      "e": 32.366
+    },
+    {
+      "w": "agle",
+      "s": 32.366,
+      "e": 33.006
+    },
+    {
+      "w": "72",
+      "s": 33.006,
+      "e": 33.386
+    },
+    {
+      "w": "ghante",
+      "s": 33.386,
+      "e": 33.946
+    },
+    {
+      "w": "bunty",
+      "s": 33.946,
+      "e": 34.386
+    },
+    {
+      "w": "ne",
+      "s": 34.386,
+      "e": 34.526
+    },
+    {
+      "w": "kisi",
+      "s": 34.526,
+      "e": 34.886
+    },
+    {
+      "w": "se",
+      "s": 34.886,
+      "e": 35.066
+    },
+    {
+      "w": "baat",
+      "s": 35.066,
+      "e": 35.226
+    },
+    {
+      "w": "nahi",
+      "s": 35.226,
+      "e": 35.446
+    },
+    {
+      "w": "ki",
+      "s": 35.446,
+      "e": 35.786
+    },
+    {
+      "w": "na",
+      "s": 35.786,
+      "e": 36.266
+    },
+    {
+      "w": "shikayat",
+      "s": 36.266,
+      "e": 36.986
+    },
+    {
+      "w": "na",
+      "s": 36.986,
+      "e": 37.166
+    },
+    {
+      "w": "behas",
+      "s": 37.166,
+      "e": 37.706
+    },
+    {
+      "w": "bas",
+      "s": 37.706,
+      "e": 38.226
+    },
+    {
+      "w": "raat",
+      "s": 38.226,
+      "e": 38.626
+    },
+    {
+      "w": "din",
+      "s": 38.626,
+      "e": 38.926
+    },
+    {
+      "w": "us",
+      "s": 38.926,
+      "e": 39.246
+    },
+    {
+      "w": "ek",
+      "s": 39.246,
+      "e": 39.606
+    },
+    {
+      "w": "page",
+      "s": 39.674,
+      "e": 39.894
+    },
+    {
+      "w": "ka",
+      "s": 39.894,
+      "e": 40.074
+    },
+    {
+      "w": "working",
+      "s": 40.074,
+      "e": 40.514
+    },
+    {
+      "w": "prototype",
+      "s": 40.514,
+      "e": 41.054
+    },
+    {
+      "w": "ready",
+      "s": 41.054,
+      "e": 41.274
+    },
+    {
+      "w": "kar",
+      "s": 41.274,
+      "e": 41.494
+    },
+    {
+      "w": "diya",
+      "s": 41.494,
+      "e": 41.814
+    },
+    {
+      "w": "client",
+      "s": 41.814,
+      "e": 42.574
+    },
+    {
+      "w": "meeting",
+      "s": 42.574,
+      "e": 42.934
+    },
+    {
+      "w": "mein",
+      "s": 42.934,
+      "e": 43.054
+    },
+    {
+      "w": "boss",
+      "s": 43.054,
+      "e": 43.354
+    },
+    {
+      "w": "ko",
+      "s": 43.354,
+      "e": 43.494
+    },
+    {
+      "w": "laga",
+      "s": 43.494,
+      "e": 43.714
+    },
+    {
+      "w": "bunty",
+      "s": 43.714,
+      "e": 44.174
+    },
+    {
+      "w": "ka",
+      "s": 44.174,
+      "e": 44.294
+    },
+    {
+      "w": "khel",
+      "s": 44.294,
+      "e": 44.534
+    },
+    {
+      "w": "khatam",
+      "s": 44.534,
+      "e": 45.094
+    },
+    {
+      "w": "par",
+      "s": 45.094,
+      "e": 45.634
+    },
+    {
+      "w": "client",
+      "s": 45.634,
+      "e": 46.014
+    },
+    {
+      "w": "ne",
+      "s": 46.014,
+      "e": 46.154
+    },
+    {
+      "w": "boss",
+      "s": 46.154,
+      "e": 46.474
+    },
+    {
+      "w": "ki",
+      "s": 46.474,
+      "e": 46.654
+    },
+    {
+      "w": "slide",
+      "s": 46.654,
+      "e": 46.894
+    },
+    {
+      "w": "band",
+      "s": 46.894,
+      "e": 47.154
+    },
+    {
+      "w": "karwa",
+      "s": 47.154,
+      "e": 47.454
+    },
+    {
+      "w": "di",
+      "s": 47.454,
+      "e": 47.934
+    },
+    {
+      "w": "bunty",
+      "s": 47.934,
+      "e": 48.314
+    },
+    {
+      "w": "ka",
+      "s": 48.314,
+      "e": 48.414
+    },
+    {
+      "w": "live",
+      "s": 48.414,
+      "e": 48.754
+    },
+    {
+      "w": "demo",
+      "s": 48.754,
+      "e": 49.014
+    },
+    {
+      "w": "dekha",
+      "s": 49.014,
+      "e": 49.523
+    },
+    {
+      "w": "aur",
+      "s": 49.543,
+      "e": 49.743
+    },
+    {
+      "w": "wahin",
+      "s": 49.743,
+      "e": 50.123
+    },
+    {
+      "w": "deal",
+      "s": 50.123,
+      "e": 50.363
+    },
+    {
+      "w": "sign",
+      "s": 50.363,
+      "e": 50.583
+    },
+    {
+      "w": "kar",
+      "s": 50.583,
+      "e": 50.803
+    },
+    {
+      "w": "di",
+      "s": 50.803,
+      "e": 51.123
+    },
+    {
+      "w": "teen",
+      "s": 51.123,
+      "e": 51.723
+    },
+    {
+      "w": "din",
+      "s": 51.723,
+      "e": 51.923
+    },
+    {
+      "w": "pehle",
+      "s": 51.923,
+      "e": 52.243
+    },
+    {
+      "w": "mazaak",
+      "s": 52.243,
+      "e": 52.683
+    },
+    {
+      "w": "udane",
+      "s": 52.683,
+      "e": 53.023
+    },
+    {
+      "w": "wale",
+      "s": 53.023,
+      "e": 53.243
+    },
+    {
+      "w": "boss",
+      "s": 53.243,
+      "e": 53.503
+    },
+    {
+      "w": "ke",
+      "s": 53.503,
+      "e": 53.703
+    },
+    {
+      "w": "paas",
+      "s": 53.703,
+      "e": 53.943
+    },
+    {
+      "w": "bolne",
+      "s": 53.943,
+      "e": 54.463
+    },
+    {
+      "w": "ko",
+      "s": 54.463,
+      "e": 54.603
+    },
+    {
+      "w": "ek",
+      "s": 54.603,
+      "e": 55.083
+    },
+    {
+      "w": "shabd",
+      "s": 55.083,
+      "e": 55.443
+    },
+    {
+      "w": "nahi",
+      "s": 55.443,
+      "e": 55.683
+    },
+    {
+      "w": "tha",
+      "s": 55.683,
+      "e": 56.083
+    },
+    {
+      "w": "yahi",
+      "s": 56.083,
+      "e": 56.703
+    },
+    {
+      "w": "hai",
+      "s": 56.703,
+      "e": 56.823
+    },
+    {
+      "w": "robert",
+      "s": 56.823,
+      "e": 57.143
+    },
+    {
+      "w": "greene",
+      "s": 57.143,
+      "e": 57.403
+    },
+    {
+      "w": "ka",
+      "s": 57.403,
+      "e": 57.563
+    },
+    {
+      "w": "law",
+      "s": 57.563,
+      "e": 57.883
+    },
+    {
+      "w": "number",
+      "s": 57.883,
+      "e": 58.123
+    },
+    {
+      "w": "9",
+      "s": 58.123,
+      "e": 58.483
+    },
+    {
+      "w": "behas",
+      "s": 58.483,
+      "e": 59.103
+    },
+    {
+      "w": "mein",
+      "s": 59.103,
+      "e": 59.303
+    },
+    {
+      "w": "sirf",
+      "s": 59.303,
+      "e": 59.683
+    },
+    {
+      "w": "ego",
+      "s": 59.683,
+      "e": 60.063
+    },
+    {
+      "w": "ladta",
+      "s": 60.063,
+      "e": 60.403
+    },
+    {
+      "w": "hai",
+      "s": 60.403,
+      "e": 60.703
+    },
+    {
+      "w": "jeet",
+      "s": 60.735,
+      "e": 61.335
+    },
+    {
+      "w": "sirf",
+      "s": 61.335,
+      "e": 61.895
+    },
+    {
+      "w": "action",
+      "s": 61.895,
+      "e": 62.355
+    },
+    {
+      "w": "se",
+      "s": 62.355,
+      "e": 62.515
+    },
+    {
+      "w": "milti",
+      "s": 62.515,
+      "e": 62.795
+    },
+    {
+      "w": "hai",
+      "s": 62.795,
+      "e": 63.155
+    },
+    {
+      "w": "ab",
+      "s": 63.155,
+      "e": 63.535
+    },
+    {
+      "w": "tum",
+      "s": 63.535,
+      "e": 63.675
+    },
+    {
+      "w": "batao",
+      "s": 63.675,
+      "e": 64.395
+    },
+    {
+      "w": "aisi",
+      "s": 64.395,
+      "e": 64.655
+    },
+    {
+      "w": "situation",
+      "s": 64.655,
+      "e": 65.155
+    },
+    {
+      "w": "mein",
+      "s": 65.155,
+      "e": 65.315
+    },
+    {
+      "w": "ladoge",
+      "s": 65.315,
+      "e": 65.755
+    },
+    {
+      "w": "ya",
+      "s": 65.755,
+      "e": 66.195
+    },
+    {
+      "w": "chupchaap",
+      "s": 66.195,
+      "e": 66.755
+    },
+    {
+      "w": "game",
+      "s": 66.755,
+      "e": 67.015
+    },
+    {
+      "w": "palat",
+      "s": 67.015,
+      "e": 67.275
+    },
+    {
+      "w": "doge",
+      "s": 67.275,
+      "e": 67.735
+    },
+    {
+      "w": "comment",
+      "s": 67.735,
+      "e": 68.795
+    },
+    {
+      "w": "mein",
+      "s": 68.795,
+      "e": 69.035
+    },
+    {
+      "w": "law",
+      "s": 69.035,
+      "e": 69.235
+    },
+    {
+      "w": "9",
+      "s": 69.235,
+      "e": 69.515
+    },
+    {
+      "w": "likho",
+      "s": 69.515,
+      "e": 69.855
+    },
+    {
+      "w": "aur",
+      "s": 69.855,
+      "e": 70.335
+    },
+    {
+      "w": "agle",
+      "s": 70.335,
+      "e": 70.635
+    },
+    {
+      "w": "episode",
+      "s": 70.635,
+      "e": 70.995
+    },
+    {
+      "w": "mein",
+      "s": 70.995,
+      "e": 71.155
+    },
+    {
+      "w": "dekho",
+      "s": 71.155,
+      "e": 71.455
+    },
+    {
+      "w": "kaise",
+      "s": 71.455,
+      "e": 71.975
+    },
+    {
+      "w": "ek",
+      "s": 71.975,
+      "e": 72.135
+    },
+    {
+      "w": "toxic",
+      "s": 72.18,
+      "e": 72.62
+    },
+    {
+      "w": "friend",
+      "s": 72.62,
+      "e": 72.9
+    },
+    {
+      "w": "se",
+      "s": 72.9,
+      "e": 73.06
+    },
+    {
+      "w": "bachne",
+      "s": 73.06,
+      "e": 73.4
+    },
+    {
+      "w": "ka",
+      "s": 73.4,
+      "e": 73.6
+    },
+    {
+      "w": "law",
+      "s": 73.6,
+      "e": 73.9
+    },
+    {
+      "w": "10",
+      "s": 73.9,
+      "e": 74.24
+    },
+    {
+      "w": "bunty",
+      "s": 74.24,
+      "e": 74.88
+    },
+    {
+      "w": "ko",
+      "s": 74.88,
+      "e": 75.04
+    },
+    {
+      "w": "phir",
+      "s": 75.04,
+      "e": 75.36
+    },
+    {
+      "w": "bachata",
+      "s": 75.36,
+      "e": 75.8
+    },
+    {
+      "w": "hai",
+      "s": 75.8,
+      "e": 76.06
+    },
+    {
+      "w": "abhi",
+      "s": 76.06,
+      "e": 76.52
+    },
+    {
+      "w": "follow",
+      "s": 76.52,
+      "e": 76.78
+    },
+    {
+      "w": "kar",
+      "s": 76.78,
+      "e": 76.96
+    },
+    {
+      "w": "lo",
+      "s": 76.96,
+      "e": 77.48
+    },
+    {
+      "w": "chupchaap",
+      "s": 77.48,
+      "e": 78.28
+    }
+  ],
+  "meta": {
+    "timing_source": "lab/morning_batch/chupchaap_law09_words.json (groq whisper-large-v3-turbo word timestamps snapped to exact script)",
+    "words_source": "lab/morning_batch/chupchaap_law09_words.json",
+    "audio_file": "lab/morning_batch/chupchaap_law09_viraj.mp3",
+    "audio_duration_sec": 78.445688,
+    "beat_style": "hand-directed fast 2D: 32 beats (1.5-3.0s), tight cut-pairs, prop macros, info cards, upper safe-zone stamps",
+    "render_note": "Pure SVG/CSS 2D — no WebGL, no blur filters; whisper twist beat sfx=silent",
+    "caption_style": "punch_pills"
+  }
+}

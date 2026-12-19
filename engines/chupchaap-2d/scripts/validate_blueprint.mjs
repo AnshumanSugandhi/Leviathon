@@ -12,15 +12,22 @@
  * Usage: node scripts/validate_blueprint.mjs [blueprint.json]
  * Exit code 0 = valid, 1 = errors printed.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const bpPath = resolve(process.argv[2] || join(HERE, "..", "src", "law08_fast_blueprint.json"));
-const demoPath = resolve(HERE, "..", "..", "..", "morning_batch", "chupchaap_law08_gullak_demo.json");
-
 const bp = JSON.parse(readFileSync(bpPath, "utf8"));
+// Episode-matched word source: prefer an explicit meta.words_source, then a
+// sibling <episode_id>_words.json in lab/morning_batch, then the Law #8 demo.
+const epId = typeof bp.episode_id === "string" ? bp.episode_id : "";
+const candidates = [];
+if (typeof bp.meta?.words_source === "string") candidates.push(resolve(HERE, "..", "..", "..", bp.meta.words_source));
+if (epId) candidates.push(resolve(HERE, "..", "..", "..", "lab", "morning_batch", `${epId}_words.json`));
+candidates.push(resolve(HERE, "..", "..", "..", "lab", "morning_batch", "chupchaap_law08_gullak_demo.json"));
+const demoPath = candidates.find((p) => existsSync(p)) || candidates[candidates.length - 1];
+
 const errors = [];
 
 const CAMERAS = ["hold", "push_in", "pull_out", "whip_left", "whip_right", "tight_left", "tight_right"];
@@ -59,6 +66,7 @@ for (const [i, beat] of beats.entries()) {
   if (!(dur >= 45 && dur <= 90)) errors.push(`${at}: ${dur}f outside 45-90`);
   if (!["scene", "prop_macro", "info_card"].includes(beat.kind)) errors.push(`${at}: kind ${beat.kind}`);
   if (beat.backdrop !== undefined && !BACKDROPS.includes(beat.backdrop)) errors.push(`${at}: backdrop ${beat.backdrop}`);
+  if (beat.sfx !== undefined && !["silent", "normal", "soft"].includes(beat.sfx)) errors.push(`${at}: sfx ${beat.sfx}`);
 
   if (beat.kind === "scene") {
     if (!["boss_cabin", "worli_rooftop"].includes(beat.set)) errors.push(`${at}: set ${beat.set}`);
@@ -139,7 +147,7 @@ if (demoWords) {
 // Summary.
 const kindCounts = {};
 for (const b of beats) kindCounts[b.kind] = (kindCounts[b.kind] || 0) + 1;
-const avg = beats.length ? (1871 / beats.length / 30).toFixed(3) : "-";
+const avg = beats.length ? (bp.total_frames / beats.length / 30).toFixed(3) : "-";
 console.log(`blueprint: ${bpPath}`);
 console.log(`beats: ${beats.length} (${Object.entries(kindCounts).map(([k, v]) => `${k}=${v}`).join(", ")})`);
 console.log(`frames: 0..${prev} contiguous | avg beat: ${avg}s | words: ${words.length}`);

@@ -122,6 +122,15 @@ for (const beat of bp.beats) {
   const t0 = beat.a / FPS;
   const beatSec = (beat.b - beat.a) / FPS;
 
+  // Per-beat SFX override from the blueprint:
+  //   "silent" — completely dry beat (e.g. whispered twist, same-room beats)
+  //   "soft"   — a single ultra-soft paper rustle, never a whoosh/chime/thud
+  if (beat.sfx === "silent") continue;
+  if (beat.sfx === "soft") {
+    addAt(t0 + 0.05, paperSlide(0.018), 0.2);
+    continue;
+  }
+
   if (beat.kind === "scene") {
     // Location jump whoosh only when the set changes from the previous scene.
     if (beat.set && beat.set !== lastSet) {
